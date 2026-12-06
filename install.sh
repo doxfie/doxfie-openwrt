@@ -141,7 +141,10 @@ apk update >/dev/null 2>&1 || die "apk update не прошёл — провер
 
 step 2/6 "Пакеты PassWall2 и DoxfieVPN"
 install_panel_dependencies
-apk add luci-app-passwall2 luci-i18n-passwall2-ru xray-core tcping >/dev/null
+apk add luci-app-passwall2 xray-core tcping >/dev/null
+if ! apk --timeout 10 add luci-i18n-passwall2-ru >/dev/null 2>&1; then
+  echo "  русский перевод PassWall2 сейчас недоступен. Панель DoxfieVPN по-прежнему на русском."
+fi
 apk add kmod-nft-socket kmod-nft-tproxy kmod-nft-nat >/dev/null
 
 if [ ! -e /etc/doxfie-baseline.conf ]; then
