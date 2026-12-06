@@ -1,11 +1,12 @@
 {
-  "version": "1.1.1-r1",
-  "url": "https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download/v1.1.1-r1/luci-app-doxfie-1.1.1-r1.apk",
-  "sha256": "621df626838c6fc55f784e78e4a2d462e114f8ea196365902b8d30d31090b360",
+  "version": "1.1.2-r1",
+  "url": "https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download/v1.1.2-r1/luci-app-doxfie-1.1.2-r1.apk",
+  "sha256": "d673c402dd52551215da8d7502e9d73894f07e677b7e5934e3676f3f455e2c12",
   "min_openwrt": "25.12",
   "changes": [
-    "Установщик сохраняет часовой пояс OpenWrt, включая UTC.",
-    "Панель использует новый адрес для проверки обновлений и скачивания пресетов."
+    "Сквозная проверка серверов через HTTPS, включая выход за мостом.",
+    "Отступ после заголовка и вкладки по ширине карточек.",
+    "Версия в адресе CSS и отдельный блок со ссылкой в установщике."
   ],
-  "mirror": "https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/v1.1.1-r1/luci-app-doxfie-1.1.1-r1.apk"
+  "mirror": "https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/v1.1.2-r1/luci-app-doxfie-1.1.2-r1.apk"
 }
