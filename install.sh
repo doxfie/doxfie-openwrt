@@ -36,15 +36,23 @@ exclude_vpn_domains() {
     echo "  zapret найден: домены doxfie в исключениях"
   fi
 }
+install_panel_dependencies() {
+  set --
+  for pkg in luci-base tcping coreutils-timeout jsonfilter curl ucode-mod-uci ucode-mod-socket rpcd-mod-ucode; do
+    apk info -e "$pkg" >/dev/null 2>&1 || set -- "$@" "$pkg"
+  done
+  if [ "$#" -gt 0 ]; then
+    apk add "$@" || die "не удалось установить зависимости DoxfieVPN"
+  fi
+}
 install_panel() {
   mkdir -p "$cache"
   if [ "$(panel_version)" != "$version" ]; then
-    if [ -n "$old" ]; then set -- --network=no; else set --; fi
-    apk "$@" add --allow-untrusted "$bundle" || die "не установился APK DoxfieVPN"
+    apk --network=no add --allow-untrusted "$bundle" || die "не установился APK DoxfieVPN"
   fi
   cp "$bundle" "$cache/.$version.tmp" && mv "$cache/.$version.tmp" "$cache/$version.apk"
   (cd "$cache" && printf '%s  %s\n' "$hash" "$version.apk" > "$version.sha256")
-  if [ "$old" != "$version" ]; then /etc/init.d/rpcd reload; fi
+  if [ "$old" != "$version" ] || ! ubus list luci.doxfie | grep -qx luci.doxfie; then /etc/init.d/rpcd reload; fi
 }
 # --- 0. Проверки -------------------------------------------------------------
 
@@ -110,6 +118,7 @@ for conf in passwall2 dhcp network system https-dns-proxy; do
 done
 umask "$oldmask"
 if [ "$existing" = 1 ]; then
+  install_panel_dependencies
   install_panel
   exclude_vpn_domains
   finish_panel
@@ -130,7 +139,8 @@ apk update >/dev/null 2>&1 || die "apk update не прошёл — провер
 
 # --- 2. Пакеты ---------------------------------------------------------------
 
-step 2/6 "Пакеты PassWall2"
+step 2/6 "Пакеты PassWall2 и DoxfieVPN"
+install_panel_dependencies
 apk add luci-app-passwall2 luci-i18n-passwall2-ru xray-core tcping >/dev/null
 apk add kmod-nft-socket kmod-nft-tproxy kmod-nft-nat >/dev/null
 
