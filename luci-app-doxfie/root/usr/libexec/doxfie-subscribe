@@ -1,0 +1,99 @@
+#!/usr/bin/lua
+local api = require "luci.passwall2.api"
+local fs = require "nixio.fs"
+local sys = api.sys
+local data = assert(api.jsonc.parse(assert(fs.readfile("/tmp/doxfie-job/subscribe.json"))))
+local input = "/tmp/doxfie-job/subscription"
+local preview = "/tmp/doxfie-sub-preview"
+
+local function read(path)
+	local value = fs.readfile(path)
+	return value and api.trim(value) or nil
+end
+
+local function header(fd, name, value)
+	if value and not value:find("%c") then
+		fd:write('header = "', name, ': ', value:gsub("\\", "\\\\"):gsub('"', '\\"'), '"\n')
+	end
+end
+
+if data.action == "preview" then
+	if type(data.url) ~= "string" or not data.url:match("^https://sub%.doxfie%.top/[%w_/%-]+$") then os.exit(1) end
+	local fd = assert(io.popen("curl --disable --silent --fail --proto '=https' --connect-timeout 5 --max-time 15 --max-filesize 1048576 --user-agent v2rayN -o " .. input .. ".partial --config - && mv -f " .. input .. ".partial " .. input, "w"))
+	fd:write('url = "', data.url, '"\n')
+	header(fd, "x-device-os", "OpenWrt")
+	local release = read("/etc/openwrt_release")
+	header(fd, "x-ver-os", release and release:match("DISTRIB_RELEASE='([^']+)'"))
+	local model = read("/tmp/sysinfo/model")
+	local mac
+	for _, iface in ipairs({"eth0", "br-lan", "lan1", "wan"}) do
+		mac = read("/sys/class/net/" .. iface .. "/address")
+		if mac and mac ~= "00:00:00:00:00:00" then break end
+		mac = nil
+	end
+	header(fd, "x-device-model", model)
+	local identity = read("/etc/doxfie-hwid")
+	if not identity or not identity:match("^%x+$") or #identity ~= 64 then
+		local raw = mac and model and (mac .. "-" .. model) or read("/proc/sys/kernel/random/uuid")
+		if not raw then os.exit(1) end
+		identity = sys.exec("printf '%s' " .. api.util.shellquote(raw) .. " | sha256sum"):match("^%w+")
+		if not identity or not fs.writefile("/etc/doxfie-hwid.new", identity) or not fs.rename("/etc/doxfie-hwid.new", "/etc/doxfie-hwid") then os.exit(1) end
+	end
+	header(fd, "x-hwid", identity)
+	fd:close()
+
+	local content = read(input)
+	if not content or #content > 1048576 then os.exit(1) end
+	local decoded = content:find("vless://", 1, true) and content or api.base64Decode(content:gsub("%s", ""))
+	local names, lines, seen = {}, {}, {}
+	local flag = "\240\159\135[\166-\191]"
+	local word = "[\208\209][\128-\191]"
+	local function eligible(label)
+		if label:find("LTE", 1, true) or label:find("YandexCDN", 1, true) or label:find("Автовыбор", 1, true) or label:find("для поездок", 1, true) then return false end
+		local country = label:match("^" .. flag .. flag .. " ([^%s]+)$")
+		return label:find("[RU-bridge]", 1, true) or (country and country:gsub(word, "") == "")
+	end
+	for line in decoded:gmatch("[^\r\n]+") do
+		local authority, label = line:match("^vless://([^#]+)#(.+)$")
+		if authority and authority:match("^[0-9a-fA-F%-]+@[^%s]+") then
+			label = api.UrlDecode(label)
+			if eligible(label) and not label:find("%c") and #label < 240 and not seen[label] then
+				seen[label] = true
+				table.insert(names, label)
+				table.insert(lines, line)
+			end
+		end
+	end
+	if #names == 0 then os.exit(1) end
+	if not fs.access(preview) and not fs.mkdir(preview, "0700") then os.exit(1) end
+	assert(fs.writefile(preview .. "/body", table.concat(lines, "\n") .. "\n"))
+	assert(fs.writefile(preview .. "/info", api.jsonc.stringify({url = data.url, nodes = names, created = os.time()})))
+	io.write(api.jsonc.stringify({count = #names, nodes = names}))
+elseif data.action == "import" then
+	if not data.id:match("^[A-Za-z0-9_]+$") or not fs.access(preview .. "/body") then os.exit(1) end
+	local get = api.uci_get_c
+	api.uci_get_c = function(id, option)
+		local result = get(id, option)
+		if id == data.id and option == nil and type(result) == "table" then
+			result.url = preview .. "/body"
+		end
+		return result
+	end
+	-- The caller reconciles exact route identities before starting PassWall2.
+	local call = sys.call
+	sys.call = function(cmd, ...)
+		if cmd:match("^/etc/init%.d/passwall2 restart") then return 0 end
+		return call(cmd, ...)
+	end
+	local set = api.uci_set_c
+	local parsed = false
+	api.uci_set_c = function(id, key, value)
+		if id == data.id and key == "md5" and value and value ~= "" then parsed = true end
+		return set(id, key, value)
+	end
+	arg = {"start", data.id, "manual"}
+	dofile("/usr/share/passwall2/subscribe.lua")
+	if not parsed then os.exit(1) end
+else
+	os.exit(1)
+end

@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "presets": [
+    {"id":"github","name":"GitHub и обновления роутера","icon":"Gh","default":true,"required":true,"domains":["domain:github.com","domain:githubusercontent.com","domain:githubassets.com","domain:openwrt.org","domain:sourceforge.net"]},
+    {"id":"telegram","name":"Telegram","icon":"Tg","default":true,"domains":["geosite:telegram"],"ips":["geoip:telegram"]},
+    {"id":"youtube","name":"YouTube","icon":"Yt","default":true,"domains":["geosite:youtube"]},
+    {"id":"openai","name":"ChatGPT","icon":"Ch","default":true,"strict_default":true,"domains":["geosite:openai","domain:cdn.auth0.com"],"leak":{"domains":["chatgpt.com","openai.com","oaistatic.com","oaiusercontent.com","cdn.auth0.com"]}},
+    {"id":"claude","name":"Claude","icon":"Cl","default":true,"strict_default":true,"domains":["geosite:anthropic"],"leak":{"domains":["claude.ai","claude.com","anthropic.com","claudeusercontent.com"],"ipv4":["160.79.104.0/23"],"ipv6":["2607:6bc0::/48"]}},
+    {"id":"gemini","name":"Gemini","icon":"Ge","default":true,"strict_default":true,"domains":["geosite:google-gemini"],"leak":{"domains":["gemini.google.com","aistudio.google.com","generativelanguage.googleapis.com"]}},
+    {"id":"grok","name":"Grok","icon":"Gr","strict_default":true,"domains":["domain:grok.com","domain:x.ai"],"leak":{"domains":["grok.com","x.ai"]}},
+    {"id":"meta","name":"Instagram и Facebook","icon":"In","default":true,"domains":["geosite:instagram","geosite:facebook"]},
+    {"id":"whatsapp","name":"WhatsApp","icon":"Wa","domains":["geosite:whatsapp","domain:whatsapp.fbsbx.com"]},
+    {"id":"discord","name":"Discord","icon":"Di","domains":["geosite:discord"]},
+    {"id":"spotify","name":"Spotify","icon":"Sp","domains":["geosite:spotify"]},
+    {"id":"x","name":"X (Twitter)","icon":"X","domains":["geosite:twitter"]},
+    {"id":"figma","name":"Figma","icon":"Fi","domains":["domain:figma.com"]},
+    {"id":"trackers","name":"Rutor и RuTracker","icon":"Rt","domains":["domain:rutor.info","domain:rutracker.org"]},
+    {"id":"other","name":"Другие сайты из гайда","icon":"Др","domains":["domain:auth.docker.io","domain:onlinesim.io","domain:ipinfo.io","domain:habr.com"]}
+  ]
+}

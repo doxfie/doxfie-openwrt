@@ -1,0 +1,710 @@
+'use strict';
+
+import { access, readfile, writefile, glob, popen, stat, unlink } from 'fs';
+import { cursor } from 'uci';
+
+const conf = 'passwall2';
+const bundled = '/usr/share/doxfie/presets.json';
+const cached = '/etc/doxfie-presets.json';
+const events = '/var/run/doxfie-operation';
+const managed_subscription = 'doxfie_subscription';
+const helper = '/usr/libexec/doxfie-worker';
+
+function set_options(ctx, config, id, values) {
+	for (let key in values) {
+		const old = ctx.get(config, id, key);
+		const next = values[key];
+		if (next == null || next === '' || (type(next) == 'array' && !length(next))) {
+			if (old != null && !ctx.delete(config, id, key))
+				return false;
+		} else if (sprintf('%J', old) != sprintf('%J', next) && !ctx.set(config, id, key, next)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+function hostname(value) {
+	return type(value) == 'string' && length(value) <= 253 &&
+		match(value, /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/);
+}
+
+function proxy_host(value) {
+	if (type(value) != 'string')
+		return null;
+	const host = lc(replace(trim(value), /^\[([0-9a-fA-F:.]+)\]$/, '$1'));
+	return iptoarr(host) || hostname(host) ? host : null;
+}
+
+function proxy_port(value) {
+	return type(value) == 'string' && match(value, /^[0-9]{1,5}$/) && +value >= 1 && +value <= 65535;
+}
+
+function proxy_kind(node) {
+	const secure = node.tls == '1' || node.stream_security == 'tls';
+	return node.protocol == 'socks' ? 'socks5' : secure ? 'https' : 'http';
+}
+
+function proxy_sni(node) {
+	const name = proxy_host(node.tls_serverName || node.address);
+	return hostname(name) ? name : null;
+}
+
+function is_personal_proxy(node) {
+	if (node?.['.type'] != 'nodes' || node.type != 'Xray' ||
+		index(['http', 'socks'], node.protocol) < 0 ||
+		(node.transport && index(['tcp', 'raw'], node.transport) < 0) ||
+		(node.tcp_guise && node.tcp_guise != 'none') || node.reality == '1' ||
+		(node.stream_security && index(['none', 'tls'], node.stream_security) < 0))
+		return false;
+	const tls = node.tls == '1' || node.stream_security == 'tls';
+	return (!tls || (node.protocol == 'http' && proxy_sni(node) && node.tls_allowInsecure != '1' &&
+		!node.tls_CertByName && !node.tls_pinSHA256 && node.tls_certificate != '1' && node.ech != '1')) &&
+		node.group == 'proxy' && node.add_mode != '2' &&
+		(!node.chain_proxy || node.chain_proxy == '0') &&
+		proxy_host(node.address) && proxy_port(node.port);
+}
+
+function proxy_public(node) {
+	const authenticated = !!(node.username || node.password);
+	const kind = proxy_kind(node);
+	const sni = kind == 'https' ? proxy_sni(node) : null;
+	return {
+		id: node['.name'], name: node.remarks || node['.name'], host: node.address,
+		port: +node.port, authenticated, kind, sni,
+		revision: sprintf('%J', [node.remarks, node.address, node.port, authenticated, kind, sni, node.doxfie_proxy_revision])
+	};
+}
+
+function proxy_node(ctx, data) {
+	if (type(data.id) != 'string' || !match(data.id, /^[a-zA-Z0-9_]{1,64}$/))
+		return null;
+	const node = ctx.get_all(conf, data.id);
+	return is_personal_proxy(node) && proxy_public(node).revision === data.revision ? node : null;
+}
+
+function valid_proxy_auth(username, password, kind) {
+	const max_length = kind == 'socks5' ? 255 : 1024;
+	return type(username) == 'string' && type(password) == 'string' &&
+		length(username) <= max_length && length(password) <= max_length &&
+		!match(username, /[[:cntrl:]]/) && (kind == 'socks5' || index(username, ':') < 0) &&
+		!match(password, /[[:cntrl:]]/) &&
+		(!!username == !!password);
+}
+
+function save_proxy(ctx, data) {
+	if (length(ctx.changes(conf) ?? {}))
+		return { state: 'conflict' };
+	const name = type(data.name) == 'string' ? trim(data.name) : '';
+	const host = proxy_host(data.host);
+	const port = type(data.port) == 'int' ? '' + data.port : '';
+	const kind = data.kind ?? 'http';
+	const tls = kind == 'https';
+	const sni = tls ? proxy_sni({ address: host, tls_serverName: data.sni }) : null;
+	if (!name || length(name) > 160 || match(name, /[[:cntrl:]]|RU-bridge/i) || !host || !proxy_port(port) ||
+		index(['http', 'https', 'socks5'], kind) < 0 || (tls && !sni) ||
+		index(['keep', 'set', 'none'], data.auth) < 0 ||
+		(data.auth == 'set' && (!data.username || !valid_proxy_auth(data.username, data.password, kind))))
+		return { state: 'invalid' };
+	const editing = data.id !== '';
+	const previous = editing ? proxy_node(ctx, data) : null;
+	if (editing && !previous)
+		return { state: 'conflict' };
+	const username = data.auth == 'keep' ? previous?.username : data.auth == 'set' ? data.username : null;
+	const password = data.auth == 'keep' ? previous?.password : data.auth == 'set' ? data.password : null;
+	if (!valid_proxy_auth(username ?? '', password ?? '', kind))
+		return { state: 'invalid' };
+	if (previous && previous.remarks == name && previous.address == host && previous.port == port &&
+		proxy_kind(previous) == kind && (!tls || proxy_sni(previous) == sni) &&
+		(previous.username || '') == (username || '') && (previous.password || '') == (password || ''))
+		return { state: 'done', id: data.id, restart: false };
+	const uuid = !editing ? replace(trim(readfile('/proc/sys/kernel/random/uuid') ?? ''), /-/g, '') : null;
+	const id = editing ? data.id : 'doxfie_proxy_' + uuid;
+	if ((!editing && (!match(uuid, /^[a-f0-9]{32}$/) || ctx.get_all(conf, id) || !ctx.set(conf, id, 'nodes'))) ||
+		!set_options(ctx, conf, id, {
+			type: 'Xray', protocol: kind == 'socks5' ? 'socks' : 'http',
+			group: 'proxy', remarks: name, address: host, port,
+			...(tls ? { transport: 'raw', tls: '1', stream_security: 'tls', tls_serverName: sni, tls_allowInsecure: '0' } :
+				{ tls: null, stream_security: null, tls_serverName: null, tls_allowInsecure: null }),
+			username, password, doxfie_proxy_revision: '' + (1 + (+previous?.doxfie_proxy_revision || 0)),
+			...(!editing ? { add_mode: '0' } : {})
+		}))
+		return { state: 'failed' };
+	return { state: 'valid', id, restart: editing };
+}
+
+function configure_xray(ctx, data) {
+	if (type(data.enabled) != 'bool' || type(data.expected) != 'bool')
+		return { state: 'invalid' };
+	const current = ctx.get_all(conf, '@global_xray[0]');
+	if (length(ctx.changes(conf) ?? {}) || !current || (current.sniffing_override_dest == '1') != data.expected)
+		return { state: 'conflict' };
+	if (data.enabled == data.expected)
+		return { state: 'done' };
+	return ctx.set(conf, current['.name'], 'sniffing_override_dest', data.enabled ? '1' : '0') ?
+		{ state: 'valid', restart: true } : { state: 'failed' };
+}
+
+function domain_rule(rule) {
+	return type(rule) == 'string' && (match(rule, /^geosite:[a-zA-Z0-9][a-zA-Z0-9@!._-]*$/) ||
+		(index(rule, 'domain:') == 0 && hostname(substr(rule, 7))));
+}
+
+function ipv4_prefix(value) {
+	if (type(value) != 'string' || !match(value, /^([0-9]{1,3}\.){3}[0-9]{1,3}\/[0-9]{1,2}$/))
+		return false;
+	const parts = split(value, '/'); const ip = parts[0]; const cidr = parts[1];
+	return +cidr > 0 && +cidr <= 32 && !length(filter(split(ip, '.'), field => +field > 255));
+}
+
+function catalog(path) {
+	try {
+		const data = json(readfile(path));
+		if (!data || type(data.version) != 'int' || type(data.presets) != 'array' ||
+			!length(data.presets) || length(data.presets) > 30)
+			return null;
+		const found = {};
+		for (let p in data.presets) {
+			if (type(p.id) != 'string' || !match(p.id, /^[a-z][a-z0-9_]{0,25}$/) || found[p.id] ||
+				p.id == 'custom' || type(p.name) != 'string' || type(p.icon) != 'string' ||
+				type(p.domains) != 'array' || !length(p.domains) || length(p.domains) > 120 ||
+				length(filter(p.domains, entry => !domain_rule(entry))) ||
+				(p.ips && (type(p.ips) != 'array' || length(p.ips) > 120 ||
+					length(filter(p.ips, ip => type(ip) != 'string' || !match(ip, /^geoip:[a-z0-9_!@-]+$/))))))
+				return null;
+			if (p.leak && (type(p.leak.domains) != 'array' || !length(p.leak.domains) ||
+				length(filter(p.leak.domains, d => !hostname(d))) ||
+				(p.leak.ipv4 && (type(p.leak.ipv4) != 'array' ||
+					length(filter(p.leak.ipv4, ip => !ipv4_prefix(ip))))) ||
+				(p.leak.ipv6 && (type(p.leak.ipv6) != 'array' || length(filter(p.leak.ipv6, ip => {
+					const m = type(ip) == 'string' && match(ip, /^([0-9a-fA-F:]+)\/([0-9]{1,3})$/);
+					return !m || index(m[1], ':') < 0 || +m[2] < 1 || +m[2] > 128;
+				}))))))
+				return null;
+			found[p.id] = true;
+		}
+		return data;
+	} catch {
+		return null;
+	}
+}
+
+function presets() {
+	const initial = catalog(bundled);
+	const update = catalog(cached);
+	return update && (!initial || update.version > initial.version) ? update : initial;
+}
+
+function state() {
+	try {
+		const value = json(readfile(events));
+		if (value.state == 'running' && time() - (stat(events)?.mtime ?? 0) > 900)
+			return { state: 'failed', action: value.action };
+		return value;
+	} catch {
+		return { state: 'idle' };
+	}
+}
+
+function finish(value) {
+	if (!writefile(events + '.next', sprintf('%J', value)))
+		return false;
+	return system('mv -f /var/run/doxfie-operation.next /var/run/doxfie-operation') == 0;
+}
+
+function worker_alive() {
+	for (let path in glob('/proc/[0-9]*/cmdline')) {
+		if (index(split(readfile(path) ?? '', '\x00'), helper) >= 0)
+			return true;
+	}
+	return false;
+}
+
+function launch(action, payload) {
+	if (state().state == 'running')
+		return { state: 'busy' };
+	if (!access(helper))
+		return { state: 'failed' };
+
+	// The UI polls by the action it requested; 'apply' finishes under that name, so report it while running too.
+	const shown = action == 'apply' && payload?.requested ? payload.requested : action;
+
+	// RPC and cron launch the same locked worker. Never put subscription URLs in argv.
+	const dir = '/tmp/doxfie-job';
+	if (system('umask 077; mkdir ' + dir + ' 2>/dev/null') != 0) {
+		// A killed worker leaves its lock behind; clear it only when no worker is running.
+		if (time() - (stat(dir)?.mtime ?? time()) <= 5 || worker_alive() ||
+			system('rm -rf /tmp/doxfie-job && umask 077 && mkdir /tmp/doxfie-job') != 0)
+			return { state: 'busy' };
+	}
+	if (!writefile(dir + '/job', sprintf('%J', { action, ...payload })) ||
+		!finish({ state: 'running', action: shown }) ||
+		system('(umask 077; /usr/bin/ucode /usr/libexec/doxfie-worker) </dev/null >/dev/null 2>&1 &') != 0) {
+		system('rm -f /tmp/doxfie-job/job; rmdir /tmp/doxfie-job');
+		finish({ state: 'failed', action: shown });
+		return { state: 'failed' };
+	}
+	return { state: 'running', action: shown };
+}
+
+function subscription_info(ctx) {
+	let current = ctx.get_all(conf, managed_subscription);
+	if (!current) {
+		ctx.foreach(conf, 'subscribe_list', sub => {
+			if (sub.doxfie_managed == '1')
+				current = sub;
+		});
+	}
+	const configured = current?.['.type'] == 'subscribe_list' && !!current.url;
+	const providers = [];
+	ctx.foreach(conf, 'subscribe_list', sub => {
+		if (sub.url && match(sub.url, /^https:\/\/sub\.doxfie\.top\//))
+			push(providers, sub['.name']);
+	});
+	return {
+		managed: !!configured, refreshable: !!configured || length(providers) == 1,
+		updated: +current?.doxfie_updated || null,
+		pending: !!readfile('/tmp/doxfie-sub-preview/info'),
+		section: configured ? current['.name'] : null
+	};
+}
+
+function preset_rows(ctx, active, rules) {
+	const list = [];
+	for (let p in presets()?.presets ?? []) {
+		const id = 'dx_' + p.id;
+		const rule = ctx.get_all(conf, id);
+		const owned = !rule || rule.doxfie_owner == '1';
+		const route = active?.[id];
+		const strict = active?.[id + '_dof_strict'] == '1';
+		push(list, {
+			id: p.id, name: p.name, icon: p.icon,
+			default: !!p.default, required: !!p.required, strict_default: !!p.strict_default,
+			protectable: !!p.leak, owned, enabled: !!route, strict,
+			target: rules[id]?.linked ? '@shared' : route ?? '',
+			blocked: route == '_blackhole', raw: route ?? '', linked: !!rules[id]?.linked
+		});
+	}
+	return list;
+}
+
+function custom_row(ctx, active, rules) {
+	const rule = ctx.get_all(conf, 'dx_custom');
+	return {
+		domains: map(filter(split(rule?.domain_list ?? '', '\n'), entry => index(entry, 'domain:') == 0),
+			entry => substr(entry, 7)),
+		target: rules.dx_custom?.linked ? '@shared' : active?.dx_custom ?? '',
+		owned: !rule || rule.doxfie_owner == '1', raw: active?.dx_custom ?? '', linked: !!rules.dx_custom?.linked
+	};
+}
+
+function dhcp_devices(ctx) {
+	const leasefile = ctx.get('dhcp', '@dnsmasq[0]', 'leasefile') || '/tmp/dhcp.leases';
+	const list = {};
+	for (let line in split(readfile(leasefile, 65536) ?? '', '\n')) {
+		const fields = split(trim(line), /\s+/);
+		if (length(fields) < 4)
+			continue;
+		const mac = lc(fields[1]);
+		if (!match(mac, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/))
+			continue;
+		list[mac] = { mac, ip: fields[2], name: fields[3] == '*' ? fields[2] : fields[3], mode: 'normal' };
+	}
+	ctx.foreach(conf, 'acl_rule', rule => {
+		const mac = rule.doxfie_mac;
+		if (rule.doxfie_owner == '1' && mac) {
+			list[mac] ??= { mac, name: mac, ip: '' };
+			list[mac].mode = rule.mode == '0' ? 'direct' : 'vpn';
+		}
+	});
+	return values(list);
+}
+
+function proxy_references(ctx, ids) {
+	const refs = {};
+	for (let id in ids)
+		refs[id] = [];
+	if (!length(ids))
+		return refs;
+
+	const global = ctx.get_all(conf, '@global[0]');
+	const active_nodes = [global?.node];
+	const devices = {};
+	for (let device in dhcp_devices(ctx))
+		devices[device.mac] = device.name;
+	ctx.foreach(conf, 'acl_rule', acl => {
+		if (global?.acl_enable == '1' && acl.enabled == '1' && acl.mode != '0' && acl.mode != '2')
+			push(active_nodes, acl.node);
+	});
+
+	ctx.foreach(conf, null, section => {
+		const sid = section['.name'];
+		const kind = section['.type'];
+		for (let option in section) {
+			// Shunt option names are rule IDs. Other PassWall2 references use named node slots.
+			const shunt = kind == 'nodes' && section.protocol == '_shunt';
+			if (match(option, /^\./) || (!shunt &&
+				!match(option, /(^node$|_node$|^lbss$)/)))
+				continue;
+			const value = section[option];
+			const targets = type(value) == 'array' ? uniq(value) : [value];
+			for (let target in targets) {
+				if (target == sid || !refs[target])
+					continue;
+				const rule_id = shunt ? replace(option, /(_dof_proxy|_proxy_tag)$/, '') : null;
+				const rule = rule_id ? ctx.get_all(conf, rule_id) : null;
+				if (option != rule_id && match(option, /_dof_proxy$/) && section[rule_id] == target)
+					continue;
+				let label = (section.remarks || sid) + ' · ' + option;
+				let active = index(active_nodes, sid) >= 0;
+				if (kind == 'acl_rule') {
+					label = 'Устройства · ' + (devices[section.doxfie_mac] || section.remarks || sid);
+					active = global?.acl_enable == '1' && section.enabled == '1' && section.mode != '0' && section.mode != '2';
+				} else if (rule?.['.type'] == 'shunt_rules') {
+					const category = rule_id == 'dx_custom' ? 'Свои сайты' :
+						rule.doxfie_owner == '1' ? 'Пресет' : 'Правило';
+					label = category + ' · ' + (rule.remarks || rule_id);
+					if (sid != global?.node)
+						label += ' · ' + (section.remarks || sid);
+					active = active && section.shunt_group == rule.group && !match(option, /_dof_proxy$/);
+				} else if (kind == 'global' && option == 'node') {
+					label = 'Общий узел PassWall2';
+					active = true;
+				}
+				push(refs[target], { label, active: !!active });
+			}
+		}
+	});
+	return refs;
+}
+
+function delete_proxy(ctx, data) {
+	if (length(ctx.changes(conf) ?? {}) || !proxy_node(ctx, data))
+		return { state: 'conflict' };
+	const references = proxy_references(ctx, [data.id])[data.id];
+	if (length(references))
+		return { state: 'proxy_in_use', references };
+	return { state: ctx.delete(conf, data.id) && ctx.commit(conf) ? 'done' : 'failed' };
+}
+
+function dns_details(ctx) {
+	const global = ctx.get_all(conf, '@global[0]');
+	const doh = [];
+	ctx.foreach('https-dns-proxy', 'https-dns-proxy', proxy => {
+		if (proxy.resolver_url)
+			push(doh, proxy.resolver_url);
+	});
+	return {
+		doh, direct: global?.direct_dns ?? '',
+		remote: global?.remote_dns_protocol == 'doh' ? global.remote_dns_doh : global?.remote_dns,
+		fake: ctx.get(conf, global?.node ?? 'rulenode', 'fakedns') == '1'
+	};
+}
+
+function build_info() {
+	const result = {};
+	const proc = popen('apk list --installed luci-app-doxfie luci-app-passwall2 xray-core 2>/dev/null', 'r');
+	if (!proc)
+		return result;
+	const packages = { 'luci-app-doxfie': 'doxfie', 'luci-app-passwall2': 'passwall', 'xray-core': 'xray' };
+	for (let line in split(proc.read('all') ?? '', '\n')) {
+		const m = match(line, /^(luci-app-doxfie|luci-app-passwall2|xray-core)-([^ ]+)/);
+		if (m)
+			result[packages[m[1]]] = m[2];
+	}
+	proc.close();
+	return result;
+}
+
+function release_info() {
+	try {
+		const r = json(readfile('/tmp/doxfie-release/available', 32768));
+		if (type(r.changes) == 'array' && type(r.version) == 'string')
+			return { version: r.version, changes: filter(r.changes, s => type(s) == 'string') };
+	} catch {}
+	return null;
+}
+
+function details(ctx, active, shunt, has_subscription) {
+	const rules = {};
+	for (let rule in shunt?.rules ?? [])
+		rules[rule.id] = rule;
+	const subscription = subscription_info(ctx);
+	return {
+		setup: !has_subscription || (subscription.managed && active?.doxfie_setup == 'pending'),
+		subscription,
+		presets: preset_rows(ctx, active, rules),
+		custom: custom_row(ctx, active, rules),
+		devices: dhcp_devices(ctx),
+		dns: dns_details(ctx),
+		versions: build_info(),
+		update: release_info(),
+		check_due: time() - (stat('/tmp/doxfie-release/checked')?.mtime ?? 0) >= 21600,
+		zapret_installed: access('/etc/init.d/zapret'),
+		zapret_page: access('/usr/share/luci/menu.d/luci-app-zapret-manager.json') ? 'zapret-manager' :
+			access('/usr/share/luci/menu.d/luci-app-zapret.json') ? 'zapret' : null,
+		zapret_excluded: index(split(readfile('/opt/zapret/ipset/zapret-hosts-user-exclude.txt', 65536) ?? '', '\n'), 'doxfie.top') >= 0 &&
+			index(split(readfile('/opt/zapret/ipset/zapret-hosts-user-exclude.txt', 65536) ?? '', '\n'), 'doxfie.net') >= 0,
+		strict: ctx.get('dhcp', 'doxfie_leak', 'name') != null && access('/etc/nftables.d/30-doxfie-leak.nft')
+	};
+}
+
+function update_preset_rule(ctx, section, preset, group) {
+	const old = ctx.get_all(conf, section);
+	if (old && (old['.type'] != 'shunt_rules' || old.doxfie_owner != '1'))
+		return false;
+	return (old || ctx.set(conf, section, 'shunt_rules')) && set_options(ctx, conf, section, {
+		doxfie_owner: '1', group, remarks: preset.name,
+		domain_list: join('\n', preset.domains), ip_list: join('\n', preset.ips ?? [])
+	});
+}
+
+function configured_routes(ctx, shunt, data, nodes, shared) {
+	if (type(data.presets) != 'array' || type(data.domains) != 'array' || length(data.domains) > 100 ||
+		length(filter(data.domains, domain => !hostname(domain))))
+		return { state: 'invalid' };
+
+	const valid = {};
+	for (let node in nodes)
+		valid[node['.name']] = node;
+	const profiles = presets()?.presets ?? [];
+	const entries = {};
+	for (let entry in data.presets) {
+		if (!entry?.id || entries[entry.id])
+			return { state: 'invalid' };
+		entries[entry.id] = entry;
+	}
+	if (length(entries) != length(profiles))
+		return { state: 'conflict' };
+
+	const profile = shunt['.name'];
+	const linked = {};
+	for (let id in shared.linked)
+		linked[id] = true;
+
+	const mappings = {};
+	const still_linked = type(shunt.doxfie_shared_rules) == 'array' ? shunt.doxfie_shared_rules : [];
+	for (let p in profiles) {
+		const id = 'dx_' + p.id;
+		const entry = entries[p.id];
+		const existing = ctx.get_all(conf, id);
+		if (!entry || type(entry.enabled) != 'bool' || type(entry.strict) != 'bool')
+			return { state: 'invalid' };
+		if (existing && existing.doxfie_owner != '1') {
+			if (entry.enabled != !!shunt[id])
+				return { state: 'conflict' };
+			continue;
+		}
+		if (entry.expected !== (shunt[id] ?? '') ||
+			!!entry.expected_linked != !!linked[id] ||
+			!!entry.expected_strict != (shunt[id + '_dof_strict'] == '1'))
+			return { state: 'conflict' };
+		if (!entry.enabled && p.required && shunt[id])
+			return { state: 'invalid' };
+		if (entry.enabled) {
+			if (entry.strict && (!p.leak || (!valid[entry.target] && entry.target != '_blackhole')))
+				return { state: 'invalid' };
+			if (!entry.strict && entry.target == '@shared') {
+				if (!shared.stored_target)
+					return { state: 'choose_shared' };
+				mappings[id] = shared.stored_target;
+				linked[id] = true;
+			} else {
+				if (!valid[entry.target] && !(entry.strict && entry.target == '_blackhole'))
+					return { state: 'invalid' };
+				mappings[id] = entry.target;
+				delete linked[id];
+			}
+		} else {
+			mappings[id] = null;
+			delete linked[id];
+		}
+		mappings[id + '_dof_strict'] = entry.enabled && entry.strict ? '1' : null;
+		mappings[id + '_fakedns'] = entry.enabled && entry.strict ? '1' : null;
+		mappings[id + '_dof_name'] = entry.enabled && entry.strict ?
+			(valid[entry.target]?.remarks ?? shunt[id + '_dof_name']) : null;
+		mappings[id + '_dof_group'] = entry.enabled && entry.strict ?
+			(valid[entry.target]?.group ?? shunt[id + '_dof_group']) : null;
+		mappings[id + '_dof_proxy'] = entry.enabled && entry.strict ?
+			(entry.target == '_blackhole' ? shunt[id + '_dof_proxy'] :
+				is_personal_proxy(valid[entry.target]) ? entry.target : null) : null;
+	}
+
+	const domains = uniq(data.domains);
+	const custom = ctx.get_all(conf, 'dx_custom');
+	if (custom && custom.doxfie_owner != '1')
+		return { state: 'conflict' };
+	if (data.custom_expected !== (shunt.dx_custom ?? '') || !!data.custom_expected_linked != !!linked.dx_custom ||
+		sprintf('%J', data.expected_domains) != sprintf('%J', custom_row(ctx, shunt, {}).domains))
+		return { state: 'conflict' };
+
+	if (length(domains)) {
+		if (data.custom_target == '@shared' && shared.stored_target) {
+			mappings.dx_custom = shared.stored_target;
+			linked.dx_custom = true;
+		} else if (valid[data.custom_target]) {
+			mappings.dx_custom = data.custom_target;
+			delete linked.dx_custom;
+		} else {
+			return { state: data.custom_target == '@shared' ? 'choose_shared' : 'invalid' };
+		}
+	} else {
+		mappings.dx_custom = null;
+		delete linked.dx_custom;
+	}
+
+	for (let p in profiles) {
+		const id = 'dx_' + p.id;
+		if (mappings[id] && (!update_preset_rule(ctx, id, p, shunt.shunt_group) ||
+			(mappings[id + '_dof_strict'] && !ctx.reorder(conf, id, 0))))
+			return { state: 'failed' };
+	}
+	if (length(domains) || custom) {
+		if (!update_preset_rule(ctx, 'dx_custom', {
+			name: 'Свои сайты', domains: map(domains, domain => 'domain:' + domain)
+		}, shunt.shunt_group))
+			return { state: 'failed' };
+	}
+
+	// Keep explicit membership in the same PassWall2 commit as the rule targets.
+	for (let id in still_linked) {
+		if (index(id, 'dx_') != 0 && index(shared.linked, id) >= 0)
+			linked[id] = true;
+	}
+	if (shared.next_links) {
+		for (let rule in shared.linked) {
+			if (!shared.next_links[rule] && index(rule, 'dx_') != 0)
+				delete linked[rule];
+		}
+		for (let rule in shared.next_links) {
+			if (index(rule, 'dx_') != 0)
+				linked[rule] = true;
+		}
+	}
+	mappings.doxfie_shared_rules = keys(linked);
+	if (data.wizard)
+		mappings.doxfie_setup = '1';
+	if (data.wizard || length(filter(keys(mappings), key => match(key, /_dof_strict$/) && mappings[key] == '1')))
+		mappings.fakedns = '1';
+	if (!set_options(ctx, conf, profile, mappings))
+		return { state: 'failed' };
+	if (data.wizard && !set_options(ctx, conf, '@global[0]', { enabled: '1', client_proxy: '1', localhost_proxy: '1' }))
+		return { state: 'failed' };
+	return { state: 'valid' };
+}
+
+function device_route(ctx, data, nodes, shared) {
+	const mac = data.mac;
+	if (type(mac) != 'string' || !match(mac, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/) ||
+		index(['normal', 'direct', 'vpn'], data.mode) < 0)
+		return { state: 'invalid' };
+	const entry = filter(dhcp_devices(ctx), device => device.mac == mac)[0];
+	if (!entry || data.expected != entry.mode)
+		return { state: 'conflict' };
+	const id = 'dx_mac_' + replace(mac, /:/g, '');
+	const old = ctx.get_all(conf, id);
+	if (old && old.doxfie_owner != '1')
+		return { state: 'conflict' };
+	if (data.mode == 'normal')
+		return { state: !old || ctx.delete(conf, id) ? 'valid' : 'failed' };
+	// In auto mode stored_target is the balancer; shared.target is only its fallback.
+	const target = shared.stored_target;
+	if (data.mode == 'vpn' && !target)
+		return { state: 'choose_shared' };
+	if ((!old && !ctx.set(conf, id, 'acl_rule')) ||
+		!set_options(ctx, conf, id, {
+			enabled: '1', remarks: 'Doxfie ' + mac, sources: [mac],
+			mode: data.mode == 'direct' ? '0' : '1', node: data.mode == 'vpn' ? target : null,
+			doxfie_owner: '1', doxfie_mac: mac
+		}) || !ctx.set(conf, '@global[0]', 'acl_enable', '1'))
+		return { state: 'failed' };
+	return { state: 'valid' };
+}
+
+function action(name, data, ctx, active, nodes, shared) {
+	if (type(data) != 'object')
+		return { state: 'invalid' };
+	if (name == 'panel_update') {
+		if (!match(data.version ?? '', /^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$/))
+			return { state: 'invalid' };
+		return launch(name, { version: data.version });
+	}
+	if (name == 'proxy_test' || name == 'proxy_delete')
+		return proxy_node(ctx, data) ? launch(name, { id: data.id, revision: data.revision }) : { state: 'conflict' };
+	if (name == 'proxy_save') {
+		if (type(data.id) != 'string' || length(data.id) > 64 || type(data.name) != 'string' || length(data.name) > 160 ||
+			type(data.host) != 'string' || length(data.host) > 255 || type(data.port) != 'int' ||
+			type(data.revision) != 'string' || length(data.revision) > 1024 ||
+			index(['http', 'https', 'socks5'], data.kind ?? 'http') < 0 ||
+			(data.sni != null && (type(data.sni) != 'string' || length(data.sni) > 253)) ||
+			index(['keep', 'none', 'set'], data.auth) < 0 ||
+			(data.auth == 'set' && (!data.username || !valid_proxy_auth(data.username, data.password, data.kind))))
+			return { state: 'invalid' };
+		return launch(name, { id: data.id, revision: data.revision, name: data.name, host: data.host,
+			port: data.port, kind: data.kind, sni: data.sni, auth: data.auth,
+			...(data.auth == 'set' ? { username: data.username, password: data.password } : {}) });
+	}
+	if (name == 'xray_settings')
+		return launch(name, { enabled: data.enabled, expected: data.expected });
+	if (name == 'subscription_preview') {
+		if (type(data.url) != 'string' || length(data.url) > 400 ||
+			!match(data.url, /^https:\/\/sub\.doxfie\.top\/[A-Za-z0-9_-][A-Za-z0-9_\/-]*$/))
+			return { state: 'invalid_url' };
+		return launch(name, { url: data.url });
+	}
+	if (index(['subscription_save', 'subscription_refresh', 'checks', 'dns_check', 'geo', 'panel_check', 'panel_cached', 'zapret_install',
+		'restart', 'backup', 'restore', 'reset', 'presets_sync', 'leak_check', 'daily'], name) >= 0)
+		return launch(name, name == 'restore' ? { backup: data.backup } :
+			name == 'subscription_save' ? { receipt: data.receipt } : {});
+	if (!active || length(ctx.changes(conf) ?? {}) ||
+		(data.profile && data.profile != active['.name']) || state().state == 'running')
+		return { state: 'conflict' };
+
+	let result;
+	if (name == 'vpn') {
+		if (type(data.enabled) != 'bool' || type(data.expected) != 'bool' ||
+			(ctx.get(conf, '@global[0]', 'enabled') == '1') != data.expected)
+			return { state: 'conflict' };
+		result = { state: ctx.set(conf, '@global[0]', 'enabled', data.enabled ? '1' : '0') ? 'valid' : 'failed' };
+	} else if (active.protocol != '_shunt' || active.type != 'Xray' || !shared || data.revision != shared.revision) {
+		return { state: 'conflict' };
+	} else if (name == 'rules') {
+		result = configured_routes(ctx, active, data, nodes, shared);
+	} else if (name == 'device') {
+		result = device_route(ctx, data, nodes, shared);
+	} else {
+		return { state: 'invalid' };
+	}
+	if (result.state != 'valid')
+		return result;
+	const previous = readfile('/etc/config/passwall2', 1048576);
+	if (!ctx.commit(conf))
+		return { state: 'failed' };
+	const job = launch('apply', { requested: name, previous });
+	if (job.state != 'running' && previous)
+		writefile('/etc/config/passwall2', previous);
+	return job;
+}
+
+function logs(only_errors) {
+	const proc = popen('tail -n 150 /tmp/log/passwall2.log 2>/dev/null; tail -n 50 /tmp/doxfie-maintenance.log 2>/dev/null', 'r');
+	if (!proc)
+		return [];
+	const lines = split(proc.read(65536) ?? '', '\n');
+	proc.close();
+	const secrets = [];
+	cursor().foreach(conf, 'nodes', node => {
+		if (is_personal_proxy(node))
+			push(secrets, ...filter([node.username, node.password], value => !!value));
+	});
+	return map(filter(lines, line => line && (!only_errors || match(line, /(error|failed|ошиб|не удалось|warn)/i))),
+		line => {
+			for (let secret in secrets)
+				line = replace(line, secret, () => '…');
+			return replace(line, /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^\s"']+/g, '$1…');
+		});
+}
+
+export { hostname, catalog, presets, state, finish, subscription_info, details, update_preset_rule, action, logs, launch, configured_routes };
+export { is_personal_proxy, proxy_public, proxy_host, proxy_kind, proxy_sni, proxy_node, proxy_references,
+	valid_proxy_auth, save_proxy, delete_proxy, configure_xray };

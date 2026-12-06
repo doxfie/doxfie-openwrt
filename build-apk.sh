@@ -1,0 +1,62 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+	printf '%s\n' "Usage: $0 /path/to/OpenWrt-SDK/staging_dir/host/bin/apk [output-directory]" >&2
+	exit 2
+fi
+apk=$(realpath "$1")
+project=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+source="$project/luci-app-doxfie"
+output=$(realpath -m "${2:-$project/dist}")
+stage=$(mktemp -d)
+trap 'find "$stage" -depth -delete' EXIT
+mkdir -p "$output" "$stage/package"
+cp -R "$source/root/." "$stage/package/"
+mkdir -p "$stage/package/www"
+cp -R "$source/htdocs/." "$stage/package/www/"
+find "$stage/package" -type d -exec chmod 755 {} +
+find "$stage/package" -type f -exec chmod 644 {} +
+chmod 755 "$stage/package/usr/libexec/"doxfie-* "$stage/package/etc/uci-defaults/91-doxfie"
+
+version=$(sed -n 's/^PKG_VERSION:=//p' "$source/Makefile" | tr -d '\r')
+release=$(sed -n 's/^PKG_RELEASE:=//p' "$source/Makefile" | tr -d '\r')
+deps=$(sed -n 's/^LUCI_DEPENDS:=//p' "$source/Makefile" | tr -d '+\r')
+name=luci-app-doxfie
+bundle="$name-$version-r$release.apk"
+cat >"$stage/post-install" <<'POST'
+#!/bin/sh
+if [ -z "${IPKG_INSTROOT:-}" ]; then
+	[ ! -s /etc/uci-defaults/91-doxfie ] || {
+		/etc/uci-defaults/91-doxfie || exit 1
+		rm -f /etc/uci-defaults/91-doxfie
+	}
+	rm -f /tmp/luci-indexcache.*.json
+fi
+exit 0
+POST
+cat >"$stage/post-upgrade" <<'POST'
+#!/bin/sh
+[ -z "${IPKG_INSTROOT:-}" ] || exit 0
+# Upgrades keep the existing baseline, crontab and PassWall2 menu preference.
+rm -f /etc/uci-defaults/91-doxfie /tmp/luci-indexcache.*.json
+/etc/init.d/rpcd reload
+POST
+if [ -n "${DOXFIE_APK_SIGNING_KEY:-}" ]; then
+	set -- --sign-key "$DOXFIE_APK_SIGNING_KEY"
+else
+	set --
+fi
+set -- "$apk" mkpkg --info "name:$name" --info "version:$version-r$release" \
+	--info 'arch:noarch' --info "depends:$deps" --info 'description:Doxfie for OpenWrt' \
+	--script "post-upgrade:$stage/post-upgrade" --script "post-install:$stage/post-install" --files "$stage/package" --output "$output/$bundle" "$@"
+if [ "$(id -u)" = 0 ]; then
+	chown -R 0:0 "$stage/package"
+	"$@"
+else
+	fakeroot="$(dirname "$apk")/fakeroot"
+	[ -x "$fakeroot" ] || { printf '%s\n' 'OpenWrt SDK fakeroot is missing' >&2; exit 2; }
+	STAGING_DIR_HOST="$(dirname "$(dirname "$apk")")" "$fakeroot" sh -ec 'tree=$1; shift; chown -R 0:0 "$tree"; exec "$@"' _ "$stage/package" "$@"
+fi
+(cd "$output" && sha256sum "$bundle" >"$bundle.sha256")
+printf '%s\n' "$output/$bundle"

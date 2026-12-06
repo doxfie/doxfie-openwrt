@@ -1,0 +1,482 @@
+'use strict';
+
+import { access, readfile, writefile, glob, popen, stat, unlink } from 'fs';
+import { cursor } from 'uci';
+import * as settings from 'doxfie.settings';
+
+const config_name = 'passwall2';
+const apply_file = '/var/run/doxfie-route-apply';
+const shared_route = '@shared';
+
+// Regional-indicator pairs are eight UTF-8 bytes, followed by a single country name.
+function country_label(name) {
+	for (let offset in [0, 4]) {
+		if (substr(name, offset, 3) != '\xf0\x9f\x87' || ord(name, offset + 3) < 166 || ord(name, offset + 3) > 191)
+			return false;
+	}
+	if (substr(name, 8, 1) != ' ' || length(name) < 11 || (length(name) - 9) % 2)
+		return false;
+	for (let pos = 9; pos < length(name); pos += 2) {
+		const lead = ord(name, pos);
+		const tail = ord(name, pos + 1);
+		if ((lead != 208 && lead != 209) || tail < 128 || tail > 191)
+			return false;
+	}
+	return true;
+}
+
+function is_server(node) {
+	return node?.['.type'] == 'nodes' && !settings.is_personal_proxy(node) && type(node.address) == 'string' &&
+		length(node.address) > 0 && type(node.remarks) == 'string' && (index(node.remarks, '[RU-bridge]') >= 0 || node.doxfie_country == '1' || country_label(node.remarks));
+}
+
+function ping(request) {
+	const id = request.args.id;
+	if (!match(id ?? '', /^[a-zA-Z0-9_]+$/))
+		return { state: 'unknown' };
+
+	const node = cursor().get_all('passwall2', id);
+	if (!is_server(node))
+		return { state: 'unknown' };
+
+	const host = replace(node.address, /^\[([0-9a-fA-F:]+)\]$/, '$1');
+	const port = int(node.port);
+	if (!match(host, /^([a-zA-Z0-9][a-zA-Z0-9.-]*|[0-9a-fA-F:]*:[0-9a-fA-F:.]+)$/) ||
+		!match(node.port ?? '', /^[0-9]{1,5}$/) || port < 1 || port > 65535 ||
+		!access('/usr/bin/tcping') || !access('/usr/bin/timeout'))
+		return { state: 'unavailable' };
+
+	const probe = popen(sprintf("LC_ALL=C /usr/bin/timeout 3 /usr/bin/tcping -c 1 -t 2 -p %d '%s' 2>/dev/null", port, host), 'r');
+	if (!probe)
+		return { state: 'unavailable' };
+
+	const output = probe.read('all');
+	probe.close();
+	const timing = match(output ?? '', /seq=[0-9]+ time=([0-9]+(\.[0-9]+)?) ms/);
+	return timing ? { state: 'ok', ms: +timing[1] } : { state: 'timeout' };
+}
+
+function runtime_status() {
+	let passwall_running = false;
+	let zapret_running = false;
+	for (let path in glob('/proc/[0-9]*/cmdline')) {
+		const cmdline = readfile(path);
+		if (!cmdline)
+			continue;
+		const args = split(cmdline, '\x00');
+		if (match(args[0], /^\/tmp\/etc\/passwall2\/bin\//)) {
+			for (let arg in args) {
+				if (match(arg, /\/acl_default\.json$/))
+					passwall_running = true;
+			}
+		}
+		if (match(args[0], /(^|\/)nfqws2?$/))
+			zapret_running = true;
+		if (passwall_running && zapret_running)
+			break;
+	}
+	return { passwall_running, zapret_running };
+}
+
+function route_label(ctx, id) {
+	switch (id) {
+	case '_direct': return { kind: 'direct' };
+	case '_blackhole': return { kind: 'blocked' };
+	case '_default': return { kind: 'default' };
+	case null:
+	case '': return { kind: 'inactive' };
+	}
+
+	const node = ctx.get_all('passwall2', id);
+	if (node?.['.type'] != 'nodes')
+		return { kind: 'missing' };
+	if (node.protocol == '_balancing')
+		return { kind: 'auto' };
+	return { kind: 'node', name: node.remarks || id };
+}
+
+function simple_route(ctx, shunt, rule, linked) {
+	const id = rule['.name'];
+	if (index(['default_node', 'main_node', 'preproxy_node'], id) >= 0 ||
+		match(id, /(^doxfie_shared_|_proxy_tag$|_fakedns$)/))
+		return false;
+	const target = shunt[id];
+	const kind = route_label(ctx, target).kind;
+	return shunt.type == 'Xray' && rule['.type'] == 'shunt_rules' &&
+		shunt.shunt_group == rule.group && (kind == 'node' || kind == 'auto' || (linked && kind == 'missing')) &&
+		!shunt[id + '_proxy_tag'] && shunt[id + '_dof_strict'] != '1';
+}
+
+function route_nodes(ctx) {
+	const nodes = [];
+	const proxies = [];
+	ctx.foreach(config_name, 'nodes', node => {
+		if (settings.is_personal_proxy(node))
+			push(proxies, node);
+		else if (is_server(node))
+			push(nodes, node);
+	});
+	return { nodes, proxies };
+}
+
+function auto_group(node) {
+	return node.group || 'default';
+}
+
+function auto_fallbacks(nodes) {
+	const candidates = filter(nodes, node => node.type == 'Xray' && node.protocol && node.port &&
+		!match(node.protocol, /^_/) && !node.chain_proxy);
+	return filter(candidates, fallback => !match(fallback.remarks, /(&&|\|\||\s$|[\r\n])/) &&
+		length(filter(candidates, node => lc(auto_group(node)) == lc(auto_group(fallback)) &&
+			node['.name'] != fallback['.name'])));
+}
+
+function shared_state(ctx, shunt, nodes) {
+	const profile = shunt['.name'];
+	const auto_id = 'doxfie_auto_' + profile;
+	const balancer = ctx.get_all(config_name, auto_id);
+	const owned = balancer?.['.type'] == 'nodes' && balancer.doxfie_owner == profile;
+	const fallbacks = owned || !balancer ? auto_fallbacks(nodes) : [];
+	const saved_mode = shunt.doxfie_shared_mode;
+	const saved_target = shunt.doxfie_shared_target;
+	const saved_rules = shunt.doxfie_shared_rules ?? [];
+	let renewed_target;
+	if (saved_mode == 'manual' && saved_target && !ctx.get_all(config_name, saved_target)) {
+		const matching = filter(nodes, node => node.remarks == shunt.doxfie_shared_name &&
+			auto_group(node) == shunt.doxfie_shared_group);
+		if (length(matching) == 1)
+			renewed_target = matching[0]['.name'];
+	}
+	const linked = [];
+	if (saved_target && type(saved_rules) == 'array') {
+		ctx.foreach(config_name, 'shunt_rules', rule => {
+			const id = rule['.name'];
+			const current = shunt[id];
+			if (index(saved_rules, id) >= 0 && (current == saved_target || (renewed_target && current == renewed_target)) &&
+				simple_route(ctx, shunt, rule, true))
+				push(linked, id);
+		});
+	}
+
+	const mode = saved_mode ?? (length(fallbacks) ? 'auto' : 'manual');
+	const target = mode == 'auto' ? (saved_mode ? balancer?.fallback_node : fallbacks[0]?.['.name']) :
+		renewed_target ?? saved_target;
+	const revision = sprintf('%J', [shunt.shunt_group, mode, target, saved_target, linked,
+		map(fallbacks, node => node['.name']),
+		owned, balancer?.fallback_node, balancer?.node_match_rule, balancer?.node_group,
+		balancer?.type, balancer?.protocol, balancer?.node_add_mode, balancer?.balancingStrategy,
+		balancer?.useCustomProbeUrl, balancer?.probeUrl]);
+	const stored_target = saved_mode == 'auto' && owned && length(filter(fallbacks, node => node['.name'] == target)) ?
+		auto_id : saved_mode == 'manual' && length(filter(nodes, node => node['.name'] == target)) ? target : null;
+	return { mode, target: target ?? '', revision, linked, auto_id, fallbacks, stored_target };
+}
+
+function set_auto(ctx, profile, id, fallback) {
+	const peers = filter(route_nodes(ctx).nodes, node => node['.name'] != fallback['.name'] &&
+		auto_group(node) == auto_group(fallback) && node.type == 'Xray' && node.protocol && !match(node.protocol, /^_/) && !node.chain_proxy);
+	const options = {
+		type: 'Xray',
+		protocol: '_balancing',
+		remarks: 'Doxfie: Авто (' + profile + ')',
+		doxfie_owner: profile,
+		node_add_mode: 'manual',
+		balancing_node: map(peers, node => node['.name']),
+		balancingStrategy: 'leastPing',
+		fallback_node: fallback['.name'],
+		useCustomProbeUrl: '1',
+		probeUrl: 'http://www.gstatic.com/generate_204'
+	};
+	if (!ctx.get_all(config_name, id) && !ctx.set(config_name, id, 'nodes'))
+		return false;
+	for (let option in options) {
+		if (!ctx.set(config_name, id, option, options[option]))
+			return false;
+	}
+	return true;
+}
+
+function auto_used_elsewhere(ctx, profile, auto_id, linked, changes) {
+	let referenced = false;
+	ctx.foreach(config_name, null, section => {
+		// Doxfie device rules follow the balancer in place, so they never block its update.
+		if (section['.type'] == 'acl_rule' && section.doxfie_owner == '1')
+			return;
+		for (let option in section) {
+			if (match(option, /^\./) || (section['.name'] == profile &&
+				(linked[option] || changes[option] || match(option, /^doxfie_shared_/))))
+				continue;
+			const value = section[option];
+			if (value == auto_id || (type(value) == 'array' && index(value, auto_id) >= 0))
+				referenced = true;
+		}
+	});
+	return referenced;
+}
+
+function apply_state() {
+	const state = readfile(apply_file);
+	if (state == 'running' && time() - (stat(apply_file)?.mtime ?? 0) > 660)
+		return 'restart_failed';
+	return state ?? 'idle';
+}
+
+function apply_routes(request) {
+	const profile = request.args.profile;
+	const changes = request.args.changes;
+	const shared_settings = request.args.shared ?? {};
+	const revision = request.args.expected_shared ?? '';
+	const update_shared = length(shared_settings) > 0;
+	const prefs = request.args.preferences ?? {};
+	const apply_prefs = length(prefs) > 0;
+	if (type(profile) != 'string' || !match(profile, /^[a-zA-Z0-9_]+$/) ||
+		type(changes) != 'array' || (!length(changes) && !update_shared && !apply_prefs) || length(changes) > 32 ||
+		type(shared_settings) != 'object' || type(prefs) != 'object' || type(revision) != 'string')
+		return { state: 'invalid' };
+	if (apply_state() == 'running' || settings.state().state == 'running')
+		return { state: 'busy' };
+
+	const ctx = cursor();
+	if (length(ctx.changes(config_name) ?? {}))
+		return { state: 'conflict' };
+	if (ctx.get(config_name, '@global[0]', 'node') != profile)
+		return { state: 'conflict' };
+	const shunt = ctx.get_all(config_name, profile);
+	if (shunt?.protocol != '_shunt')
+		return { state: 'conflict' };
+
+	const targets = route_nodes(ctx);
+	const shared = shared_state(ctx, shunt, targets.nodes);
+	if ((revision && revision != shared.revision) || ((update_shared || apply_prefs) && !revision))
+		return { state: 'conflict' };
+
+	const validated = {};
+	const linked = {};
+	for (let id in shared.linked)
+		linked[id] = true;
+	let links_changed = false;
+	let joining = false;
+	for (let change in changes) {
+		if (type(change?.rule) != 'string' || !match(change.rule, /^[a-zA-Z0-9_]+$/) ||
+			type(change?.target) != 'string' ||
+			(change.target != shared_route && !match(change.target, /^[a-zA-Z0-9_]+$/)) ||
+			type(change?.expected) != 'string' || validated[change.rule])
+			return { state: 'invalid' };
+
+		const rule = ctx.get_all(config_name, change.rule);
+		const was_linked = linked[change.rule];
+		const use_shared = change.target == shared_route;
+		const target_node = use_shared ? null : ctx.get_all(config_name, change.target);
+		if ((!revision && (was_linked || use_shared)) ||
+			(!use_shared && !is_server(target_node) && !settings.is_personal_proxy(target_node)) ||
+			!rule || !simple_route(ctx, shunt, rule, was_linked) ||
+			shunt[change.rule] != change.expected)
+			return { state: 'conflict' };
+		validated[change.rule] = change.target;
+		if (use_shared) {
+			linked[change.rule] = true;
+			joining = true;
+		} else {
+			delete linked[change.rule];
+		}
+		if (!!was_linked != use_shared)
+			links_changed = true;
+	}
+
+	let shared_target;
+	let fallback;
+	let manual_node;
+	const mode = update_shared ? shared_settings.mode : shared.mode;
+	if (update_shared || joining) {
+		if (shunt.type != 'Xray')
+			return { state: 'conflict' };
+		const target = update_shared ? shared_settings.target : shared.target;
+		if (mode == 'auto') {
+			for (let node in shared.fallbacks) {
+				if (node['.name'] == target)
+					fallback = node;
+			}
+			if (!fallback)
+				return { state: 'invalid' };
+			shared_target = shared.auto_id;
+		} else {
+			manual_node = filter(targets.nodes, node => node['.name'] == target)[0];
+			if (mode != 'manual' || !manual_node)
+				return { state: 'invalid' };
+			shared_target = target;
+		}
+		for (let id in linked)
+			validated[id] = shared_target;
+	}
+	for (let id in validated) {
+		if (validated[id] == shunt[id])
+			delete validated[id];
+	}
+
+	const linked_ids = keys(linked);
+	const configure_auto = fallback && (update_shared || shunt.doxfie_shared_mode != 'auto');
+	let device_restart = false;
+	if (configure_auto && auto_used_elsewhere(ctx, profile, shared.auto_id, linked, validated))
+		return { state: 'shared_conflict' };
+	const enabled = ctx.get(config_name, '@global[0]', 'enabled') == '1';
+	if (shared_target) {
+		let devices_ok = true;
+		ctx.foreach(config_name, 'acl_rule', acl => {
+			if (acl.doxfie_owner != '1' || acl.enabled != '1' || acl.mode != '1')
+				return;
+			if (acl.node != shared_target) {
+				devices_ok = ctx.set(config_name, acl['.name'], 'node', shared_target) && devices_ok;
+				device_restart = true;
+			} else if (configure_auto) {
+				device_restart = true;
+			}
+		});
+		if (!devices_ok)
+			return { state: 'failed' };
+	}
+	const restart = device_restart || length(validated) || (configure_auto && length(linked_ids));
+	if (enabled && restart && !apply_prefs && !access('/etc/init.d/passwall2'))
+		return { state: 'failed' };
+	for (let id in validated) {
+		if (!ctx.set(config_name, profile, id, validated[id]))
+			return { state: 'failed' };
+	}
+	if (configure_auto && !set_auto(ctx, profile, shared.auto_id, fallback))
+		return { state: 'failed' };
+	if (shared_target && (!ctx.set(config_name, profile, 'doxfie_shared_mode', mode) ||
+		!ctx.set(config_name, profile, 'doxfie_shared_target', shared_target)))
+		return { state: 'failed' };
+	if (manual_node && (!ctx.set(config_name, profile, 'doxfie_shared_name', manual_node.remarks) ||
+		!ctx.set(config_name, profile, 'doxfie_shared_group', auto_group(manual_node))))
+		return { state: 'failed' };
+	if (apply_prefs) {
+		if (prefs.profile != profile || prefs.revision != revision || shunt.type != 'Xray')
+			return { state: 'conflict' };
+		const result = settings.configured_routes(ctx, shunt, { ...prefs, wizard: false }, [...targets.nodes, ...targets.proxies], {
+			...shared, stored_target: shared_target ?? shared.stored_target, next_links: linked
+		});
+		if (result.state != 'valid')
+			return result;
+		const previous = readfile('/etc/config/passwall2', 1048576);
+		if (!ctx.commit(config_name))
+			return { state: 'failed' };
+		const job = settings.launch('apply', { requested: 'rules', previous });
+		if (job.state != 'running' && previous)
+			writefile('/etc/config/passwall2', previous);
+		return job;
+	}
+	if (links_changed && (length(linked_ids) ? !ctx.set(config_name, profile, 'doxfie_shared_rules', linked_ids) :
+		!ctx.delete(config_name, profile, 'doxfie_shared_rules')))
+		return { state: 'failed' };
+
+	if (enabled && restart && !writefile(apply_file, 'running'))
+		return { state: 'failed' };
+	if (!ctx.commit(config_name)) {
+		if (enabled && restart)
+			writefile(apply_file, 'failed');
+		return { state: 'failed' };
+	}
+	if (!enabled)
+		return { state: 'saved' };
+	if (!restart)
+		return { state: 'saved_no_restart' };
+
+	const command = "(if /etc/init.d/passwall2 restart; then printf applied; else printf restart_failed; fi > " +
+		apply_file + ".next && mv -f " + apply_file + ".next " + apply_file + ") </dev/null >/dev/null 2>&1 &";
+	if (system(command) != 0) {
+		writefile(apply_file, 'restart_failed');
+		return { state: 'restart_failed' };
+	}
+	return { state: 'running' };
+}
+
+function shunt_routes(ctx, shunt, nodes) {
+	if (shunt?.protocol != '_shunt')
+		return null;
+
+	const rules = [];
+	const shared = shared_state(ctx, shunt, nodes);
+	ctx.foreach('passwall2', 'shunt_rules', rule => {
+		if (rule.group == shunt.shunt_group) {
+			const linked = index(shared.linked, rule['.name']) >= 0;
+			push(rules, {
+				id: rule['.name'],
+				name: rule.remarks || rule['.name'],
+				target: shunt[rule['.name']],
+				editable: simple_route(ctx, shunt, rule, linked),
+				linked,
+				route: route_label(ctx, shunt[rule['.name']])
+			});
+		}
+	});
+	return {
+		id: shunt['.name'], fallback: route_label(ctx, shunt.default_node || '_direct'), rules,
+		shared: shunt.type == 'Xray' ? {
+			mode: shared.mode, target: shared.target, revision: shared.revision, ready: !!shared.stored_target,
+			auto_fallbacks: map(shared.fallbacks, node => node['.name'])
+		} : null
+	};
+}
+
+function overview() {
+	const ctx = cursor();
+	const config = ctx.get_all('passwall2', '@global[0]');
+	if (!config)
+		return { configured: false };
+
+	const targets = route_nodes(ctx);
+	let has_subscription = false;
+	ctx.foreach('passwall2', 'subscribe_list', subscription => {
+		if (subscription.url)
+			has_subscription = true;
+	});
+	const active = config.node ? ctx.get_all('passwall2', config.node) : null;
+	const runtime = runtime_status();
+	const shunt = shunt_routes(ctx, active, targets.nodes);
+	const xray = ctx.get_all(config_name, '@global_xray[0]');
+	const references = settings.proxy_references(ctx, map(targets.proxies, node => node['.name']));
+	return {
+		configured: true,
+		enabled: config.enabled == '1',
+		running: runtime.passwall_running,
+		zapret: runtime.zapret_running,
+		has_subscription,
+		nodes: map(targets.nodes, node => ({ id: node['.name'], name: node.remarks })),
+		proxies: map(targets.proxies, node => ({ ...settings.proxy_public(node), references: references[node['.name']] })),
+		xray: xray ? { override_destination: xray.sniffing_override_dest == '1' } : null,
+		shunt,
+		management: settings.details(ctx, active, shunt, has_subscription),
+		mode: !active ? 'none' : active.protocol == '_shunt' ? 'rules' :
+			active.protocol == '_balancing' ? 'auto' : 'manual',
+		selected: active?.['.name'],
+		fallback: active?.protocol == '_balancing' ? active.fallback_node : null
+	};
+}
+
+return {
+	'luci.doxfie': {
+		operation: { call: settings.state },
+		logs: { args: { only_errors: false }, call: request => ({ lines: settings.logs(request.args.only_errors) }) },
+		manage: { args: { action: '', data: {} }, call: request => {
+			const action = request.args.action;
+			const data = request.args.data ?? {};
+			if (action == 'backup_read') {
+				const path = '/tmp/doxfie-private/backup';
+				const contents = readfile(path, 1048576);
+				unlink(path);
+				return { contents };
+			}
+			if (apply_state() == 'running')
+				return { state: 'busy' };
+			const ctx = cursor();
+			const active_id = ctx.get(config_name, '@global[0]', 'node');
+			const active = active_id ? ctx.get_all(config_name, active_id) : null;
+			const targets = route_nodes(ctx);
+			const shared = active?.protocol == '_shunt' ? shared_state(ctx, active, targets.nodes) : null;
+			return settings.action(action, data, ctx, active, [...targets.nodes, ...targets.proxies], shared);
+		} },
+		overview: { call: overview },
+		ping: { args: { id: '' }, call: ping },
+		apply_state: { call: () => ({ state: apply_state() }) },
+		apply_routes: { args: { profile: '', changes: [], shared: {}, expected_shared: '', preferences: {} }, call: apply_routes }
+	}
+};

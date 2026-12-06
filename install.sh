@@ -1,0 +1,384 @@
+#!/bin/sh
+# DoxfieVPN для OpenWrt 25.12+ (apk)
+# https://github.com/doxfie-guides/doxfievpn-openwrt
+
+set -e
+
+DOH_PRIMARY="https://cloudflare-dns.com/dns-query"
+DOH_SECONDARY="https://1.1.1.1/dns-query"
+DOH_BOOTSTRAP="1.1.1.1,1.0.0.1,2606:4700:4700::1111,2606:4700:4700::1001"
+DOH_SYS_ADDR="127.0.0.53"
+DNS_FALLBACK="94.140.14.14"
+FEED_BASE="https://master.dl.sourceforge.net/project/openwrt-passwall-build"
+SHUNT="rulenode"
+TZ_NAME="Asia/Omsk"
+TZ_POSIX="<+06>-6"
+
+step() { echo; echo "[$1] $2"; }
+die()  { echo; echo "ОШИБКА: $*" >&2; exit 1; }
+
+case "${1:-}" in --doxfie|'') ;; *) die "неизвестный параметр" ;; esac
+cache=/etc/doxfie-packages
+panel_version() { apk list --installed luci-app-doxfie 2>/dev/null | sed -n 's/^luci-app-doxfie-\([^ ]*\) .*/\1/p'; }
+finish_panel() {
+  lan=$(uci -q get network.lan.ipaddr | awk '{print $1}' || true)
+  [ -n "$lan" ] || lan=192.168.1.1
+  echo "Откройте http://${lan%%/*}/cgi-bin/luci/admin/doxfie и вставьте ссылку подписки в мастер."
+}
+exclude_vpn_domains() {
+  ZEX=/opt/zapret/ipset/zapret-hosts-user-exclude.txt
+  if [ -x /etc/init.d/zapret ] && [ -d /opt/zapret/ipset ]; then
+    [ -f "$ZEX" ] || cp "$ZEX.default" "$ZEX"
+    chmod 644 "$ZEX"
+    changed=0
+    for d in doxfie.top doxfie.net; do
+      grep -qxF "$d" "$ZEX" || { echo "$d" >> "$ZEX"; changed=1; }
+    done
+    [ "$changed" = 0 ] || /etc/init.d/zapret restart
+    echo "  zapret найден: домены doxfie в исключениях"
+  fi
+}
+install_panel() {
+  mkdir -p "$cache"
+  if [ "$(panel_version)" != "$version" ]; then
+    if [ -n "$old" ]; then set -- --network=no; else set --; fi
+    apk "$@" add --allow-untrusted "$bundle" || die "не установился APK DoxfieVPN"
+  fi
+  cp "$bundle" "$cache/.$version.tmp" && mv "$cache/.$version.tmp" "$cache/$version.apk"
+  (cd "$cache" && printf '%s  %s\n' "$hash" "$version.apk" > "$version.sha256")
+  if [ "$old" != "$version" ]; then /etc/init.d/rpcd reload; fi
+}
+# --- 0. Проверки -------------------------------------------------------------
+
+[ "$(id -u)" = 0 ] || die "нужен root"
+command -v apk >/dev/null 2>&1 || die "нет apk — скрипт только для OpenWrt 25.12+"
+[ -f /etc/openwrt_release ] || die "это не OpenWrt"
+
+. /etc/openwrt_release
+BRANCH=$(echo "$DISTRIB_RELEASE" | cut -d. -f1,2)
+[ "$(apk version -t "$DISTRIB_RELEASE" 25.12)" != '<' ] || die "нужен OpenWrt 25.12 или новее"
+mountpoint=/overlay
+[ -d "$mountpoint" ] || mountpoint=/
+free_kb=$(df -Pk "$mountpoint" | awk 'NR==2 {print $4}')
+FREE=$((free_kb / 1024))
+existing=0
+if apk info -e luci-app-passwall2 >/dev/null 2>&1; then existing=1; fi
+for pkg in luci-app-passwall luci-app-openclash podkop luci-app-podkop luci-app-ssr-plus; do
+  if apk info -e "$pkg" >/dev/null 2>&1; then die "установлен конфликтующий пакет $pkg"; fi
+done
+if [ "$existing" = 1 ] || [ -s /etc/config/passwall2 ]; then
+  [ "$existing" = 1 ] && [ "$(uci -q get passwall2.rulenode)" = nodes ] &&
+    [ "$(uci -q get passwall2.rulenode.protocol)" = _shunt ] ||
+    die "нужен чистый роутер или PassWall2, установленный по нашему гайду"
+fi
+for conf in passwall2 dhcp network system https-dns-proxy; do
+  [ -z "$(uci -q changes "$conf")" ] || die "сначала сохраните изменения $conf в LuCI"
+done
+if [ "$existing" = 1 ]; then NEED=5; else NEED=80; fi
+[ "$FREE" -ge "$NEED" ] || die "свободно $FREE МиБ, требуется $NEED МиБ"
+echo "OpenWrt $DISTRIB_RELEASE ($DISTRIB_ARCH), свободно $FREE МиБ"
+oldmask=$(umask)
+umask 077
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+manifest=https://raw.githubusercontent.com/doxfie-guides/doxfievpn-openwrt/main/releases/latest.json
+wget -T 15 -O "$tmp/latest" "$manifest" || die "не скачался манифест"
+get() { jsonfilter -i "$tmp/latest" -e "@.$1"; }
+version=$(get version)
+echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$' || die "неверная версия"
+min=$(get min_openwrt)
+echo "$min" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?$' && [ "$(apk version -t "$DISTRIB_RELEASE" "$min")" != '<' ] || die "версия OpenWrt не поддерживается"
+bundle="$tmp/luci-app-doxfie-$version.apk"
+url=$(get url)
+[ "$url" = "https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download/v$version/${bundle##*/}" ] || die "неверный URL пакета"
+wget -T 30 -O "$bundle" "$url" || die "не скачался пакет"
+hash=$(get sha256)
+[ "$(sha256sum "$bundle" | cut -d' ' -f1)" = "$hash" ] || die "SHA256 не совпадает"
+old=$(panel_version)
+[ -z "$old" ] || [ "$(apk version -t "$old" "$version")" != '>' ] || die "уже установлена более новая панель"
+if ! mkdir /tmp/doxfie-install.lock 2>/dev/null; then die "установка уже запущена"; fi
+trap 'rm -rf "$tmp"; rmdir /tmp/doxfie-install.lock' EXIT
+backup=$(mktemp -d "/root/doxfie-preinstall-$(date +%Y%m%d-%H%M%S)-XXXXXX")
+echo "Копия конфигурации: $backup"
+apk info >"$backup/packages-before.txt"
+if [ -x /etc/init.d/https-dns-proxy ] && /etc/init.d/https-dns-proxy enabled; then touch "$backup/doh-enabled"; fi
+for conf in passwall2 dhcp network system https-dns-proxy; do
+  if [ -f "/etc/config/$conf" ]; then cp -p "/etc/config/$conf" "$backup/$conf"; fi
+done
+umask "$oldmask"
+if [ "$existing" = 1 ]; then
+  install_panel
+  exclude_vpn_domains
+  finish_panel
+  exit 0
+fi
+
+# --- 1. Репозиторий ----------------------------------------------------------
+
+step 1/6 "Репозиторий PassWall2"
+wget -q -O /etc/apk/keys/passwall.pub "$FEED_BASE/apk.pub" || die "не скачался ключ репозитория"
+FEEDS=/etc/apk/repositories.d/customfeeds.list
+touch "$FEEDS"
+for f in passwall_packages passwall_luci passwall2; do
+  URL="$FEED_BASE/releases/packages-$BRANCH/$DISTRIB_ARCH/$f/packages.adb"
+  grep -qxF "$URL" "$FEEDS" || echo "$URL" >> "$FEEDS"
+done
+apk update >/dev/null 2>&1 || die "apk update не прошёл — проверьте интернет на роутере"
+
+# --- 2. Пакеты ---------------------------------------------------------------
+
+step 2/6 "Пакеты PassWall2"
+apk add luci-app-passwall2 luci-i18n-passwall2-ru xray-core tcping >/dev/null
+apk add kmod-nft-socket kmod-nft-tproxy kmod-nft-nat >/dev/null
+
+if [ ! -e /etc/doxfie-baseline.conf ]; then
+  cp /etc/config/passwall2 /etc/doxfie-baseline.conf && chmod 600 /etc/doxfie-baseline.conf
+fi
+if dnsmasq --version 2>/dev/null | grep -q no-nftset; then
+  echo "  штатный dnsmasq собран без nftset — ставим dnsmasq-full"
+  # apk кладёт свой /etc/config/dhcp, поэтому текущий сохраняем и возвращаем
+  cp /etc/config/dhcp /tmp/dhcp.keep 2>/dev/null || true
+  apk del dnsmasq >/dev/null || die "не удалось заменить dnsmasq"
+  if ! apk add dnsmasq-full >/dev/null; then
+    apk add dnsmasq || true
+    [ ! -f /tmp/dhcp.keep ] || cp /tmp/dhcp.keep /etc/config/dhcp
+    /etc/init.d/dnsmasq restart || true
+    die "не установился dnsmasq-full"
+  fi
+  [ -f /tmp/dhcp.keep ] && mv /tmp/dhcp.keep /etc/config/dhcp
+  /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+fi
+/etc/init.d/rpcd restart >/dev/null 2>&1 || true
+
+# --- 3. DoH-резолвер ---------------------------------------------------------
+
+step 3/6 "DoH-резолвер"
+apk add https-dns-proxy luci-app-https-dns-proxy >/dev/null
+
+uci set https-dns-proxy.config.dnsmasq_config_update='0'
+uci set https-dns-proxy.config.force_dns='0'
+
+# [0] и [1] обслуживают прямой резолв PassWall2. Порты строго дефолтные:
+# PassWall2 сам вписывает 127.0.0.1#5053 / #5054 в dns_default_direct.conf,
+# и если увести прокси на другие порты, прямой резолв тихо сломается.
+uci set https-dns-proxy.@https-dns-proxy[0].resolver_url="$DOH_PRIMARY"
+uci set https-dns-proxy.@https-dns-proxy[0].bootstrap_dns="$DOH_BOOTSTRAP"
+uci set https-dns-proxy.@https-dns-proxy[0].listen_addr='127.0.0.1'
+uci set https-dns-proxy.@https-dns-proxy[0].listen_port='5053'
+uci set https-dns-proxy.@https-dns-proxy[1].resolver_url="$DOH_SECONDARY"
+uci set https-dns-proxy.@https-dns-proxy[1].bootstrap_dns="$DOH_BOOTSTRAP"
+uci set https-dns-proxy.@https-dns-proxy[1].listen_addr='127.0.0.1'
+uci set https-dns-proxy.@https-dns-proxy[1].listen_port='5054'
+
+# [2] — системный резолвер роутера, на обычном порту
+IDX=$(uci show https-dns-proxy 2>/dev/null | sed -n "s/.*@https-dns-proxy\[\([0-9]*\)\]\.listen_addr='$DOH_SYS_ADDR'/\1/p" | head -1)
+if [ -z "$IDX" ]; then
+  uci add https-dns-proxy https-dns-proxy >/dev/null
+  IDX=$(uci show https-dns-proxy | grep -c '@https-dns-proxy\[[0-9]*\]=')
+  IDX=$((IDX - 1))
+fi
+uci set https-dns-proxy.@https-dns-proxy[$IDX].resolver_url="$DOH_PRIMARY"
+uci set https-dns-proxy.@https-dns-proxy[$IDX].bootstrap_dns="$DOH_BOOTSTRAP"
+uci set https-dns-proxy.@https-dns-proxy[$IDX].listen_addr="$DOH_SYS_ADDR"
+uci set https-dns-proxy.@https-dns-proxy[$IDX].listen_port='53'
+
+# [gdns] — Google DoH под домены, которые Cloudflare не резолвит.
+# Зону gi.nalog.ru («Мой налог», lknpd/lkfl2) NS ФНС не отдают резолверам
+# Cloudflare: SERVFAIL. Google и AdGuard резолвят её нормально.
+uci set https-dns-proxy.gdns=https-dns-proxy
+uci set https-dns-proxy.gdns.resolver_url='https://dns.google/dns-query'
+uci set https-dns-proxy.gdns.bootstrap_dns="$DOH_BOOTSTRAP"
+uci set https-dns-proxy.gdns.listen_addr='127.0.0.1'
+uci set https-dns-proxy.gdns.listen_port='5055'
+
+uci commit https-dns-proxy
+/etc/init.d/https-dns-proxy enable >/dev/null 2>&1 || true
+/etc/init.d/https-dns-proxy restart
+sleep 4
+
+# split-DNS: эти зоны dnsmasq спрашивает у Google; PassWall2 переносит правила к себе
+for z in nalog.ru nalog.gov.ru; do
+  uci -q get dhcp.@dnsmasq[0].server 2>/dev/null | grep -qF "/$z/127.0.0.1#5055" \
+    || uci add_list dhcp.@dnsmasq[0].server="/$z/127.0.0.1#5055"
+done
+uci commit dhcp
+/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+
+for a in "127.0.0.1:5053" "127.0.0.1:5054" "127.0.0.1:5055" "$DOH_SYS_ADDR:53"; do
+  netstat -lnup 2>/dev/null | grep -q "$a" || die "https-dns-proxy не слушает $a (смотрите: logread -e https-dns-proxy)"
+done
+echo "  слушает 127.0.0.1:5053, 127.0.0.1:5054, 127.0.0.1:5055, $DOH_SYS_ADDR:53"
+
+# --- 4. WAN DNS --------------------------------------------------------------
+
+step 4/6 "DNS на WAN"
+WAN=$(uci show network 2>/dev/null | sed -n "s/^network\.\([a-z0-9_]*\)\.proto='pppoe'/\1/p" | head -1)
+[ -n "$WAN" ] || WAN=$(uci show network 2>/dev/null | sed -n "s/^network\.\([a-z0-9_]*\)\.proto='dhcp'/\1/p" | grep -v '^lan$' | head -1)
+[ -n "$WAN" ] || WAN=wan
+uci set network.$WAN.peerdns='0'
+# "|| true" обязателен: uci delete на несуществующей опции возвращает 1,
+# а с set -e это молча обрывает скрипт (на WAN по DHCP опции dns обычно нет)
+uci -q delete network.$WAN.dns || true
+uci add_list network.$WAN.dns="$DOH_SYS_ADDR"
+uci add_list network.$WAN.dns="$DNS_FALLBACK"
+uci commit network
+# без ifup: реконнект WAN оборвал бы связь, поэтому resolv.conf правится напрямую,
+# а uci-значение вступит в силу само при следующем подъёме интерфейса
+mkdir -p /tmp/resolv.conf.d
+printf '# Interface %s\nnameserver %s\nnameserver %s\n' "$WAN" "$DOH_SYS_ADDR" "$DNS_FALLBACK" \
+  > /tmp/resolv.conf.d/resolv.conf.auto
+echo "  $WAN -> $DOH_SYS_ADDR, запасной $DNS_FALLBACK"
+
+# --- 5. Заготовка PassWall2 --------------------------------------------------
+
+# Zapret ставится после скрипта, но при повторном запуске он уже может стоять.
+# Стратегия fake на весь TCP/443 бьёт и по Reality-хендшейку до наших нод —
+# всё, что PassWall2 шлёт в прокси, висит. По SNI это лечится исключением.
+exclude_vpn_domains
+
+step 5/6 "Базовая настройка PassWall2"
+if [ "$(uci -q get passwall2.$SHUNT)" != "nodes" ]; then
+  uci set passwall2.$SHUNT=nodes
+  uci set passwall2.$SHUNT.remarks="$SHUNT"
+fi
+uci set passwall2.$SHUNT.type='Xray'
+uci set passwall2.$SHUNT.protocol='_shunt'
+uci set passwall2.$SHUNT.default_node='_direct'
+uci set passwall2.$SHUNT.PrivateIP='_direct'
+uci set passwall2.$SHUNT.domainStrategy='AsIs'
+uci set passwall2.$SHUNT.domainMatcher='hybrid'
+uci set passwall2.$SHUNT.write_ipset_direct='1'
+uci set passwall2.$SHUNT.fakedns='1'
+# «Анализ данных GeoIP»: грузит адреса из geoip:-правил в nft-наборы. В common
+# есть geoip:telegram, а проверенная связка у всех роутеров — с включённой галкой
+uci set passwall2.$SHUNT.enable_geoview_ip='1'
+
+# Группы правил. Узел показывает и применяет только правила своей группы
+# (shunt_group), а новое правило в LuCI падает в открытую вкладку. Демо-правила
+# пакета лежат в CN/IR/RU: свои правила легко завести в одной группе, а узел
+# оставить в другой — тогда в таблице узла одна строка «По умолчанию», а
+# выпадашка группы врёт «default». Демо-правила, к которым узел не привязан,
+# убираем — остаётся одна группа «default», путаться не в чем
+for r in DirectFront ProxyFront DirectGame ProxyGame CN Iran Russia_Block Russia; do
+  [ "$(uci -q get passwall2.$r)" = shunt_rules ] || continue
+  [ -z "$(uci -q get passwall2.$SHUNT.$r)" ] || continue
+  uci delete passwall2.$r
+done
+
+# узел — в ту группу, где лежат оставшиеся правила (пустая группа = «default»)
+RULE_GROUPS=$(uci show passwall2 | sed -n 's/^passwall2\.\([^.=]*\)=shunt_rules$/\1/p' \
+  | while read -r r; do echo "g:$(uci -q get passwall2.$r.group)"; done | sort -u)
+N_GROUPS=0
+[ -n "$RULE_GROUPS" ] && N_GROUPS=$(echo "$RULE_GROUPS" | wc -l)
+if [ "$N_GROUPS" -le 1 ] && [ -n "${RULE_GROUPS#g:}" ]; then
+  uci set passwall2.$SHUNT.shunt_group="${RULE_GROUPS#g:}"
+elif [ "$N_GROUPS" -le 1 ]; then
+  uci -q delete passwall2.$SHUNT.shunt_group || true
+else
+  echo "  ВНИМАНИЕ: правила в разных группах: $(echo "$RULE_GROUPS" | sed 's/^g:$/default/; s/^g://' | tr '\n' ' ')"
+  echo "  узел $SHUNT видит только группу «$(uci -q get passwall2.$SHUNT.shunt_group || echo default)»"
+fi
+
+# демо-узел из стандартного конфига пакета: socks на passwall2.github, никуда не ведёт.
+# Ссылался на него только default_node у rulenode, а его мы выше перевели на _direct
+uci -q delete passwall2.examplenode || true
+
+uci -q get passwall2.@global[0] >/dev/null 2>&1 || uci add passwall2 global >/dev/null
+uci set passwall2.@global[0].enabled='1'
+uci set passwall2.@global[0].node="$SHUNT"
+uci set passwall2.@global[0].localhost_proxy='1'
+uci set passwall2.@global[0].client_proxy='1'
+
+# Автообновление geoip/geosite. По умолчанию выключено, а правила ссылаются на
+# geoip:telegram и geosite:*, так что без него списки навсегда остаются от пакета.
+# Качается с GitHub, то есть через туннель; одинаковый файл (sha256) не перезаписывается
+uci -q get passwall2.@global_rules[0] >/dev/null 2>&1 || uci add passwall2 global_rules >/dev/null
+uci set passwall2.@global_rules[0].update_week_mode='7'
+uci set passwall2.@global_rules[0].update_time_mode='5:00'
+uci set passwall2.@global_rules[0].geoip_update='1'
+uci set passwall2.@global_rules[0].geosite_update='1'
+
+# Часовой пояс. Из коробки OpenWrt живёт в UTC, и «5:00» у обновлений выше, как и
+# у автообновления подписки, — это 11:00 по Омску: PassWall2 после свежего geo
+# перезапускается и рвёт туннель посреди дня. Пояс, выставленный руками, не трогаем.
+# cron перечитает пояс сам: PassWall2 при рестарте ниже перезапускает его
+ZONE=$(uci -q get system.@system[0].zonename || true)
+if [ -z "$ZONE" ] || [ "$ZONE" = UTC ]; then
+  uci set system.@system[0].zonename="$TZ_NAME"
+  uci set system.@system[0].timezone="$TZ_POSIX"
+  uci commit system
+  /etc/init.d/system reload
+  echo "  часовой пояс: $TZ_NAME"
+else
+  echo "  часовой пояс: $ZONE (оставлен как есть)"
+fi
+
+# IPv6 в туннель. Без этого проксируемый сайт с AAAA уходит мимо VPN с домашнего
+# адреса: FakeDNS глушит AAAA не всегда (кэш dnsmasq после смены правил и рестартов),
+# а geoip:-правила по IPv6 не ловятся вовсе. IPv6 TProxy работает только с TPROXY
+uci -q get passwall2.@global_forwarding[0] >/dev/null 2>&1 || uci add passwall2 global_forwarding >/dev/null
+uci set passwall2.@global_forwarding[0].tcp_proxy_way='tproxy'
+uci set passwall2.@global_forwarding[0].ipv6_tproxy='1'
+uci commit passwall2
+
+# «Включить модуль» = enabled. Без него в LuCI висит «Core: Служба остановлена»
+[ "$(uci -q get passwall2.@global[0].enabled)" = 1 ] \
+  && echo "  узел $SHUNT создан, модуль включён, IPv6 идёт через PassWall2" \
+  || die "не удалось включить модуль PassWall2"
+
+/etc/init.d/passwall2 enable >/dev/null 2>&1 || true
+
+# ucitrack регистрирует триггеры только при своём старте, а на момент загрузки
+# роутера passwall2 ещё не было. Без этого рестарта Save & Apply в LuCI сохранит
+# конфиг, но службу не перезапустит, и будет работать старая конфигурация.
+/etc/init.d/ucitrack restart >/dev/null 2>&1 || true
+sleep 2
+if ubus call service list '{"name":"ucitrack","verbose":true}' 2>/dev/null | grep -q passwall2; then
+  echo "  Save & Apply будет перезапускать PassWall2 сам"
+else
+  echo "  ВНИМАНИЕ: триггер ucitrack не зарегистрировался,"
+  echo "  перезапускать PassWall2 придётся вручную"
+fi
+
+/etc/init.d/passwall2 restart
+sleep 8
+
+install_panel
+
+# --- 6. Проверка -------------------------------------------------------------
+
+step 6/6 "Проверка"
+FAIL=0
+check_dns() {
+  IP=$(nslookup example.com "$1" 2>/dev/null | sed -n '/Name:/,$p' | grep -m1 -oE '[0-9]{1,3}(\.[0-9]{1,3}){3}' || true)
+  if [ -n "$IP" ]; then echo "  DNS $2: ok"; else echo "  DNS $2: НЕ РАБОТАЕТ"; FAIL=1; fi
+}
+check_dns 127.0.0.1 "для клиентов"
+check_dns "$DOH_SYS_ADDR" "системный"
+if nslookup -port=5055 lknpd.nalog.ru 127.0.0.1 2>/dev/null | sed -n '/Name:/,$p' | grep -qE '[0-9]{1,3}(\.[0-9]{1,3}){3}'; then
+  echo "  DNS для nalog.ru: ok"
+else
+  echo "  DNS для nalog.ru: НЕ РАБОТАЕТ (Мой налог не откроется)"; FAIL=1
+fi
+
+# Сам роутер теперь тоже ходит через PassWall2 (localhost_proxy), а xray после
+# рестарта поднимается не сразу: первые секунды соединения уходят в пустоту, curl
+# отвечает 000, хотя через полминуты всё работает. Поэтому несколько попыток
+CODE=
+for i in 1 2 3 4 5 6; do
+  CODE=$(curl -s -o /dev/null -m 10 -w '%{http_code}' https://www.google.com/generate_204 2>/dev/null || true)
+  [ "$CODE" = 204 ] && break
+  [ "$i" = 1 ] && echo "  интернет: ждём, пока поднимется PassWall2..."
+  sleep 5
+done
+if [ "$CODE" = 204 ]; then echo "  интернет: ok"; else echo "  интернет: НЕ РАБОТАЕТ (код '$CODE')"; FAIL=1; fi
+
+echo
+if [ "$FAIL" = 0 ]; then
+  finish_panel
+else
+  echo "Что-то не поднялось. Логи:"
+  echo "  logread -e https-dns-proxy"
+  echo "  logread | grep passwall2"
+  exit 1
+fi

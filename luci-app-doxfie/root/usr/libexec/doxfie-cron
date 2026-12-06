@@ -1,0 +1,12 @@
+#!/bin/sh
+# Refresh managed subscriptions and the matching preset catalog once a day.
+[ -x /usr/bin/ucode ] || exit 0
+umask 077
+/usr/bin/ucode -e '
+	import * as app from "doxfie.settings";
+	import { cursor } from "uci";
+	const ctx = cursor();
+	if (!app.subscription_info(ctx).managed || app.state().state == "running")
+		exit(0);
+	app.action("daily", {}, ctx, null, [], null);
+'

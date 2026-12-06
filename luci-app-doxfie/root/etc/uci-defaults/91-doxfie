@@ -1,0 +1,16 @@
+#!/bin/sh
+umask 077
+[ -f /etc/config/passwall2 ] || exit 1
+[ -e /etc/doxfie-baseline.conf ] || cp /etc/config/passwall2 /etc/doxfie-baseline.conf || exit 1
+chmod 600 /etc/doxfie-baseline.conf
+if [ -z "$(uci changes passwall2)" ]; then
+	uci -q set 'passwall2.@global[0].hide_from_luci=1' && uci -q commit passwall2
+fi
+
+if [ -d /etc/crontabs ]; then
+	grep -qF '/usr/libexec/doxfie-cron' /etc/crontabs/root 2>/dev/null ||
+		printf '%s\n' '15 5 * * * /usr/libexec/doxfie-cron' >>/etc/crontabs/root
+fi
+[ ! -x /etc/init.d/cron ] || /etc/init.d/cron reload >/dev/null 2>&1
+[ ! -x /etc/init.d/rpcd ] || /etc/init.d/rpcd reload >/dev/null 2>&1
+exit 0

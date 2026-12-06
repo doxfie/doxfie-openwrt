@@ -1,0 +1,34 @@
+#!/bin/sh
+set -eu
+umask 077
+space=/overlay
+[ -d "$space" ] || space=/
+[ "$(df -Pk "$space" | awk 'NR==2 {print $4}')" -ge 12288 ] || { echo 'Для Zapret нужно 12 МиБ свободного места'; exit 1; }
+if [ ! -x /opt/zapret-manager-luci/backend.sh ]; then
+  installer=/tmp/doxfie-job/zapret-manager.sh
+  trap 'rm -f "$installer"' EXIT
+  curl --disable -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 60 --max-filesize 10000000 -o "$installer" https://raw.githubusercontent.com/StressOzz/Zapret-Manager/3b1291badd849ae5ecae535f83a67ec8446b634c/ZapretManager_LuCI.sh
+  echo "8a65a79c7f9a252eb2b5c6843e048c5469c9fc28186e9cc58ffb017cd3daf8d3  $installer" | sha256sum -c -
+  (umask 022; sh "$installer" flash </dev/null)
+fi
+if [ ! -x /etc/init.d/zapret ]; then
+  reply=$(umask 022; /opt/zapret-manager-luci/backend.sh zapret_action install)
+  [ "$(jsonfilter -s "$reply" -e '@.job')" = install_zapret ] || { echo 'Zapret Manager отклонил установку'; exit 1; }
+  log=/tmp/zapret-manager-luci/install_zapret.log
+  i=0
+  until grep -q '^__DONE__ ' "$log" 2>/dev/null; do
+    i=$((i+1)); [ "$i" -lt 240 ] || { echo 'Установка продолжается в Zapret Manager'; exit 1; }; sleep 2
+  done
+  grep -qx '__DONE__ 0' "$log" || { echo 'Ошибка установки в журнале Zapret Manager'; exit 1; }
+fi
+[ -x /etc/init.d/zapret ]
+file=/opt/zapret/ipset/zapret-hosts-user-exclude.txt
+[ -f "$file" ] || cp "$file.default" "$file"
+chmod 644 "$file"
+changed=0
+for domain in doxfie.net doxfie.top; do
+  grep -qxF "$domain" "$file" || { echo "$domain" >> "$file"; changed=1; }
+done
+[ "$changed" = 0 ] || /etc/init.d/zapret restart
+
+grep -qxF doxfie.net "$file" && grep -qxF doxfie.top "$file"

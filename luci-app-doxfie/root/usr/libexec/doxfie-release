@@ -1,0 +1,76 @@
+#!/bin/sh
+set -eu
+umask 077
+dir=/tmp/doxfie-release
+cache=/etc/doxfie-packages
+manifest=https://raw.githubusercontent.com/doxfie-guides/doxfievpn-openwrt/main/releases/latest.json
+base=https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download
+mkdir -p "$dir"
+get() { jsonfilter -i "$dir/next" -e "@.$1"; }
+installed() { apk list --installed luci-app-doxfie 2>/dev/null | sed -n 's/^luci-app-doxfie-\([^ ]*\) .*/\1/p'; }
+fetch() { curl --disable -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 4 --max-time "$1" --max-filesize "$2" -o "$3" "$4"; }
+fail() { echo "$1"; exit 1; }
+luci_ready() {
+  for proto in http https; do
+    for listener in $(uci -q get "uhttpd.main.listen_$proto"); do
+      host=${listener%:*}
+      case "$host" in 0.0.0.0) host=127.0.0.1;; '[::]') host='[::1]';; esac
+      code=$(curl --disable --noproxy '*' -ks -o /dev/null --max-time 2 -w '%{http_code}' "$proto://$host:${listener##*:}/cgi-bin/luci/admin/doxfie" || true)
+      case "$code" in 200|301|302|303|307|308|401|403) return 0;; esac
+    done
+  done
+  return 1
+}
+health() {
+  /etc/init.d/rpcd reload || return 1
+  for i in 1 2 3 4 5 6 7 8; do
+    if ubus -t 2 list luci.doxfie | grep -qx luci.doxfie &&
+       [ -s /www/luci-static/resources/view/doxfie/dashboard.js ] &&
+       [ -s /usr/share/luci/menu.d/luci-app-doxfie.json ] &&
+       ubus -t 4 call luci.doxfie overview >/dev/null 2>&1 && luci_ready; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+action=${1:?}
+if [ "$action" = install ]; then
+  lock=/tmp/doxfie-install.lock
+  mkdir "$lock" 2>/dev/null || fail 'Установка уже выполняется'
+  trap 'rmdir "$lock"' EXIT
+fi
+now=$(date +%s)
+if [ "$action" = cached ] && [ -f "$dir/checked" ] && [ $((now - $(cat "$dir/checked"))) -lt 21600 ]; then exit 0; fi
+echo "$now" > "$dir/checked"
+rm -f "$dir/available"
+fetch 8 32768 "$dir/next" "$manifest" || fail 'Не удалось скачать манифест'
+v=$(get version)
+echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$' || fail 'Некорректная версия'
+url=$(get url)
+[ "$url" = "$base/v$v/luci-app-doxfie-$v.apk" ] || fail 'Некорректный адрес APK'
+hash=$(get sha256)
+echo "$hash" | grep -Eq '^[0-9a-f]{64}$' || fail 'Некорректный SHA256'
+. /etc/openwrt_release
+min=$(get min_openwrt)
+echo "$min" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?$' && [ "$(apk version -t "$DISTRIB_RELEASE" "$min")" != '<' ] || fail 'Требуется более новая OpenWrt'
+old=$(installed)
+[ -n "$old" ] || fail 'Не удалось определить установленную версию'
+[ "$(apk version -t "$v" "$old")" = '>' ] || exit 0
+mv -f "$dir/next" "$dir/available"
+[ "$action" = install ] || exit 0
+[ "$v" = "${2:-}" ] || fail 'Версия релиза изменилась, проверьте обновления'
+[ -f "$cache/$old.apk" ] && (cd "$cache" && sha256sum -c "$old.sha256" >/dev/null) || fail 'Нет проверенной копии установленного APK для отката'
+path="$dir/luci-app-doxfie-$v.apk"
+fetch 35 2097152 "$path" "$url" || fail 'Не удалось скачать APK'
+[ "$(sha256sum "$path" | cut -d' ' -f1)" = "$hash" ] || fail 'SHA256 APK не совпадает'
+(cd "$cache" && cp "$path" "$v.apk.tmp" && printf '%s  %s\n' "$hash" "$v.apk" > "$v.sha256.tmp" &&
+  mv -f "$v.apk.tmp" "$v.apk" && mv -f "$v.sha256.tmp" "$v.sha256") || fail 'Недостаточно места для копии APK'
+if apk --network=no add --allow-untrusted "$path" && [ "$(installed)" = "$v" ] && health; then
+  rm -f "$dir/available"
+  for f in "$cache"/*.apk; do
+    case "$f" in "$cache/$old.apk"|"$cache/$v.apk") ;; *) rm -f "$f" "${f%.apk}.sha256";; esac
+  done
+  exit 0
+fi
+apk --network=no add --allow-untrusted "$cache/$old.apk" && [ "$(installed)" = "$old" ] && health || fail 'Не удалось восстановить прежнюю версию'
+rm -f "$cache/$v.apk" "$cache/$v.sha256"
+fail 'Ошибка установки, прежняя версия восстановлена'

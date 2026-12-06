@@ -1,0 +1,7 @@
+{
+	"luci-app-doxfie": {
+		"description": "View Doxfie status and manage VPN rule routes",
+		"read": { "ubus": { "luci.doxfie": ["overview", "ping", "apply_state", "operation", "logs"] } },
+		"write": { "ubus": { "luci.doxfie": ["apply_routes", "manage"] } }
+	}
+}
