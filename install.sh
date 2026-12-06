@@ -81,7 +81,7 @@ oldmask=$(umask)
 umask 077
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-manifest=https://raw.githubusercontent.com/doxfie-guides/doxfievpn-openwrt/main/releases/latest.json
+manifest=https://raw.githubusercontent.com/doxfie-guides/doxfievpn-openwrt/refs/heads/main/releases/latest.json
 wget -T 15 -O "$tmp/latest" "$manifest" || die "не скачался манифест"
 get() { jsonfilter -i "$tmp/latest" -e "@.$1"; }
 version=$(get version)
@@ -92,13 +92,9 @@ bundle="$tmp/luci-app-doxfie-$version.apk"
 url=$(get url)
 [ "$url" = "https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download/v$version/${bundle##*/}" ] || die "неверный URL пакета"
 # Raw GitHub works on some connections where the Release endpoint times out.
-mirror_host=https://raw.githubusercontent.com/doxfie-guides/doxfievpn-openwrt/main
-mirror=$(get mirror || true)
-if [ "$mirror" = "$mirror_host/releases/v$version/${bundle##*/}" ]; then
-  wget -T 15 -O "$bundle" "$mirror" || wget -T 30 -O "$bundle" "$url" || die "не скачался пакет"
-else
-  wget -T 30 -O "$bundle" "$url" || die "не скачался пакет"
-fi
+mirror_host=https://raw.githubusercontent.com/doxfie-guides/doxfievpn-openwrt/refs/heads/main
+mirror="$mirror_host/releases/v$version/${bundle##*/}"
+wget -T 15 -O "$bundle" "$mirror" || wget -T 30 -O "$bundle" "$url" || die "не скачался пакет"
 hash=$(get sha256)
 [ "$(sha256sum "$bundle" | cut -d' ' -f1)" = "$hash" ] || die "SHA256 не совпадает"
 old=$(panel_version)
