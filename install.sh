@@ -1,6 +1,6 @@
 #!/bin/sh
 # DoxfieVPN для OpenWrt 25.12+ (apk)
-# https://github.com/doxfie-guides/doxfievpn-openwrt
+# https://github.com/doxfie/doxfie-openwrt
 
 set -e
 
@@ -11,8 +11,6 @@ DOH_SYS_ADDR="127.0.0.53"
 DNS_FALLBACK="94.140.14.14"
 FEED_BASE="https://master.dl.sourceforge.net/project/openwrt-passwall-build"
 SHUNT="rulenode"
-TZ_NAME="Asia/Omsk"
-TZ_POSIX="<+06>-6"
 
 step() { echo; echo "[$1] $2"; }
 die()  { echo; echo "ОШИБКА: $*" >&2; exit 1; }
@@ -81,7 +79,7 @@ oldmask=$(umask)
 umask 077
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-manifest=https://raw.githubusercontent.com/doxfie-guides/doxfievpn-openwrt/refs/heads/main/releases/latest.json
+manifest=https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/latest.json
 wget -T 15 -O "$tmp/latest" "$manifest" || die "не скачался манифест"
 get() { jsonfilter -i "$tmp/latest" -e "@.$1"; }
 version=$(get version)
@@ -90,11 +88,13 @@ min=$(get min_openwrt)
 echo "$min" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?$' && [ "$(apk version -t "$DISTRIB_RELEASE" "$min")" != '<' ] || die "версия OpenWrt не поддерживается"
 bundle="$tmp/luci-app-doxfie-$version.apk"
 url=$(get url)
-[ "$url" = "https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download/v$version/${bundle##*/}" ] || die "неверный URL пакета"
+release="https://github.com/doxfie/doxfie-openwrt/releases/download/v$version/${bundle##*/}"
+legacy_release="https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download/v$version/${bundle##*/}"
+[ "$url" = "$release" ] || [ "$url" = "$legacy_release" ] || die "неверный URL пакета"
 # Raw GitHub works on some connections where the Release endpoint times out.
-mirror_host=https://raw.githubusercontent.com/doxfie-guides/doxfievpn-openwrt/refs/heads/main
+mirror_host=https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main
 mirror="$mirror_host/releases/v$version/${bundle##*/}"
-wget -T 15 -O "$bundle" "$mirror" || wget -T 30 -O "$bundle" "$url" || die "не скачался пакет"
+wget -T 15 -O "$bundle" "$mirror" || wget -T 30 -O "$bundle" "$release" || die "не скачался пакет"
 hash=$(get sha256)
 [ "$(sha256sum "$bundle" | cut -d' ' -f1)" = "$hash" ] || die "SHA256 не совпадает"
 old=$(panel_version)
@@ -300,21 +300,6 @@ uci set passwall2.@global_rules[0].update_week_mode='7'
 uci set passwall2.@global_rules[0].update_time_mode='5:00'
 uci set passwall2.@global_rules[0].geoip_update='1'
 uci set passwall2.@global_rules[0].geosite_update='1'
-
-# Часовой пояс. Из коробки OpenWrt живёт в UTC, и «5:00» у обновлений выше, как и
-# у автообновления подписки, — это 11:00 по Омску: PassWall2 после свежего geo
-# перезапускается и рвёт туннель посреди дня. Пояс, выставленный руками, не трогаем.
-# cron перечитает пояс сам: PassWall2 при рестарте ниже перезапускает его
-ZONE=$(uci -q get system.@system[0].zonename || true)
-if [ -z "$ZONE" ] || [ "$ZONE" = UTC ]; then
-  uci set system.@system[0].zonename="$TZ_NAME"
-  uci set system.@system[0].timezone="$TZ_POSIX"
-  uci commit system
-  /etc/init.d/system reload
-  echo "  часовой пояс: $TZ_NAME"
-else
-  echo "  часовой пояс: $ZONE (оставлен как есть)"
-fi
 
 # IPv6 в туннель. Без этого проксируемый сайт с AAAA уходит мимо VPN с домашнего
 # адреса: FakeDNS глушит AAAA не всегда (кэш dnsmasq после смены правил и рестартов),

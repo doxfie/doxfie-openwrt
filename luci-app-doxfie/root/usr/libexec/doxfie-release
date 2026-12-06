@@ -3,8 +3,8 @@ set -eu
 umask 077
 dir=/tmp/doxfie-release
 cache=/etc/doxfie-packages
-manifest=https://raw.githubusercontent.com/doxfie-guides/doxfievpn-openwrt/main/releases/latest.json
-base=https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download
+manifest=https://raw.githubusercontent.com/doxfie/doxfie-openwrt/main/releases/latest.json
+base=https://github.com/doxfie/doxfie-openwrt/releases/download
 mkdir -p "$dir"
 get() { jsonfilter -i "$dir/next" -e "@.$1"; }
 installed() { apk list --installed luci-app-doxfie 2>/dev/null | sed -n 's/^luci-app-doxfie-\([^ ]*\) .*/\1/p'; }
@@ -46,7 +46,9 @@ fetch 8 32768 "$dir/next" "$manifest" || fail 'Не удалось скачат�
 v=$(get version)
 echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$' || fail 'Некорректная версия'
 url=$(get url)
-[ "$url" = "$base/v$v/luci-app-doxfie-$v.apk" ] || fail 'Некорректный адрес APK'
+release="$base/v$v/luci-app-doxfie-$v.apk"
+legacy_release="https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download/v$v/luci-app-doxfie-$v.apk"
+[ "$url" = "$release" ] || [ "$url" = "$legacy_release" ] || fail 'Некорректный адрес APK'
 hash=$(get sha256)
 echo "$hash" | grep -Eq '^[0-9a-f]{64}$' || fail 'Некорректный SHA256'
 . /etc/openwrt_release
@@ -60,7 +62,8 @@ mv -f "$dir/next" "$dir/available"
 [ "$v" = "${2:-}" ] || fail 'Версия релиза изменилась, проверьте обновления'
 [ -f "$cache/$old.apk" ] && (cd "$cache" && sha256sum -c "$old.sha256" >/dev/null) || fail 'Нет проверенной копии установленного APK для отката'
 path="$dir/luci-app-doxfie-$v.apk"
-fetch 35 2097152 "$path" "$url" || fail 'Не удалось скачать APK'
+mirror=https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/v$v/luci-app-doxfie-$v.apk
+fetch 12 2097152 "$path" "$mirror" || fetch 35 2097152 "$path" "$release" || fail 'Не удалось скачать APK'
 [ "$(sha256sum "$path" | cut -d' ' -f1)" = "$hash" ] || fail 'SHA256 APK не совпадает'
 (cd "$cache" && cp "$path" "$v.apk.tmp" && printf '%s  %s\n' "$hash" "$v.apk" > "$v.sha256.tmp" &&
   mv -f "$v.apk.tmp" "$v.apk" && mv -f "$v.sha256.tmp" "$v.sha256") || fail 'Недостаточно места для копии APK'

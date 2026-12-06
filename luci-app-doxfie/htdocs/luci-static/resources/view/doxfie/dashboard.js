@@ -382,7 +382,7 @@ function serviceTab(data, ui) {
 		section('Информация', [
 			...Object.entries({ doxfie: 'DoxfieVPN', passwall: 'PassWall2', xray: 'Xray' }).map(([key, label]) =>
 				row(label, data.management.versions[key] ?? '—')),
-			linkRow('Инструкция', 'https://github.com/doxfie-guides/doxfievpn-openwrt'),
+			linkRow('Инструкция', 'https://github.com/doxfie/doxfie-openwrt'),
 			linkRow('Расширенные настройки PassWall2', passwall + '/settings')
 		])
 	];

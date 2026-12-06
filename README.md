@@ -9,12 +9,14 @@
 Выполните в SSH роутера:
 
 ```sh
-wget -O /tmp/doxfie-install.sh https://raw.githubusercontent.com/doxfie-guides/doxfievpn-openwrt/81e854a91996f3bd3b05e4ede13e3dde1f86c782/install.sh && sh /tmp/doxfie-install.sh
+wget -O /tmp/doxfie-install.sh https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/install.sh && sh /tmp/doxfie-install.sh
 ```
 
 Скрипт подготовит PassWall2, Xray, DNS-over-HTTPS и установит панель. При повторном запуске он обновит панель и сохранит VPN-настройки. Установка поддерживает чистый роутер и PassWall2 с профилем `rulenode` из гайда PassWall2 и Zapret. При конфликте с другим прокси или собственной конфигурацией PassWall2 установщик остановится перед изменениями.
 
 Откройте **DoxfieVPN** в верхнем меню LuCI или перейдите по адресу, который вывел установщик. Вставьте ссылку подписки, выберите сайты и примените настройки. Роутер занимает одно устройство в подписке. Zapret можно установить отдельно с главной страницы DoxfieVPN. Для установки Zapret потребуется еще **12 МиБ** свободного места.
+
+Установщик сохраняет часовой пояс OpenWrt. По умолчанию базы маршрутизации обновляются в 05:00, а подписка в 05:15 по времени роутера. Часовой пояс можно поменять в **LuCI → Система → Система**.
 
 ### Сброс и удаление
 

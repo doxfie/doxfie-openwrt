@@ -382,7 +382,7 @@ function sync_presets() {
 	const ctx = cursor();
 	const curated = settings.presets();
 	const cmd = 'curl --disable -fsS --proto "=https" --connect-timeout 5 --max-time 15 --max-filesize 65536 ' +
-		'https://raw.githubusercontent.com/doxfie-guides/doxfievpn-openwrt/main/luci-app-doxfie/root/usr/share/doxfie/presets.json ' +
+		'https://raw.githubusercontent.com/doxfie/doxfie-openwrt/main/luci-app-doxfie/root/usr/share/doxfie/presets.json ' +
 		'-o /tmp/doxfie-job/presets';
 	if (system(cmd) != 0)
 		return { state: 'preset_unavailable' };
