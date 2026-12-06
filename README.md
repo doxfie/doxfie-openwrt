@@ -9,7 +9,7 @@
 Выполните в SSH роутера:
 
 ```sh
-wget -O /tmp/doxfie-install.sh https://raw.githubusercontent.com/doxfie-guides/doxfievpn-openwrt/refs/heads/main/install.sh && sh /tmp/doxfie-install.sh
+wget -O /tmp/doxfie-install.sh https://raw.githubusercontent.com/doxfie-guides/doxfievpn-openwrt/81e854a91996f3bd3b05e4ede13e3dde1f86c782/install.sh && sh /tmp/doxfie-install.sh
 ```
 
 Скрипт подготовит PassWall2, Xray, DNS-over-HTTPS и установит панель. При повторном запуске он обновит панель и сохранит VPN-настройки. Установка поддерживает чистый роутер и PassWall2 с профилем `rulenode` из гайда PassWall2 и Zapret. При конфликте с другим прокси или собственной конфигурацией PassWall2 установщик остановится перед изменениями.
@@ -26,6 +26,6 @@ wget -O /tmp/doxfie-install.sh https://raw.githubusercontent.com/doxfie-guides/d
 
 1. Установите версию в Makefile пакета и соберите APK через `build-apk.sh` с `apk` из SDK OpenWrt 25.12. Скрипт положит APK и SHA256 в `dist/`.
 2. Создайте GitHub Release с тегом `v<версия APK>` и загрузите оба файла. Откройте ссылку из Release и сверьте SHA256 скачанного APK.
-3. Обновите `releases/latest.json` в `main`. Добавьте копию APK в `releases/v<версия APK>/` и укажите в манифесте `version`, `url`, `mirror`, `sha256`, `min_openwrt` и короткий список `changes` на русском языке. Установщик берет копию через Raw GitHub. Если она недоступна, он скачивает APK из Release.
+3. Обновите `releases/latest.json` в `main`. Добавьте копию APK в `releases/v<версия APK>/` и укажите в манифесте `version`, `url`, `mirror`, `sha256`, `min_openwrt` и короткий список `changes` на русском языке. Установщик берет копию через Raw GitHub. Если она недоступна, он скачивает APK из Release. При изменении установщика обновите ссылку на его коммит в команде выше.
 
 Установка и панель скачивают манифест по HTTPS и проверяют SHA256 перед передачей APK в `apk add --allow-untrusted`. Подлинность манифеста опирается на HTTPS и доступ к этому репозиторию. Скрипт сохраняет копию APK для отката. На роутере с панелью, установленной вручную, запустите команду быстрой установки один раз, чтобы подготовить эту копию. Панель проверяет обновления в фоне раз в 6 часов и по кнопке в **Обслуживании**.
