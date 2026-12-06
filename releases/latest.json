@@ -1,0 +1,11 @@
+{
+  "version": "1.1.0-r1",
+  "url": "https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download/v1.1.0-r1/luci-app-doxfie-1.1.0-r1.apk",
+  "sha256": "aeb876405dc18e47b143dc9be0b05bb3438e5d47b2e340bccc66cb62387c3442",
+  "min_openwrt": "25.12",
+  "changes": [
+    "Мастер принимает прямые серверы стран и резервные мосты.",
+    "Добавлены установка Zapret и обновление панели из LuCI.",
+    "Восстановлены цвета карточек темной темы."
+  ]
+}
