@@ -91,7 +91,14 @@ echo "$min" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?$' && [ "$(apk version -t "$DI
 bundle="$tmp/luci-app-doxfie-$version.apk"
 url=$(get url)
 [ "$url" = "https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download/v$version/${bundle##*/}" ] || die "неверный URL пакета"
-wget -T 30 -O "$bundle" "$url" || die "не скачался пакет"
+# Raw GitHub works on some connections where the Release endpoint times out.
+mirror_host=https://raw.githubusercontent.com/doxfie-guides/doxfievpn-openwrt/main
+mirror=$(get mirror || true)
+if [ "$mirror" = "$mirror_host/releases/v$version/${bundle##*/}" ]; then
+  wget -T 15 -O "$bundle" "$mirror" || wget -T 30 -O "$bundle" "$url" || die "не скачался пакет"
+else
+  wget -T 30 -O "$bundle" "$url" || die "не скачался пакет"
+fi
 hash=$(get sha256)
 [ "$(sha256sum "$bundle" | cut -d' ' -f1)" = "$hash" ] || die "SHA256 не совпадает"
 old=$(panel_version)

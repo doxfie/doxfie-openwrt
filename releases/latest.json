@@ -7,5 +7,6 @@
     "Мастер принимает прямые серверы стран и резервные мосты.",
     "Добавлены установка Zapret и обновление панели из LuCI.",
     "Восстановлены цвета карточек темной темы."
-  ]
+  ],
+  "mirror": "https://raw.githubusercontent.com/doxfie-guides/doxfievpn-openwrt/main/releases/v1.1.0-r1/luci-app-doxfie-1.1.0-r1.apk"
 }
