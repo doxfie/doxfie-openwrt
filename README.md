@@ -9,7 +9,7 @@
 Выполните в SSH роутера:
 
 ```sh
-wget -O /tmp/doxfie-install.sh https://raw.githubusercontent.com/doxfie/doxfie-openwrt/613e25de10b4c4484778f0d19418d6a760aba998/install.sh && sh /tmp/doxfie-install.sh
+wget -O /tmp/doxfie-install.sh https://raw.githubusercontent.com/doxfie/doxfie-openwrt/11f71f0fbe45ffdf2be74aa21275d9c9b9524ce2/install.sh && sh /tmp/doxfie-install.sh
 ```
 
 Скрипт подготовит PassWall2, Xray, DNS-over-HTTPS и установит панель. При повторном запуске он обновит панель и сохранит VPN-настройки. Установка поддерживает чистый роутер и PassWall2 с профилем `rulenode` из гайда PassWall2 и Zapret. При конфликте с другим прокси или собственной конфигурацией PassWall2 установщик остановится перед изменениями.
