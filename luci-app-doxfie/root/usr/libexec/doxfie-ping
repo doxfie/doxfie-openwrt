@@ -1,0 +1,70 @@
+#!/bin/sh
+set -eu
+umask 077
+
+dir=$(mktemp -d /tmp/doxfie-ping.XXXXXX)
+pid=
+cleanup() {
+  if [ -n "$pid" ]; then
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  fi
+  rm -f "$dir/xray.json" "$dir/curl.conf"
+  rmdir "$dir"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+port=$(/usr/bin/lua - "$1" "$dir" <<'LUA'
+local id, dir = arg[1], arg[2]
+assert(id:match("^[%w_]+$"))
+local api = require "luci.passwall2.api"
+local fs = require "nixio.fs"
+local node = api.uci:get_all("passwall2", id)
+local protocols = {
+  vless = true, vmess = true, hysteria = true, hysteria2 = true, trojan = true,
+  shadowsocks = true, wireguard = true, socks = true, http = true
+}
+assert(node and node[".type"] == "nodes" and node.type == "Xray" and protocols[node.protocol])
+assert(node.address and node.port and (not node.chain_proxy or node.chain_proxy == "" or node.chain_proxy == "0"))
+
+-- Reserve an ephemeral port while preparing config. The launcher verifies ownership after Xray binds.
+local reservation = assert(require("nixio").socket("inet", "stream"))
+assert(reservation:bind("127.0.0.1", 0))
+local _, port = reservation:getsockname()
+assert(port and port > 0)
+local password = assert(fs.readfile("/proc/sys/kernel/random/uuid")):match("^[%da-f-]+")
+assert(password)
+
+arg = {}
+node.remarks = nil
+local outbound = assert(require("luci.passwall2.util_xray").gen_outbound("doxfie-ping", node, "probe"))
+assert(fs.writefile(dir .. "/xray.json", api.jsonc.stringify({
+  log = { loglevel = "none" },
+  inbounds = {{
+    listen = "127.0.0.1", port = port, protocol = "http",
+    settings = { accounts = {{ user = "doxfie", pass = password }} }
+  }},
+  outbounds = { outbound }
+})))
+assert(fs.writefile(dir .. "/curl.conf",
+  string.format('proxy = "http://127.0.0.1:%d"\nproxy-user = "doxfie:%s"\n', port, password)))
+print(port)
+LUA
+)
+
+/usr/bin/xray run -c "$dir/xray.json" >/dev/null 2>&1 &
+pid=$!
+for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  kill -0 "$pid" 2>/dev/null || exit 1
+  if netstat -lntp 2>/dev/null | awk -v addr="127.0.0.1:$port" -v owner="$pid/" \
+    '$4 == addr && index($7, owner) == 1 { found = 1 } END { exit !found }'; then
+    LC_ALL=C /usr/bin/curl --disable --noproxy "" --proto '=https' --silent \
+      --connect-timeout 4 --max-time 5 --max-filesize 4096 --config "$dir/curl.conf" \
+      --output /dev/null --write-out '%{http_connect} %{http_code} %{time_total}' \
+      https://www.gstatic.com/generate_204 || true
+    exit 0
+  fi
+  /usr/bin/lua -e 'require("nixio").nanosleep(0, 100000000)'
+done
+exit 1

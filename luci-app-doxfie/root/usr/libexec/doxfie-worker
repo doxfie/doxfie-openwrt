@@ -447,6 +447,26 @@ function perform(action, data) {
 		const lines = split(trim(readfile(log, 65536) ?? ''), '\n');
 		return { state: ok ? 'done' : 'failed', message: ok ? null : lines[-1] };
 	}
+	if (action == 'server_ping') {
+		const results = {};
+		for (let id in data.ids ?? []) {
+			if (!match(id ?? '', /^[a-zA-Z0-9_]+$/))
+				continue;
+			const response = trim(run('/usr/bin/timeout -k 2 12 /usr/libexec/doxfie-ping ' + id + ' 2>/dev/null'));
+			const timing = match(response, /^([0-9]{3}) ([0-9]{3}) ([0-9]+(\.[0-9]+)?)$/);
+			let result = { state: 'unavailable' };
+			if (timing) {
+				const code = +timing[2];
+				if (timing[1] == '200' && code == 204)
+					result = { state: 'ok', ms: int(+timing[3] * 1000) };
+				else
+					result = code ? { state: 'http_error', code } : { state: 'timeout' };
+			}
+			results[id] = result;
+			settings.finish({ state: 'running', action, results });
+		}
+		return { state: 'done', results };
+	}
 	if (action == 'checks')
 		return { state: 'done', services: {
 			youtube: test_service('https://www.youtube.com/generate_204'),

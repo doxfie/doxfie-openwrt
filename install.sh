@@ -21,7 +21,17 @@ panel_version() { apk list --installed luci-app-doxfie 2>/dev/null | sed -n 's/^
 finish_panel() {
   lan=$(uci -q get network.lan.ipaddr | awk '{print $1}' || true)
   [ -n "$lan" ] || lan=192.168.1.1
-  echo "Откройте http://${lan%%/*}/cgi-bin/luci/admin/doxfie и вставьте ссылку подписки в мастер."
+  url="http://${lan%%/*}/cgi-bin/luci/admin/doxfie"
+  divider='============================================================'
+  printf '\n%s\n' "$divider"
+  if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ]; then
+    printf '\033[1mDoxfieVPN %s установлен\033[0m\n' "$version"
+  else
+    printf 'DoxfieVPN %s установлен\n' "$version"
+  fi
+  printf '\n%s\n\n%s\n\n%s\n%s\n\n' \
+    'Откройте панель в браузере' "$url" \
+    'Войдите в LuCI. Если откроется мастер, вставьте ссылку подписки.' "$divider"
 }
 exclude_vpn_domains() {
   ZEX=/opt/zapret/ipset/zapret-hosts-user-exclude.txt

@@ -56,7 +56,7 @@
 }
 
 .dx-shell { max-width: 680px; margin: 0 auto; }
-.dx-nav { display: flex; width: fit-content; max-width: 100%; gap: 4px; padding: 4px; margin: 0 0 28px; border-radius: 12px; background: var(--seg); }
+.dx-nav { display: flex; box-sizing: border-box; width: 100%; gap: 4px; padding: 4px; margin: 0 0 28px; border-radius: 12px; background: var(--seg); }
 .dx .dx-tab { flex: 1 1 auto; color: var(--muted); padding: 7px 16px; border-radius: 8px; text-align: center; text-decoration: none; white-space: nowrap; }
 .dx .dx-tab[aria-current='page'] { color: var(--text); background: var(--seg-on); font-weight: 600; }
 .dx-tab-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; }
@@ -176,7 +176,8 @@
 .dx .dx-rule-detail { padding-left: 34px; min-height: 42px; font-size: 14px; }
 .dx .dx-log { margin: 0; max-height: 270px; padding: 12px 18px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); background: var(--seg); }
 .dx .dx-operation { margin-bottom: 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
-.dx .dx-wizard-title { margin: 0; font-size: 28px; }
+.dx .dx-wizard-title, .dx .dx-page-title { margin: 0; font-size: 28px; }
+.dx .dx-page-title { margin-bottom: 12px; }
 .dx .dx-steps { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0; padding-left: 26px; color: var(--muted); }
 .dx .dx-steps [aria-current="step"] { color: var(--accent); font-weight: 600; }
 .dx .dx-apply:disabled { opacity: .55; cursor: default; }

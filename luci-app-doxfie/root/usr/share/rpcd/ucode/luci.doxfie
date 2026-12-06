@@ -1,6 +1,6 @@
 'use strict';
 
-import { access, readfile, writefile, glob, popen, stat, unlink } from 'fs';
+import { access, readfile, writefile, glob, stat, unlink } from 'fs';
 import { cursor } from 'uci';
 import * as settings from 'doxfie.settings';
 
@@ -28,32 +28,6 @@ function country_label(name) {
 function is_server(node) {
 	return node?.['.type'] == 'nodes' && !settings.is_personal_proxy(node) && type(node.address) == 'string' &&
 		length(node.address) > 0 && type(node.remarks) == 'string' && (index(node.remarks, '[RU-bridge]') >= 0 || node.doxfie_country == '1' || country_label(node.remarks));
-}
-
-function ping(request) {
-	const id = request.args.id;
-	if (!match(id ?? '', /^[a-zA-Z0-9_]+$/))
-		return { state: 'unknown' };
-
-	const node = cursor().get_all('passwall2', id);
-	if (!is_server(node))
-		return { state: 'unknown' };
-
-	const host = replace(node.address, /^\[([0-9a-fA-F:]+)\]$/, '$1');
-	const port = int(node.port);
-	if (!match(host, /^([a-zA-Z0-9][a-zA-Z0-9.-]*|[0-9a-fA-F:]*:[0-9a-fA-F:.]+)$/) ||
-		!match(node.port ?? '', /^[0-9]{1,5}$/) || port < 1 || port > 65535 ||
-		!access('/usr/bin/tcping') || !access('/usr/bin/timeout'))
-		return { state: 'unavailable' };
-
-	const probe = popen(sprintf("LC_ALL=C /usr/bin/timeout 3 /usr/bin/tcping -c 1 -t 2 -p %d '%s' 2>/dev/null", port, host), 'r');
-	if (!probe)
-		return { state: 'unavailable' };
-
-	const output = probe.read('all');
-	probe.close();
-	const timing = match(output ?? '', /seq=[0-9]+ time=([0-9]+(\.[0-9]+)?) ms/);
-	return timing ? { state: 'ok', ms: +timing[1] } : { state: 'timeout' };
 }
 
 function runtime_status() {
@@ -450,6 +424,16 @@ function overview() {
 		selected: active?.['.name'],
 		fallback: active?.protocol == '_balancing' ? active.fallback_node : null
 	};
+}
+
+function ping(request) {
+	if (apply_state() == 'running')
+		return { state: 'busy' };
+	const nodes = route_nodes(cursor()).nodes;
+	const id = request.args.id;
+	const ids = map(nodes, node => node['.name']);
+	const selected = id ? filter(ids, candidate => candidate == id) : ids;
+	return length(selected) ? settings.launch('server_ping', { ids: selected }) : { state: 'unknown' };
 }
 
 return {

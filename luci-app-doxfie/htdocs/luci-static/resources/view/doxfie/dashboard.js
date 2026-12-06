@@ -544,12 +544,14 @@ function home(data, ui) {
 }
 
 function latencyLabel(result, checking) {
-	if (checking)
+	if (checking && !result)
 		return '…';
 	if (result?.state === 'ok' && Number.isFinite(result.ms))
 		return Math.round(result.ms).toLocaleString('ru-RU') + ' мс';
 	if (result?.state === 'timeout')
 		return 'Нет ответа';
+	if (result?.state === 'http_error')
+		return `HTTP ${result.code}`;
 	return result ? 'Нет замера' : '—';
 }
 
@@ -901,12 +903,12 @@ return view.extend({
 		let applyMessage = '';
 		const panel = E('div', { class: 'dx-panel' });
 		const links = tabs.map(tab => E('a', { 'aria-label': tab.label, href: `#${tab.id}`, class: `dx-tab dx-tab-${tab.icon}` }, tab.label));
-		const heading = E('h1', { class: 'dx-wizard-title' }, 'DoxfieVPN');
+		const heading = E('h1', { class: 'dx-page-title' }, 'DoxfieVPN');
 		const navigation = E('nav', { class: 'dx-nav', 'aria-label': 'DoxfieVPN' }, links);
 		const operationNote = E('div', { class: 'dx-operation', role: 'status', hidden: '' });
 		const ui = { busy: false, subscriptionUrl: '', subscriptionEditing: false, proxyResults: new Map(), draw: () => draw() };
 		const retry = E('button', { type: 'button', class: 'dx-retry' }, 'Повторить');
-		const pingButton = E('button', { type: 'button', class: 'dx-ping' }, 'Проверить пинг');
+		const pingButton = E('button', { type: 'button', class: 'dx-ping' }, 'Проверить через VPN');
 		const applyButton = E('button', { type: 'button', class: 'dx-apply' }, 'Применить');
 		const discardButton = E('button', { type: 'button', class: 'dx-retry' }, 'Отменить');
 		const applyNote = E('div', { class: 'dx-route-note', role: 'status' });
@@ -1092,27 +1094,48 @@ return view.extend({
 			if (checking)
 				return;
 			checking = true;
+			results = new Map();
 			const restoreFocus = pingButton.matches(':focus-visible');
-			const nodes = data.nodes;
+			const total = data.nodes.length;
 			pingButton.setAttribute('aria-disabled', 'true');
 			pingButton.textContent = 'Проверяем…';
-			draw();
+			const drawResults = () => {
+				if (activeTab !== 'servers')
+					return;
+				const hasFocus = document.activeElement === pingButton;
+				draw();
+				if (hasFocus)
+					pingButton.focus();
+			};
+			drawResults();
 			if (restoreFocus)
 				pingButton.focus();
 
-			const entries = await Promise.all(nodes.map(async node => {
-				const result = await pingNode(node.id).catch(() => ({ state: 'unavailable' }));
-				return [node.id, result];
-			}));
-			results = new Map(entries);
-			checking = false;
-			pingButton.removeAttribute('aria-disabled');
-			pingButton.textContent = 'Проверить пинг';
-			if (window.location.hash === '#servers') {
-				const hadFocus = document.activeElement === pingButton;
-				draw();
-				if (hadFocus)
-					pingButton.focus();
+			try {
+				let reply = await pingNode('');
+				for (let attempt = 0; reply.state === 'running' && attempt < total * 14 + 15; attempt++) {
+					await new Promise(resolve => window.setTimeout(resolve, 1000));
+					reply = await operation();
+					if (reply.action !== 'server_ping') {
+						reply = { state: 'unknown' };
+						break;
+					}
+					const entries = Object.entries(reply.results ?? {});
+					if (entries.length > results.size) {
+						results = new Map(entries);
+						pingButton.textContent = `Проверяем ${results.size}/${total}…`;
+						drawResults();
+					}
+				}
+				if (reply.state !== 'done')
+					ui.notify(operationMessages[reply.state] ?? 'Не удалось завершить проверку серверов');
+			} catch {
+				ui.notify('Не удалось получить результаты проверки');
+			} finally {
+				checking = false;
+				pingButton.removeAttribute('aria-disabled');
+				pingButton.textContent = 'Проверить через VPN';
+				drawResults();
 			}
 		});
 		retry.addEventListener('click', async () => {
@@ -1422,8 +1445,10 @@ return view.extend({
 					draw();
 				}
 			});
+		const version = initial?.management?.versions?.doxfie;
+		const stylesheet = `${assets}/dashboard.css${version ? `?v=${encodeURIComponent(version)}` : ''}`;
 		return E('div', { class: 'dx' }, [
-			E('link', { rel: 'stylesheet', href: `${assets}/dashboard.css` }),
+			E('link', { rel: 'stylesheet', href: stylesheet }),
 			E('div', { class: 'dx-shell' }, [
 				heading, navigation, operationNote, panel, bar
 			])
