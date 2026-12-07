@@ -142,8 +142,9 @@ function checkbox(label, enabled, onChange, disabled, id) {
 	return [E('label', { class: 'dx-label', for: id }, [label]), input];
 }
 
-function switchRow(label, enabled, onChange, disabled, id) {
-	return E('div', { class: 'dx-row' }, checkbox(label, enabled, onChange, disabled, id));
+function switchRow(label, enabled, onChange, disabled, id, pending = false) {
+	return E('div', { class: 'dx-row', 'aria-busy': String(pending) },
+		checkbox(pending ? label + ' · Сохраняем…' : label, enabled, onChange, disabled, id));
 }
 
 function siteChoices(data, sharedAvailable) {
@@ -174,7 +175,8 @@ function openSubscription(data, ui) {
 		buttons.push(actionButton(data.has_subscription ? 'Изменить' : 'Добавить',
 			() => { ui.subscriptionEditing = !ui.subscriptionEditing; ui.draw(); }, ui.busy));
 		if (current.refreshable && data.has_subscription)
-			buttons.push(actionButton('Обновить сейчас', () => ui.run('subscription_refresh', {}, 'Подписка обновлена'), ui.busy));
+			buttons.push(ui.action('subscription_refresh', 'Обновить сейчас',
+				() => ui.run('subscription_refresh', {}, 'Подписка обновлена'), ui.busy, 'Обновляем…'));
 	}
 	const rows = [
 		row('Ссылка', data.has_subscription ? '••••••••••••' : 'Не настроена'),
@@ -182,6 +184,7 @@ function openSubscription(data, ui) {
 	];
 	if (buttons.length)
 		rows.push(E('div', { class: 'dx-row dx-inline-actions' }, buttons));
+	rows.push(...ui.errors('subscription_refresh'));
 	if (ui.subscriptionEditing)
 		rows.push(...subscriptionEditor(ui, false));
 	return section('Подписка', rows);
@@ -207,16 +210,19 @@ function subscriptionEditor(ui, wizard) {
 		previewRows.append(row('Найдено серверов', String(ui.preview.count)));
 		for (const name of ui.preview.nodes)
 			previewRows.append(row(bridgeName({ name }), '', bridgeFlag({ name })));
-		previewRows.append(E('div', { class: 'dx-row' }, [actionButton(wizard ? 'Далее' : 'Сохранить подписку',
-			() => ui.saveSubscription(wizard), ui.busy, 'dx-apply')]));
+		previewRows.append(E('div', { class: 'dx-row' }, [ui.action('subscription_save', wizard ? 'Далее' : 'Сохранить подписку',
+			() => ui.saveSubscription(wizard), ui.busy, 'Сохраняем…', 'dx-apply')]));
 	}
 	return [
 		E('div', { class: 'dx-row dx-stacked' }, [
 			E('label', { for: 'dx-sub-url' }, 'Ссылка подписки'), input,
 			E('span', { class: 'dx-help' }, 'Роутер занимает одно устройство в подписке.')
 		]),
-		E('div', { class: 'dx-row' }, [actionButton('Проверить ссылку', () => ui.previewSubscription(), ui.busy)]),
-		previewRows
+		E('div', { class: 'dx-row' }, [
+			ui.action('subscription_preview', 'Проверить ссылку', ui.previewSubscription, ui.busy, 'Проверяем…')
+		]),
+		...ui.errors('subscription_preview'),
+		previewRows, ...ui.errors('subscription_save')
 	];
 }
 
@@ -309,13 +315,45 @@ function customRows(data, ui, wizard) {
 	return rows;
 }
 
+function panelUpdate(management, ui, disabled) {
+	const update = management.update;
+	if (!update)
+		return [
+			...(ui.panelChecked ? [E('p', { class: 'dx-update', role: 'status' }, 'Установлена последняя версия')] : []),
+			...ui.errors('panel_update')
+		];
+
+	const details = E('details', {}, [
+		E('summary', {}, 'Что изменится'),
+		E('ul', {}, update.changes.map(change => E('li', {}, change)))
+	]);
+	details.open = ui.updateDetailsVersion === update.version;
+	details.addEventListener('toggle', () => {
+		if (details.isConnected)
+			ui.updateDetailsVersion = details.open ? update.version : null;
+	});
+	return [E('div', { class: 'dx-update' }, [
+		E('p', { class: 'dx-update-version', role: 'status' }, [
+			E('strong', {}, 'Доступна версия ' + update.version),
+			E('span', { class: 'dx-help' }, 'Установлена ' + management.versions.doxfie)
+		]),
+		...(update.changes.length ? [details] : []),
+		E('div', {}, [ui.action('panel_update', 'Обновить', async () => {
+			const reply = await ui.run('panel_update', { version: update.version }, '');
+			if (reply?.state === 'done')
+				window.location.reload();
+		}, disabled, 'Обновляем…')]),
+		...ui.errors('panel_update')
+	])];
+}
+
 function serviceTab(data, ui) {
 	const disabled = ui.busy || !L.hasViewPermission();
-	const make = (label, action, message, confirmation) =>
-		actionButton(label, async () => {
+	const make = (label, action, message, pending, confirmation) =>
+		ui.action(action, label, async () => {
 			if (!confirmation || await confirmDialog(confirmation))
 				ui.run(action, {}, message);
-		}, disabled, confirmation?.danger ? 'dx-retry dx-danger' : 'dx-retry');
+		}, disabled, pending, confirmation?.danger ? 'dx-retry dx-danger' : 'dx-retry');
 	// The native file input is hidden; a button opens the file picker.
 	const file = E('input', { type: 'file', accept: '.conf,.uci,.txt', hidden: '', tabindex: '-1', 'aria-hidden': 'true' });
 	file.disabled = disabled;
@@ -325,7 +363,8 @@ function serviceTab(data, ui) {
 			return;
 		if (selected.size > 1048576) {
 			file.value = '';
-			ui.notify('Файл больше 1 МБ, это не резервная копия Doxfie');
+			ui.setError('restore', 'Файл больше 1 МБ, это не резервная копия Doxfie');
+			ui.draw();
 			return;
 		}
 		if (!await confirmDialog({
@@ -336,9 +375,15 @@ function serviceTab(data, ui) {
 			file.value = '';
 			return;
 		}
-		const backup = await selected.text();
-		file.value = '';
-		ui.run('restore', { backup }, 'Резервная копия восстановлена');
+		try {
+			const backup = await selected.text();
+			await ui.run('restore', { backup }, 'Резервная копия восстановлена');
+		} catch {
+			ui.setError('restore', 'Не удалось прочитать файл резервной копии');
+			ui.draw();
+		} finally {
+			file.value = '';
+		}
 	});
 	const log = E('pre', { class: 'dx-log', tabindex: '0' }, [ui.logs ? ui.logs.join('\n') || 'Журнал пуст' : 'Загружаем журнал…']);
 	// Latest lines are at the end of the log.
@@ -346,22 +391,26 @@ function serviceTab(data, ui) {
 	return [
 		section('Сервис', [
 			E('div', { class: 'dx-row dx-inline-actions dx-fill' }, [
-				make('Перезапустить VPN', 'restart', 'VPN перезапущен', {
+				make('Перезапустить VPN', 'restart', 'VPN перезапущен', 'Перезапускаем…', {
 					title: 'Перезапустить VPN?', text: 'Соединения прервутся на несколько секунд.', confirm: 'Перезапустить'
 				}),
-				make('Обновить базы сайтов', 'geo', 'Обновление баз завершилось'),
-				make('Проверить обновления', 'panel_check', 'Проверка обновлений завершена'),
-				make('Обновить пресеты', 'presets_sync', 'Пресеты проверены')
-			])
+				make('Обновить базы сайтов', 'geo', 'Обновление баз завершилось', 'Обновляем…'),
+				make('Проверить обновления', 'panel_check', '', 'Проверяем…'),
+				make('Обновить пресеты', 'presets_sync', 'Пресеты проверены', 'Проверяем…')
+			]),
+			...ui.errors('restart', 'geo', 'panel_check', 'presets_sync'),
+			...panelUpdate(data.management, ui, disabled)
 		]),
 		...(data.xray ? [section('Настройки Xray', [
 			switchRow('Заменять целевой адрес соединения', data.xray.override_destination,
-				ui.setXrayDestination, disabled, 'dx-xray-destination'),
+				ui.setXrayDestination, disabled, 'dx-xray-destination', ui.pending('xray_settings')),
+			...ui.errors('xray_settings'),
 			E('p', { class: 'dx-note' },
 				'Xray подставляет домен из трафика вместо IP, когда может определить имя. Настройка действует на все маршруты Xray.')
 		])] : []),
 		section('Журнал', [
 			switchRow('Только ошибки', ui.onlyErrors, state => ui.showLogs(state), ui.busy, 'dx-log-errors'),
+			...ui.errors('logs'),
 			log,
 			E('div', { class: 'dx-row dx-inline-actions' }, [
 				actionButton('Скопировать', () => ui.copyLog(), ui.busy || !ui.logs?.length, 'dx-retry dx-log-copy')
@@ -369,15 +418,16 @@ function serviceTab(data, ui) {
 		]),
 		section('Резервная копия', [
 			E('div', { class: 'dx-row dx-inline-actions dx-fill' }, [
-				actionButton('Скачать настройки', () => ui.downloadBackup(), disabled),
-				actionButton('Восстановить из файла…', () => file.click(), disabled, 'dx-retry dx-danger'),
-				make('Сбросить настройки', 'reset', 'Исходные настройки восстановлены', {
+				ui.action('backup', 'Скачать настройки', ui.downloadBackup, disabled, 'Готовим файл…'),
+				ui.action('restore', 'Восстановить из файла…', () => file.click(), disabled, 'Восстанавливаем…', 'dx-retry dx-danger'),
+				make('Сбросить настройки', 'reset', 'Исходные настройки восстановлены', 'Сбрасываем…', {
 					title: 'Сбросить настройки VPN?',
 					text: 'Настройки вернутся к состоянию до настройки DoxfieVPN. Текущая конфигурация сохранится на роутере перед сбросом.',
 					confirm: 'Сбросить', danger: true
 				}),
 				file
-			])
+			]),
+			...ui.errors('backup', 'restore', 'reset')
 		]),
 		section('Информация', [
 			...Object.entries({ doxfie: 'DoxfieVPN', passwall: 'PassWall2', xray: 'Xray' }).map(([key, label]) =>
@@ -402,13 +452,15 @@ function dnsTab(data, ui) {
 		]),
 		section('Проверка DNS с роутера', [
 			row('Локальный DNS', ui.dns ? ui.dns.lan ? 'Отвечает' : 'Нет ответа' : '—'),
-			row('Резолвер прямого трафика', ui.dns ? ui.dns.direct ? 'Отвечает' : 'Нет ответа' : '—')
-		], actionButton('Проверить DNS', () => ui.run('dns_check', {}, 'Проверка DNS завершена'), ui.busy || !L.hasViewPermission()))
+			row('Резолвер прямого трафика', ui.dns ? ui.dns.direct ? 'Отвечает' : 'Нет ответа' : '—'),
+			...ui.errors('dns_check')
+		], ui.action('dns_check', 'Проверить DNS', () => ui.run('dns_check', {}, ''), ui.busy || !L.hasViewPermission(), 'Проверяем…'))
 	];
 }
 
 function devicesTab(data, ui) {
-	const rows = data.management.devices.map(device => {
+	const rows = data.management.devices.flatMap(device => {
+		const key = 'device:' + device.mac;
 		const onChange = async mode => {
 			if (mode !== device.mode && (!data.enabled || await confirmDialog({
 				title: 'Изменить маршрут устройства?', text: 'VPN перезапустится, соединения прервутся на несколько секунд.',
@@ -417,15 +469,19 @@ function devicesTab(data, ui) {
 				ui.run('device', {
 					mac: device.mac, expected: device.mode, mode,
 					profile: data.shunt?.id, revision: data.shunt?.shared?.revision
-				}, 'Маршрут устройства сохранен');
+				}, 'Маршрут устройства сохранен', { key });
 			} else {
 				ui.draw();
 			}
 		};
 		const label = device.name + (device.ip ? ' · ' + device.ip : '') + ' · ' + device.mac;
-		return E('div', { class: 'dx-row' }, control(label, [
-			['normal', 'Как настроено'], ['direct', 'Все напрямую'], ['vpn', 'Все через VPN']
-		], device.mode, onChange, ui.busy || !data.shunt?.shared || !L.hasViewPermission(), 'dx-dev-' + device.mac.replace(/:/g, '')));
+		return [
+			E('div', { class: 'dx-row', 'aria-busy': String(ui.pending(key)) }, control(
+				label + (ui.pending(key) ? ' · Сохраняем…' : ''), [
+					['normal', 'Как настроено'], ['direct', 'Все напрямую'], ['vpn', 'Все через VPN']
+				], device.mode, onChange, ui.busy || !data.shunt?.shared || !L.hasViewPermission(), 'dx-dev-' + device.mac.replace(/:/g, ''))),
+			...ui.errors(key)
+		];
 	});
 	if (!rows.length)
 		rows.push(row('Нет активных DHCP-аренд', ''));
@@ -505,7 +561,7 @@ function vpnSwitch(enabled, onChange, disabled) {
 }
 
 function home(data, ui) {
-	const [status, color] = !data.enabled ? ['VPN выключен', 'neutral'] :
+	const [status, color] = ui.pending('vpn') ? ['Переключаем VPN…', 'neutral'] : !data.enabled ? ['VPN выключен', 'neutral'] :
 		data.running ? ['VPN работает', 'good'] : ['VPN не запущен', 'bad'];
 	return [
 		E('section', { class: 'dx-card dx-hero' }, [
@@ -514,22 +570,27 @@ function home(data, ui) {
 				...(data.management ? [vpnSwitch(data.enabled, enabled => ui.toggleVpn(enabled),
 					ui.busy || !L.hasViewPermission())] : [])
 			]),
+			...ui.errors('vpn'),
 			E('a', { class: 'dx-row dx-link-row', href: '#servers' }, [
 				E('span', { class: 'dx-label' }, 'Сервер'),
 				E('span', { class: 'dx-value' }, [modeLabel(data)]),
 				E('span', { class: 'dx-chevron', 'aria-hidden': 'true' })
 			])
 		]),
-		...(data.management ? [section('Проверка сервисов с роутера', checkedServices(ui.services),
-			actionButton('Проверить', () => ui.run('checks', {}, 'Проверка сервисов завершена'),
-				ui.busy || !L.hasViewPermission()))] : []),
+		...(data.management ? [section('Проверка сервисов с роутера', [...checkedServices(ui.services), ...ui.errors('checks')],
+			ui.action('checks', 'Проверить', () => ui.run('checks', {}, ''),
+				ui.busy || !L.hasViewPermission(), 'Проверяем…'))] : []),
 		section('Состояние', [
 			row('Подписка', data.has_subscription ? 'Настроена' : 'Не настроена',
 				dot(data.has_subscription ? 'good' : 'neutral')),
 			...(data.management && !data.management.zapret_installed ? [
 				row('Zapret', 'Помогает открывать заблокированные сайты без VPN.'),
-				actionButton('Установить zapret', () => ui.run('zapret_install', {}, 'Zapret установлен'), ui.busy || !L.hasViewPermission())
+				E('div', { class: 'dx-row' }, [
+					ui.action('zapret_install', 'Установить zapret', () => ui.run('zapret_install', {}, 'Zapret установлен'),
+						ui.busy || !L.hasViewPermission(), 'Устанавливаем…')
+				])
 			] : [row('Zapret', data.zapret ? 'Запущен' : 'Остановлен', dot(data.zapret ? 'good' : 'neutral'))]),
+			...ui.errors('zapret_install'),
 			...(data.management?.zapret_page ? [linkRow('Открыть Zapret Manager', L.url('admin', 'services', data.management.zapret_page))] : []),
 			...(data.management && data.zapret ? [
 				row('Исключения DoxfieVPN в Zapret', data.management.zapret_excluded ? 'Добавлены' : 'Проверь настройки')
@@ -610,6 +671,8 @@ function parseProxyUrl(value) {
 }
 
 function proxyEditor(proxy, busy, ui) {
+	const save = ui.action('proxy_save:' + (proxy?.id ?? ''), 'Сохранить', null, busy, 'Сохраняем…', 'dx-apply');
+	save.type = 'submit';
 	const fields = [
 		['name', 'Название', 'text', proxy?.name, { required: '', maxlength: 80 }],
 		['host', 'Адрес', 'text', proxy?.host, { required: '', maxlength: 253, spellcheck: 'false' }],
@@ -696,7 +759,7 @@ function proxyEditor(proxy, busy, ui) {
 		E('div', { class: 'dx-row dx-proxy-field' }, authControl),
 		...rows.slice(4),
 		E('div', { class: 'dx-row dx-inline-actions' }, [
-			E('button', { type: 'submit', class: 'dx-apply', ...(busy ? { disabled: '' } : {}) }, 'Сохранить'),
+			save,
 			actionButton('Отмена', () => { ui.proxyEdit = null; ui.draw(); }, busy)
 		])
 	]);
@@ -739,22 +802,24 @@ function personalProxies(data, busy, ui) {
 					...(proxy.sni && proxy.sni !== proxy.host ? [E('div', { class: 'dx-help' }, 'SNI · ' + proxy.sni)] : [])
 				]),
 				E('div', { class: 'dx-inline-actions' }, [
-					actionButton('Проверить', () => ui.testProxy(proxy), disabled || !!ui.proxyEdit),
+					ui.action('proxy_test:' + proxy.id, 'Проверить', () => ui.testProxy(proxy), disabled || !!ui.proxyEdit, 'Проверяем…'),
 					actionButton('Изменить', () => { ui.proxyEdit = proxy; ui.draw(); }, disabled || !!ui.proxyEdit),
-					actionButton('Удалить', () => ui.deleteProxy(proxy),
-						disabled || !!ui.proxyEdit || !!references.length, 'dx-retry dx-danger')
+					ui.action('proxy_delete:' + proxy.id, 'Удалить', () => ui.deleteProxy(proxy),
+						disabled || !!ui.proxyEdit || !!references.length, 'Удаляем…', 'dx-retry dx-danger')
 				])
 			]),
 			...(references.length ? [E('ul', { class: 'dx-proxy-references dx-help' },
 				references.map(ref => E('li', {}, [ref.label + (ref.active ? '' : ' (неактивно)')])))] : []),
 			...(checked ? [row(result.ok ? 'Прокси работает' : 'Проверка не прошла', details, dot(result.ok ? 'good' : 'bad'))] : []),
-			...(ui.proxyEdit?.id === proxy.id ? [proxyEditor(ui.proxyEdit, disabled, ui)] : [])
+			...(ui.proxyEdit?.id === proxy.id ? [proxyEditor(ui.proxyEdit, disabled, ui)] : []),
+			...ui.errors('proxy_test:' + proxy.id, 'proxy_delete:' + proxy.id, 'proxy_save:' + proxy.id)
 		];
 	});
 	if (ui.proxyEdit?.id === '')
 		rows.push(proxyEditor(null, disabled, ui));
 	else if (!proxies.length)
 		rows.push(row('Личных прокси пока нет', ''));
+	rows.push(...ui.errors('proxy_save:'));
 	return section('Личные прокси', rows, actionButton('Добавить', () => {
 		ui.proxyEdit = { id: '' };
 		ui.draw();
@@ -778,6 +843,15 @@ function servers(data, pingButton, results, checking, shared, busy, onSharedChan
 	routes.push(linkRow(data.mode === 'rules' ? 'Настроить правила в PassWall2' : 'Настроить сервер в PassWall2',
 		`${passwall}/settings`));
 
+	const nodeRows = nodes.map(node => {
+		const selected = data.mode === 'manual' && node.id === data.selected;
+		const name = bridgeName(node) + (selected ? ' · выбран' : '');
+		return row(name, latencyLabel(results.get(node.id), checking), bridgeFlag(node));
+	});
+	if (!nodeRows.length)
+		nodeRows.push(row('В PassWall2 пока нет серверов', ''));
+	nodeRows.push(...ui.errors('server_ping'));
+
 	return [
 		data.management ? openSubscription(data, ui) : section('Подписка', [
 			row('Ссылка', data.has_subscription ? '••••••••••••' : 'Не настроена'),
@@ -786,11 +860,7 @@ function servers(data, pingButton, results, checking, shared, busy, onSharedChan
 		]),
 		shared && L.hasViewPermission() ? sharedServer(shared, nodes, busy, onSharedChange) : section('Сервер', routes),
 		personalProxies(data, busy, ui),
-		section('Серверы из подписки', nodes.length ? nodes.map(node => {
-			const selected = data.mode === 'manual' && node.id === data.selected;
-			const name = bridgeName(node) + (selected ? ' · выбран' : '');
-			return row(name, latencyLabel(results.get(node.id), checking), bridgeFlag(node));
-		}) : [row('В PassWall2 пока нет серверов', '')], nodes.length ? pingButton : null)
+		section('Серверы из подписки', nodeRows, nodes.length ? pingButton : null)
 	];
 }
 
@@ -838,9 +908,9 @@ function sites(data, shared, drafts, busy, onChange, ui) {
 			const labels = { routes: 'Маршруты', fake: 'FakeDNS', firewall: 'Правила firewall4', dns: 'Списки DNS' };
 			const checks = Object.entries(labels).map(([key, label]) =>
 				row(label, ui.protection ? ui.protection[key] ? 'На месте' : 'Проверь настройки' : '—'));
-			sections.push(section('Защита от прямого доступа', checks,
-				actionButton('Проверить защиту', () => ui.run('leak_check', {}, 'Проверка защиты завершена'),
-					ui.busy || !L.hasViewPermission())));
+			sections.push(section('Защита от прямого доступа', [...checks, ...ui.errors('leak_check')],
+				ui.action('leak_check', 'Проверить защиту', () => ui.run('leak_check', {}, ''),
+					ui.busy || !L.hasViewPermission(), 'Проверяем…')));
 		}
 	}
 	const managedIds = new Set(data.management?.presets.filter(preset => preset.owned).map(preset => 'dx_' + preset.id) ?? []);
@@ -869,11 +939,15 @@ function setupScreen(data, ui) {
 	if (step === 1)
 		return [heading, progress, section('Подписка', subscriptionEditor(ui, true))];
 	if (step === 2) {
-		const finish = actionButton('Применить и проверить', () => ui.applyConfiguration(true), ui.busy, 'dx-apply');
+		const finish = ui.action('rules', 'Применить и проверить', () => ui.applyConfiguration(true),
+			ui.busy, 'Применяем…', 'dx-apply');
 		return [heading, progress, section('Что пускать через VPN', presetRows(data, ui, true)),
-			section('Свои сайты', customRows(data, ui, true)), E('div', { class: 'dx-inline-actions' }, [finish])];
+			section('Свои сайты', customRows(data, ui, true)), E('div', { class: 'dx-inline-actions' }, [finish]),
+			...ui.errors('rules')];
 	}
-	return [heading, progress, section('Проверка сервисов с роутера', checkedServices(ui.services)),
+	return [heading, progress, section('Проверка сервисов с роутера', [
+		...checkedServices(ui.services), ...ui.errors('wizard_checks')
+	], ui.pending('wizard_checks') ? E('span', { role: 'status' }, 'Проверяем…') : null),
 		E('div', { class: 'dx-inline-actions' }, [actionButton('Готово', () => {
 			ui.wizardDone = false;
 			ui.draw();
@@ -901,20 +975,62 @@ return view.extend({
 		let sharedDraft;
 		let applying = false;
 		let applyMessage = '';
+		let pendingAction;
+		let toastTimer;
+		const errors = new Map();
 		const panel = E('div', { class: 'dx-panel' });
 		const links = tabs.map(tab => E('a', { 'aria-label': tab.label, href: `#${tab.id}`, class: `dx-tab dx-tab-${tab.icon}` }, tab.label));
 		const heading = E('h1', { class: 'dx-page-title' }, 'DoxfieVPN');
 		const navigation = E('nav', { class: 'dx-nav', 'aria-label': 'DoxfieVPN' }, links);
-		const operationNote = E('div', { class: 'dx-operation', role: 'status', hidden: '' });
+		const toast = E('div', { class: 'dx-toast', role: 'status', 'aria-atomic': 'true' });
 		const ui = { busy: false, subscriptionUrl: '', subscriptionEditing: false, proxyResults: new Map(), draw: () => draw() };
 		const retry = E('button', { type: 'button', class: 'dx-retry' }, 'Повторить');
 		const pingButton = E('button', { type: 'button', class: 'dx-ping' }, 'Проверить через VPN');
 		const applyButton = E('button', { type: 'button', class: 'dx-apply' }, 'Применить');
 		const discardButton = E('button', { type: 'button', class: 'dx-retry' }, 'Отменить');
 		const applyNote = E('div', { class: 'dx-route-note', role: 'status' });
+		const dismissApply = actionButton('Закрыть', () => {
+			applyMessage = '';
+			ui.setError('rules');
+			drawBar();
+		});
 		const bar = E('div', { class: 'dx-card dx-route-actions', hidden: '' }, [
-			applyNote, E('div', { class: 'dx-route-buttons' }, [discardButton, applyButton])
+			applyNote, E('div', { class: 'dx-route-buttons' }, [dismissApply, discardButton, applyButton])
 		]);
+		ui.pending = key => pendingAction === key;
+		ui.action = (key, title, callback, disabled, busyTitle, kind) => {
+			const pending = ui.pending(key);
+			const button = actionButton([
+				E('span', {}, pending ? busyTitle : title),
+				E('span', { class: 'dx-action-width', 'aria-hidden': 'true' }, pending ? title : busyTitle)
+			], event => {
+				if (ui.pending(key))
+					event.preventDefault();
+				else
+					callback?.(event);
+			}, disabled && !pending, kind);
+			button.dataset.dxAction = key;
+			if (pending)
+				button.setAttribute('aria-disabled', 'true');
+			return button;
+		};
+		const focusAction = key => [...panel.querySelectorAll('[data-dx-action]')]
+			.find(button => button.dataset.dxAction === key)?.focus({ preventScroll: true });
+		ui.setError = (key, message) => {
+			if (message)
+				errors.set(key, message);
+			else
+				errors.delete(key);
+		};
+		ui.errors = (...keys) => keys.filter(key => errors.has(key)).map(key =>
+			E('div', { class: 'dx-action-error' }, [
+				E('span', { role: 'alert' }, errors.get(key)),
+				actionButton('Закрыть', () => {
+					ui.setError(key);
+					draw();
+					focusAction(key);
+				})
+			]));
 		const currentShared = () => {
 			const shared = data?.shunt?.shared;
 			return shared ? { ...shared, ...sharedDraft } : null;
@@ -929,30 +1045,33 @@ return view.extend({
 		};
 		const drawBar = () => {
 			const valid = validSharedSelection();
-			bar.hidden = (!!data?.management?.setup || ui.wizardDone) || (!hasDrafts() && !applying && !applyMessage);
-			applyNote.textContent = applyMessage ||
+			const error = applyMessage || errors.get('rules');
+			const saving = applying || ui.pending('rules');
+			bar.hidden = (!!data?.management?.setup || ui.wizardDone) || (!hasDrafts() && !saving && !error);
+			applyNote.textContent = error ||
 				(valid ? 'Есть несохраненные изменения' : 'Выбери страну на вкладке «Серверы»');
-			applyButton.hidden = !hasDrafts();
+			applyButton.textContent = saving ? 'Применяем…' : 'Применить';
+			applyButton.hidden = !hasDrafts() && !saving;
 			discardButton.hidden = !hasDrafts();
-			applyButton.disabled = applying || ui.busy || !valid;
-			discardButton.disabled = applying || ui.busy;
+			dismissApply.hidden = !error;
+			applyButton.disabled = saving || ui.busy || !valid;
+			discardButton.disabled = saving || ui.busy;
 		};
 		const onRouteChange = (rule, target) => {
 			if (target === (rule.linked ? sharedRoute : rule.target))
 				drafts.delete(rule.id);
 			else
 				drafts.set(rule.id, target);
-			applyMessage = '';
 			drawBar();
 		};
 		const onSharedChange = (mode, target) => {
 			const shared = data.shunt.shared;
 			sharedDraft = mode === shared.mode && target === shared.target ? null : { mode, target };
-			applyMessage = '';
 			draw();
 			panel.querySelector('.dx-route-select')?.focus();
 		};
 		const draw = () => {
+			const focusedAction = panel.contains(document.activeElement) ? document.activeElement?.dataset.dxAction : null;
 			const visibleTabs = data?.management ? tabs : tabs.slice(0, 3);
 			const id = visibleTabs.find(tab => tab.id === window.location.hash.slice(1))?.id ?? 'home';
 			navigation.hidden = !!data?.management?.setup || !!ui.wizardDone;
@@ -988,16 +1107,9 @@ return view.extend({
 			} else {
 				content = home(data, ui);
 			}
-			const update = data?.management?.update;
-			if (update) {
-				content = [section('Доступна новая версия DoxfieVPN ' + update.version + ' (у вас ' + data.management.versions.doxfie + ')', [
-					E('details', {}, [E('summary', {}, 'Что изменится'), E('ul', {}, update.changes.map(s => E('li', {}, s)))]),
-					actionButton('Обновить', () => ui.run('panel_update', { version: update.version }, 'Панель обновлена').then(r => {
-						if (r?.state === 'done') window.location.reload();
-					}), ui.busy || !L.hasViewPermission())
-				]), ...content];
-			}
 			dom.content(panel, [E('div', { class: animate ? 'dx-tab-content dx-tab-enter' : 'dx-tab-content' }, content)]);
+			if (focusedAction)
+				focusAction(focusedAction);
 			drawBar();
 			syncLogTimer();
 		};
@@ -1006,6 +1118,7 @@ return view.extend({
 			sharedDraft = null;
 			ui.configDraft = null;
 			applyMessage = '';
+			ui.setError('rules');
 			draw();
 		});
 		applyButton.addEventListener('click', async () => {
@@ -1029,7 +1142,8 @@ return view.extend({
 				rule: rule.id, expected: rule.target, target: drafts.get(rule.id)
 			}));
 			applying = true;
-			applyMessage = 'Сохраняем маршруты…';
+			applyMessage = '';
+			ui.setError('rules');
 			draw();
 
 			let state;
@@ -1045,8 +1159,6 @@ return view.extend({
 						state = 'saved_no_restart';
 					}
 				} else if (state === 'running') {
-					applyMessage = 'PassWall2 перезапускается…';
-					drawBar();
 					for (let attempt = 0; attempt < 30 && state === 'running'; attempt++) {
 						await new Promise(resolve => window.setTimeout(resolve, 1000));
 						({ state } = await applyState());
@@ -1086,7 +1198,11 @@ return view.extend({
 				failed: 'Сохранить маршруты не удалось',
 				invalid: 'Некорректный выбор маршрута'
 			};
-			applyMessage = messages[state] ?? operationMessages[state] ?? 'Не удалось подтвердить применение маршрутов';
+			const message = messages[state] ?? operationMessages[state] ?? 'Не удалось подтвердить применение маршрутов';
+			if (['applied', 'saved', 'saved_no_restart'].includes(state))
+				ui.notify(message);
+			else
+				applyMessage = message;
 			applying = false;
 			draw();
 		});
@@ -1094,6 +1210,7 @@ return view.extend({
 			if (checking)
 				return;
 			checking = true;
+			ui.setError('server_ping');
 			results = new Map();
 			const restoreFocus = pingButton.matches(':focus-visible');
 			const total = data.nodes.length;
@@ -1128,9 +1245,9 @@ return view.extend({
 					}
 				}
 				if (reply.state !== 'done')
-					ui.notify(operationMessages[reply.state] ?? 'Не удалось завершить проверку серверов');
+					ui.setError('server_ping', operationMessages[reply.state] ?? 'Не удалось завершить проверку серверов');
 			} catch {
-				ui.notify('Не удалось получить результаты проверки');
+				ui.setError('server_ping', 'Не удалось получить результаты проверки');
 			} finally {
 				checking = false;
 				pingButton.removeAttribute('aria-disabled');
@@ -1147,8 +1264,9 @@ return view.extend({
 			retry.disabled = false;
 		});
 		ui.notify = message => {
-			operationNote.textContent = message;
-			operationNote.hidden = !message;
+			window.clearTimeout(toastTimer);
+			toast.textContent = message;
+			toastTimer = window.setTimeout(() => { toast.textContent = ''; }, 6000);
 		};
 		async function send(action, payload) {
 			try {
@@ -1169,24 +1287,39 @@ return view.extend({
 				return { state: 'unknown' };
 			}
 		}
-		ui.run = async (action, payload, success, refresh = true) => {
+		ui.run = async (action, payload, success, { refresh = true, key = action } = {}) => {
 			if (ui.busy || applying)
 				return null;
 			ui.busy = true;
-			ui.notify('Выполняется операция…');
+			pendingAction = key;
+			ui.setError(key);
+			if (action === 'panel_check')
+				ui.panelChecked = false;
 			draw();
-			const reply = await send(action, payload);
+			let reply = await send(action, payload);
 			if (reply.services)
 				ui.services = reply.services;
 			if (reply.dns)
 				ui.dns = reply.dns;
 			if (reply.protection)
 				ui.protection = reply.protection;
-			if (refresh)
-				data = await fetchOverview() ?? data;
+			const updated = refresh && await fetchOverview();
+			if (updated)
+				data = updated;
+			if (action === 'panel_check' && reply.state === 'done') {
+				if (updated?.management)
+					ui.panelChecked = true;
+				else
+					reply = { state: 'unknown', message: 'Не удалось прочитать результат проверки обновлений' };
+			}
 			ui.busy = false;
-			ui.notify(reply.state === 'done' || reply.state === 'preview' ? success :
-				reply.message ?? operationMessages[reply.state] ?? operationMessages.unknown);
+			pendingAction = null;
+			if (reply.state === 'done' || reply.state === 'preview') {
+				if (success)
+					ui.notify(success);
+			} else {
+				ui.setError(key, reply.message || operationMessages[reply.state] || operationMessages.unknown);
+			}
 			draw();
 			return reply;
 		};
@@ -1198,7 +1331,7 @@ return view.extend({
 			}))
 				return;
 			const editor = ui.proxyEdit;
-			const reply = await ui.run('proxy_save', payload, 'Прокси сохранен');
+			const reply = await ui.run('proxy_save', payload, 'Прокси сохранен', { key: 'proxy_save:' + payload.id });
 			if (reply?.state === 'done' || reply?.state === 'restart_failed') {
 				ui.proxyEdit = null;
 				ui.proxyResults.delete(payload.id);
@@ -1211,7 +1344,7 @@ return view.extend({
 		ui.testProxy = async proxy => {
 			const { id, revision } = proxy;
 			ui.proxyResults.delete(id);
-			const reply = await ui.run('proxy_test', { id, revision }, 'Проверка завершена', false);
+			const reply = await ui.run('proxy_test', { id, revision }, '', { refresh: false, key: 'proxy_test:' + id });
 			if (reply?.proxy) {
 				ui.proxyResults.set(id, reply.proxy);
 				draw();
@@ -1225,7 +1358,8 @@ return view.extend({
 				danger: true
 			}))
 				return;
-			const reply = await ui.run('proxy_delete', { id: proxy.id, revision: proxy.revision }, 'Прокси удален');
+			const reply = await ui.run('proxy_delete', { id: proxy.id, revision: proxy.revision }, 'Прокси удален',
+				{ key: 'proxy_delete:' + proxy.id });
 			if (reply?.state === 'done')
 				ui.proxyResults.delete(proxy.id);
 		};
@@ -1242,7 +1376,7 @@ return view.extend({
 		};
 		ui.previewSubscription = async () => {
 			ui.preview = null;
-			const reply = await ui.run('subscription_preview', { url: ui.subscriptionUrl.trim() }, 'Подписка проверена', false);
+			const reply = await ui.run('subscription_preview', { url: ui.subscriptionUrl.trim() }, '', { refresh: false });
 			if (reply?.state === 'preview') {
 				ui.preview = reply;
 				draw();
@@ -1293,14 +1427,15 @@ return view.extend({
 		ui.editConfig = (edit, wizard) => {
 			ui.configDraft ??= ui.configuration(wizard);
 			edit(ui.configDraft);
-			ui.notify('');
 			draw();
 		};
 		ui.validConfiguration = config => {
 			const invalid = config.presets.some(preset => preset.enabled && (!preset.target ||
 				(preset.strict && preset.target === sharedRoute))) || (config.domains.length && !config.custom_target);
-			if (invalid)
-				ui.notify('Выбери сервер для каждого включенного правила.');
+			if (invalid) {
+				ui.setError('rules', 'Выбери сервер для каждого включенного правила.');
+				draw();
+			}
 			return !invalid;
 		};
 		ui.applyConfiguration = async wizard => {
@@ -1320,10 +1455,13 @@ return view.extend({
 				const choice = shared.target ? { mode: shared.mode, target: shared.target } :
 					{ mode: 'manual', target: data.nodes[0]?.id };
 				if (!choice.target) {
-					ui.notify('В подписке нужен хотя бы один сервер.');
+					ui.setError('rules', 'В подписке нужен хотя бы один сервер.');
+					draw();
 					return;
 				}
 				ui.busy = true;
+				pendingAction = 'rules';
+				ui.setError('rules');
 				draw();
 				try {
 					const reply = await applyRoutes(data.shunt.id, [], choice, shared.revision);
@@ -1332,19 +1470,21 @@ return view.extend({
 					data = await fetchOverview() ?? data;
 					config.revision = data.shunt.shared.revision;
 				} catch {
-					ui.notify('Не удалось настроить общий сервер.');
-					ui.busy = false;
-					draw();
+					ui.setError('rules', 'Не удалось настроить общий сервер.');
 					return;
+				} finally {
+					ui.busy = false;
+					pendingAction = null;
+					if (errors.has('rules'))
+						draw();
 				}
-				ui.busy = false;
 			}
-			const reply = await ui.run('rules', { ...config, wizard }, 'Правила сохранены');
+			const reply = await ui.run('rules', { ...config, wizard }, wizard ? '' : 'Правила сохранены');
 			if (reply?.state === 'done') {
 				ui.configDraft = null;
 				if (wizard) {
 					ui.wizardDone = true;
-					await ui.run('checks', {}, 'Первая настройка завершена', false);
+					await ui.run('checks', {}, 'Первая настройка завершена', { refresh: false, key: 'wizard_checks' });
 				}
 				draw();
 			}
@@ -1354,8 +1494,11 @@ return view.extend({
 				const filterChanged = !!errors !== !!ui.onlyErrors;
 				ui.onlyErrors = errors;
 				const lines = (await readLogs(errors)).lines;
+				const hadError = !background && errors.has('logs');
+				if (hadError)
+					ui.setError('logs');
 				const log = panel.querySelector('.dx-log');
-				if (!log || filterChanged || !ui.logs) {
+				if (!log || filterChanged || !ui.logs || hadError) {
 					ui.logs = lines;
 					draw();
 					return;
@@ -1372,8 +1515,10 @@ return view.extend({
 				if (copy)
 					copy.disabled = ui.busy || !lines.length;
 			} catch {
-				if (!background)
-					ui.notify('Не удалось прочитать журнал');
+				if (!background) {
+					ui.setError('logs', 'Не удалось прочитать журнал');
+					draw();
+				}
 			}
 		};
 		// The log refreshes itself every 5 s while the Service tab is open and the page is visible.
@@ -1400,6 +1545,8 @@ return view.extend({
 				} catch {}
 			}
 			const log = panel.querySelector('.dx-log');
+			if (!log)
+				return;
 			const range = document.createRange();
 			range.selectNodeContents(log);
 			const selection = window.getSelection();
@@ -1414,7 +1561,7 @@ return view.extend({
 				confirm: 'Скачать'
 			}))
 				return;
-			const result = await ui.run('backup', {}, 'Резервная копия готова', false);
+			const result = await ui.run('backup', {}, '', { refresh: false });
 			if (result?.state !== 'done')
 				return;
 			try {
@@ -1425,14 +1572,13 @@ return view.extend({
 				const anchor = E('a', { href: url, download: 'doxfie-passwall2.conf' });
 				anchor.click();
 				window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+				ui.notify('Резервная копия готова');
 			} catch {
-				ui.notify('Не удалось скачать резервную копию');
+				ui.setError('backup', 'Не удалось скачать резервную копию');
+				draw();
 			}
 		};
 		window.addEventListener('hashchange', () => {
-			// A finished operation's result belongs to the tab where it was started.
-			if (!ui.busy)
-				ui.notify('');
 			if (window.location.hash !== '#servers')
 				ui.proxyEdit = null;
 			draw();
@@ -1450,7 +1596,7 @@ return view.extend({
 		return E('div', { class: 'dx' }, [
 			E('link', { rel: 'stylesheet', href: stylesheet }),
 			E('div', { class: 'dx-shell' }, [
-				heading, navigation, operationNote, panel, bar
+				heading, navigation, panel, bar, toast
 			])
 		]);
 	},

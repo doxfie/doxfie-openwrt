@@ -122,9 +122,9 @@
 .dx-chevron { flex: 0 0 6px; height: 6px; margin-right: 2px; border: solid var(--chevron); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
 .dx-flag { display: block; flex: none; width: 22px; height: 15px; border-radius: 2px; box-shadow: 0 0 0 1px var(--line); }
 .dx .dx-retry, .dx .dx-ping { min-height: 34px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--btn); color: var(--text); font: inherit; font-size: 14px; line-height: 20px; cursor: pointer; box-shadow: none; }
-.dx .dx-retry:hover:not(:disabled), .dx .dx-ping:hover:not([aria-disabled='true']) { background: var(--btn-hover); }
+.dx .dx-retry:hover:not(:disabled, [aria-disabled='true']), .dx .dx-ping:hover:not([aria-disabled='true']) { background: var(--btn-hover); }
 .dx .dx-retry.dx-danger { background: var(--danger-bg); color: var(--error); }
-.dx .dx-retry.dx-danger:hover:not(:disabled) { background: var(--danger-hover); }
+.dx .dx-retry.dx-danger:hover:not(:disabled, [aria-disabled='true']) { background: var(--danger-hover); }
 .dx .dx-retry:disabled, .dx .dx-ping[aria-disabled='true'] { opacity: .65; cursor: wait; }
 /* LuCI themes add a border glow to every button on hover and focus; keep only our keyboard focus ring. */
 .dx button:hover, .dx button:focus, .dx-modal button:hover, .dx-modal button:focus { box-shadow: none; }
@@ -134,7 +134,7 @@
 .dx-route-note { color: var(--text); font-size: 14px; }
 .dx-route-buttons { display: flex; gap: 6px; }
 .dx .dx-apply { min-height: 36px; padding: 0 14px; border: 0; border-radius: 9px; color: var(--primary-text); background: var(--primary); font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
-.dx .dx-apply:hover:not(:disabled) { background: var(--primary-hover); }
+.dx .dx-apply:hover:not(:disabled, [aria-disabled='true']) { background: var(--primary-hover); }
 .dx .dx-tab:focus:not(:focus-visible) { outline: none; }
 .dx .dx-tab:focus-visible, .dx .dx-link-row:focus-visible, .dx button:focus-visible, .dx .dx-route-select:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
@@ -175,7 +175,19 @@
 .dx .dx-tile { display: grid; width: 34px; height: 34px; place-items: center; border-radius: 9px; background: var(--seg); color: var(--muted); font-size: 13px; font-weight: 650; }
 .dx .dx-rule-detail { padding-left: 34px; min-height: 42px; font-size: 14px; }
 .dx .dx-log { margin: 0; max-height: 270px; padding: 12px 18px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); background: var(--seg); }
-.dx .dx-operation { margin-bottom: 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.dx .dx-toast { position: fixed; z-index: 10; inset: auto 16px 16px auto; box-sizing: border-box; max-width: min(360px, calc(100vw - 32px)); padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); pointer-events: none; }
+.dx .dx-toast:empty { padding: 0; border: 0; box-shadow: none; }
+.dx .dx-action-error { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 18px; border-top: 1px solid var(--line); color: var(--error); overflow-wrap: anywhere; }
+.dx .dx-action-error > span { min-width: 0; }
+.dx button[data-dx-action] { display: inline-grid; place-items: center; }
+.dx button[data-dx-action] > span { grid-area: 1 / 1; }
+.dx .dx-action-width { visibility: hidden; }
+.dx button[data-dx-action][aria-disabled='true'] { opacity: .55; cursor: wait; }
+.dx .dx-update { display: grid; gap: 12px; margin: 0; padding: 12px 18px; border-top: 1px solid var(--line); }
+.dx .dx-update-version { display: grid; gap: 2px; margin: 0; }
+.dx .dx-update summary { padding: 6px 0; cursor: pointer; }
+.dx .dx-update ul { margin: 6px 0 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
+.dx .dx-update .dx-action-error { padding: 10px 0 0; }
 .dx .dx-wizard-title, .dx .dx-page-title { margin: 0; font-size: 28px; }
 .dx .dx-page-title { margin-bottom: 12px; }
 .dx .dx-steps { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0; padding-left: 26px; color: var(--muted); }
@@ -184,6 +196,7 @@
 .dx .dx-tab { padding-left: clamp(8px, 2.1vw, 16px); padding-right: clamp(8px, 2.1vw, 16px); }
 
 @media (max-width: 600px) {
+	.dx .dx-toast { bottom: calc(60px + env(safe-area-inset-bottom)); }
 	.dx .dx-tab { flex: 1; min-width: 0; padding: 3px 0; font-size: 11px; }
 	.dx-nav { gap: 1px; }
 	.dx-tab-service { font-size: 0 !important; }
