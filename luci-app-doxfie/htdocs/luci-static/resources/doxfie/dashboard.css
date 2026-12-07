@@ -110,6 +110,7 @@
 .dx-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .dx-value { min-width: 0; color: var(--muted); font-size: 14px; text-align: right; overflow-wrap: anywhere; }
 .dx-value:empty { display: none; }
+.dx-server-latency { display: inline-block; min-width: 6em; white-space: nowrap; }
 .dx .dx-note { margin: -3px 18px 15px; color: var(--muted); font-size: 14px; }
 .dx-note + .dx-row { border-top: 1px solid var(--line); }
 .dx .dx-link-row { color: var(--text); text-decoration: none; }
@@ -161,7 +162,7 @@
 .dx .dx-input, .dx .dx-file { min-width: 0; max-width: 100%; color: var(--text); }
 .dx .dx-input { flex: 1; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); font: inherit; }
 .dx .dx-sub-link-row { gap: 8px; }
-.dx .dx-sub-link { width: 0; height: 38px; box-sizing: border-box; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font: 13px ui-monospace, Consolas, monospace; }
+.dx .dx-sub-link { width: 0; height: 38px; box-sizing: border-box; padding-block: 0 2px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font: 13px/20px ui-monospace, Consolas, monospace; }
 .dx .dx-sub-link:focus { text-overflow: clip; }
 .dx .dx-sub-copy { display: grid; flex: 0 0 40px; width: 40px; height: 38px; padding: 0; place-items: center; }
 .dx-sub-copy::before { content: ''; width: 17px; height: 17px; background: currentColor; mask: url('copy.svg') center / contain no-repeat; }
@@ -191,11 +192,15 @@
 .dx button[data-dx-action] > span { grid-area: 1 / 1; }
 .dx .dx-action-width { visibility: hidden; }
 .dx button[data-dx-action][aria-disabled='true'] { opacity: .55; cursor: wait; }
-.dx .dx-update { display: grid; gap: 12px; margin: 0; padding: 12px 18px; border-top: 1px solid var(--line); }
+.dx .dx-update { display: grid; gap: 12px; margin: 0; padding: 12px 18px; border-top: 1px solid var(--line); color: var(--text); font: inherit; font-size: 14px; line-height: 20px; }
 .dx .dx-update-banner > .dx-update { border-top: 0; }
-.dx .dx-update-version { display: grid; gap: 2px; margin: 0; }
-.dx .dx-update summary { padding: 6px 0; cursor: pointer; }
-.dx .dx-update ul { margin: 6px 0 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
+.dx .dx-update-version { display: grid; gap: 2px; margin: 0; color: inherit; font: inherit; }
+.dx .dx-update-version strong, .dx .dx-update-version .dx-help { font: inherit; }
+.dx .dx-update-version strong { font-weight: 600; }
+.dx .dx-update summary { padding: 6px 0; color: inherit; font: inherit; cursor: pointer; }
+.dx .dx-update ul { margin: 6px 0 0; padding-inline-start: 20px; color: inherit; font: inherit; list-style: disc outside; overflow-wrap: anywhere; }
+.dx .dx-update li { display: list-item; color: inherit; font: inherit; list-style: inherit; }
+.dx .dx-update li + li { margin-block-start: 6px; }
 .dx .dx-update .dx-action-error { padding: 10px 0 0; }
 .dx .dx-wizard-title, .dx .dx-page-title { margin: 0; font-size: 28px; }
 .dx .dx-page-title { margin-bottom: 12px; }

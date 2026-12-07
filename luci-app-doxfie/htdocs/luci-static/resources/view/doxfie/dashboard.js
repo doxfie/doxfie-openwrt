@@ -877,12 +877,8 @@ function personalProxies(data, busy, ui) {
 }
 
 function servers(data, pingButton, results, checking, shared, busy, onSharedChange, ui) {
-	const fallback = data.nodes.find(node => node.id === data.fallback);
-	const measured = node => {
-		const result = results.get(node.id);
-		return result?.state === 'ok' && Number.isFinite(result.ms) ? result.ms : Infinity;
-	};
-	const nodes = [...data.nodes].sort((a, b) => measured(a) - measured(b));
+	const nodes = data.nodes;
+	const fallback = nodes.find(node => node.id === data.fallback);
 	const routes = [row('Маршрутизация', modeLabel(data))];
 	if (data.mode === 'rules') {
 		routes.push(E('p', { class: 'dx-note' },
@@ -896,11 +892,13 @@ function servers(data, pingButton, results, checking, shared, busy, onSharedChan
 	const nodeRows = nodes.map(node => {
 		const selected = data.mode === 'manual' && node.id === data.selected;
 		const name = bridgeName(node) + (selected ? ' · выбран' : '');
-		return row(name, latencyLabel(results.get(node.id), checking), bridgeFlag(node));
+		const latency = E('span', { class: 'dx-server-latency', 'data-server-id': node.id },
+			latencyLabel(results.get(node.id), checking));
+		return row(name, latency, bridgeFlag(node));
 	});
 	if (!nodeRows.length)
 		nodeRows.push(row('В PassWall2 пока нет серверов', ''));
-	nodeRows.push(...ui.errors('server_ping'));
+	nodeRows.push(E('div', { class: 'dx-server-ping-error' }, ui.errors('server_ping')));
 
 	return [
 		data.management ? openSubscription(data, ui) : section('Подписка', [
@@ -1019,7 +1017,7 @@ return view.extend({
 	render(initial) {
 		let data = initial;
 		let checking = false;
-		let results = new Map();
+		const results = new Map();
 		let activeTab;
 		const drafts = new Map();
 		let sharedDraft;
@@ -1035,7 +1033,7 @@ return view.extend({
 		const toast = E('div', { class: 'dx-toast', role: 'status', 'aria-atomic': 'true' });
 		const ui = { busy: false, subscriptionUrl: '', subscriptionEditing: false, proxyResults: new Map(), draw: () => draw() };
 		const retry = E('button', { type: 'button', class: 'dx-retry' }, 'Повторить');
-		const pingButton = E('button', { type: 'button', class: 'dx-ping' }, 'Проверить через VPN');
+		const pingButton = E('button', { type: 'button', class: 'dx-ping', 'data-dx-action': 'server_ping' }, 'Проверить');
 		const applyButton = E('button', { type: 'button', class: 'dx-apply' }, 'Применить');
 		const discardButton = E('button', { type: 'button', class: 'dx-retry' }, 'Отменить');
 		const applyNote = E('div', { class: 'dx-route-note', role: 'status' });
@@ -1284,30 +1282,41 @@ return view.extend({
 			applying = false;
 			draw();
 		});
+		const syncPingRows = () => {
+			for (const value of panel.querySelectorAll('.dx-server-latency')) {
+				const label = latencyLabel(results.get(value.dataset.serverId), checking);
+				if (value.textContent !== label)
+					value.textContent = label;
+			}
+		};
+		const setPingError = message => {
+			ui.setError('server_ping', message);
+			const container = panel.querySelector('.dx-server-ping-error');
+			if (container)
+				dom.content(container, ui.errors('server_ping'));
+		};
 		pingButton.addEventListener('click', async () => {
 			if (checking)
 				return;
 			checking = true;
-			ui.setError('server_ping');
-			results = new Map();
-			const restoreFocus = pingButton.matches(':focus-visible');
+			setPingError();
+			results.clear();
 			const total = data.nodes.length;
 			pingButton.setAttribute('aria-disabled', 'true');
 			pingButton.textContent = 'Проверяем…';
-			const drawResults = () => {
-				if (activeTab !== 'servers')
-					return;
-				const hasFocus = document.activeElement === pingButton;
-				draw();
-				if (hasFocus)
-					pingButton.focus();
+			syncPingRows();
+			const useResults = reply => {
+				for (const [id, result] of Object.entries(reply.results ?? {}))
+					results.set(id, result);
+				const progress = results.size ? `Проверяем ${results.size}/${total}…` : 'Проверяем…';
+				if (pingButton.textContent !== progress)
+					pingButton.textContent = progress;
+				syncPingRows();
 			};
-			drawResults();
-			if (restoreFocus)
-				pingButton.focus();
 
 			try {
 				let reply = await pingNode('');
+				useResults(reply);
 				for (let attempt = 0; reply.state === 'running' && attempt < total * 14 + 15; attempt++) {
 					await new Promise(resolve => window.setTimeout(resolve, 1000));
 					reply = await operation();
@@ -1315,22 +1324,17 @@ return view.extend({
 						reply = { state: 'unknown' };
 						break;
 					}
-					const entries = Object.entries(reply.results ?? {});
-					if (entries.length > results.size) {
-						results = new Map(entries);
-						pingButton.textContent = `Проверяем ${results.size}/${total}…`;
-						drawResults();
-					}
+					useResults(reply);
 				}
 				if (reply.state !== 'done')
-					ui.setError('server_ping', operationMessages[reply.state] ?? 'Не удалось завершить проверку серверов');
+					setPingError(operationMessages[reply.state] ?? 'Не удалось завершить проверку серверов');
 			} catch {
-				ui.setError('server_ping', 'Не удалось получить результаты проверки');
+				setPingError('Не удалось получить результаты проверки');
 			} finally {
 				checking = false;
 				pingButton.removeAttribute('aria-disabled');
-				pingButton.textContent = 'Проверить через VPN';
-				drawResults();
+				pingButton.textContent = 'Проверить';
+				syncPingRows();
 			}
 		});
 		retry.addEventListener('click', async () => {
