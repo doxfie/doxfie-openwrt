@@ -1,11 +1,11 @@
 {
-  "version": "1.1.4-r1",
-  "url": "https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download/v1.1.4-r1/luci-app-doxfie-1.1.4-r1.apk",
-  "sha256": "1318d52ee7b55d3d46843a146fc12c9206a8904c6a5cceb0376c40387150491b",
+  "version": "1.1.5-r1",
+  "url": "https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download/v1.1.5-r1/luci-app-doxfie-1.1.5-r1.apk",
+  "sha256": "55d36787402567f433a7d5c3be9210aa537f643893b48a74435b40c4ed2014d5",
   "min_openwrt": "25.12",
   "changes": [
-    "Плашка новой версии снова появляется при входе в админку. На вкладке «Обслуживание» обновление показано внутри карточки «Сервис».",
-    "Последнее предложение обновления сохраняется при сбое загрузки манифеста. Уже установленные и более старые версии скрываются."
+    "На вкладке «Серверы» сохранённую ссылку подписки можно увидеть и скопировать.",
+    "На узком экране длинный адрес сокращается многоточием. Кнопка копирует полный адрес и показывает галочку."
   ],
-  "mirror": "https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/v1.1.4-r1/luci-app-doxfie-1.1.4-r1.apk"
+  "mirror": "https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/v1.1.5-r1/luci-app-doxfie-1.1.5-r1.apk"
 }
