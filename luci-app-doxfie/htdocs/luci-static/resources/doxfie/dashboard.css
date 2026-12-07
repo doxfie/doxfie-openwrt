@@ -184,6 +184,7 @@
 .dx .dx-action-width { visibility: hidden; }
 .dx button[data-dx-action][aria-disabled='true'] { opacity: .55; cursor: wait; }
 .dx .dx-update { display: grid; gap: 12px; margin: 0; padding: 12px 18px; border-top: 1px solid var(--line); }
+.dx .dx-update-banner > .dx-update { border-top: 0; }
 .dx .dx-update-version { display: grid; gap: 2px; margin: 0; }
 .dx .dx-update summary { padding: 6px 0; cursor: pointer; }
 .dx .dx-update ul { margin: 6px 0 0; padding-inline-start: 20px; overflow-wrap: anywhere; }

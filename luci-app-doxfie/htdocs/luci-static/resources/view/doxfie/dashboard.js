@@ -334,7 +334,7 @@ function panelUpdate(management, ui, disabled) {
 	});
 	return [E('div', { class: 'dx-update' }, [
 		E('p', { class: 'dx-update-version', role: 'status' }, [
-			E('strong', {}, 'Доступна версия ' + update.version),
+			E('strong', {}, 'Доступна новая версия DoxfieVPN ' + update.version),
 			E('span', { class: 'dx-help' }, 'Установлена ' + management.versions.doxfie)
 		]),
 		...(update.changes.length ? [details] : []),
@@ -1107,6 +1107,9 @@ return view.extend({
 			} else {
 				content = home(data, ui);
 			}
+			if (data?.configured && !navigation.hidden && id !== 'service' && data.management?.update)
+				content.unshift(E('div', { class: 'dx-card dx-update-banner', role: 'region', 'aria-label': 'Обновление DoxfieVPN' },
+					panelUpdate(data.management, ui, applying || ui.busy || !L.hasViewPermission())));
 			dom.content(panel, [E('div', { class: animate ? 'dx-tab-content dx-tab-enter' : 'dx-tab-content' }, content)]);
 			if (focusedAction)
 				focusAction(focusedAction);

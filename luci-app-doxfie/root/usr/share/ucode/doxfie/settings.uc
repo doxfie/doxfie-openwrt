@@ -416,10 +416,18 @@ function build_info() {
 	return result;
 }
 
-function release_info() {
+function release_info(installed) {
 	try {
 		const r = json(readfile('/tmp/doxfie-release/available', 32768));
-		if (type(r.changes) == 'array' && type(r.version) == 'string')
+		const version = /^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$/;
+		if (type(r.changes) != 'array' || !match(r.version ?? '', version) || !match(installed ?? '', version))
+			return null;
+		const proc = popen('apk version -t ' + r.version + ' ' + installed, 'r');
+		if (!proc)
+			return null;
+		const newer = trim(proc.read('all') ?? '') == '>';
+		proc.close();
+		if (newer)
 			return { version: r.version, changes: filter(r.changes, s => type(s) == 'string') };
 	} catch {}
 	return null;
@@ -430,6 +438,7 @@ function details(ctx, active, shunt, has_subscription) {
 	for (let rule in shunt?.rules ?? [])
 		rules[rule.id] = rule;
 	const subscription = subscription_info(ctx);
+	const versions = build_info();
 	return {
 		setup: !has_subscription || (subscription.managed && active?.doxfie_setup == 'pending'),
 		subscription,
@@ -437,8 +446,8 @@ function details(ctx, active, shunt, has_subscription) {
 		custom: custom_row(ctx, active, rules),
 		devices: dhcp_devices(ctx),
 		dns: dns_details(ctx),
-		versions: build_info(),
-		update: release_info(),
+		versions,
+		update: release_info(versions.doxfie),
 		check_due: time() - (stat('/tmp/doxfie-release/checked')?.mtime ?? 0) >= 21600,
 		zapret_installed: access('/etc/init.d/zapret'),
 		zapret_page: access('/usr/share/luci/menu.d/luci-app-zapret-manager.json') ? 'zapret-manager' :

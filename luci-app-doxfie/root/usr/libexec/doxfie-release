@@ -41,7 +41,6 @@ fi
 now=$(date +%s)
 if [ "$action" = cached ] && [ -f "$dir/checked" ] && [ $((now - $(cat "$dir/checked"))) -lt 21600 ]; then exit 0; fi
 echo "$now" > "$dir/checked"
-rm -f "$dir/available"
 fetch 8 32768 "$dir/next" "$manifest" || fail 'Не удалось скачать манифест'
 v=$(get version)
 echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$' || fail 'Некорректная версия'
@@ -56,7 +55,10 @@ min=$(get min_openwrt)
 echo "$min" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?$' && [ "$(apk version -t "$DISTRIB_RELEASE" "$min")" != '<' ] || fail 'Требуется более новая OpenWrt'
 old=$(installed)
 [ -n "$old" ] || fail 'Не удалось определить установленную версию'
-[ "$(apk version -t "$v" "$old")" = '>' ] || exit 0
+if [ "$(apk version -t "$v" "$old")" != '>' ]; then
+  rm -f "$dir/available"
+  exit 0
+fi
 mv -f "$dir/next" "$dir/available"
 [ "$action" = install ] || exit 0
 [ "$v" = "${2:-}" ] || fail 'Версия релиза изменилась, проверьте обновления'
