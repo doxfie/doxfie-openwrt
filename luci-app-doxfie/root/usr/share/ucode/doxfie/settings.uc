@@ -247,25 +247,34 @@ function launch(action, payload) {
 	return { state: 'running', action: shown };
 }
 
-function subscription_info(ctx) {
-	let current = ctx.get_all(conf, managed_subscription);
-	if (!current) {
-		ctx.foreach(conf, 'subscribe_list', sub => {
-			if (sub.doxfie_managed == '1')
-				current = sub;
-		});
-	}
-	const configured = current?.['.type'] == 'subscribe_list' && !!current.url;
+function subscription_sources(ctx) {
+	const named = ctx.get_all(conf, managed_subscription);
+	let current = named;
 	const providers = [];
 	ctx.foreach(conf, 'subscribe_list', sub => {
+		if (!named && sub.doxfie_managed == '1')
+			current = sub;
 		if (sub.url && match(sub.url, /^https:\/\/sub\.doxfie\.top\//))
-			push(providers, sub['.name']);
+			push(providers, sub);
 	});
+	const configured = current?.['.type'] == 'subscribe_list' && !!current.url;
+	return { current, configured, providers };
+}
+
+function subscription_link(ctx) {
+	const sources = subscription_sources(ctx);
+	const url = sources.configured ? sources.current.url :
+		length(sources.providers) == 1 ? sources.providers[0].url : null;
+	return type(url) == 'string' ? url : null;
+}
+
+function subscription_info(ctx) {
+	const sources = subscription_sources(ctx);
 	return {
-		managed: !!configured, refreshable: !!configured || length(providers) == 1,
-		updated: +current?.doxfie_updated || null,
+		managed: !!sources.configured, refreshable: !!sources.configured || length(sources.providers) == 1,
+		updated: +sources.current?.doxfie_updated || null,
 		pending: !!readfile('/tmp/doxfie-sub-preview/info'),
-		section: configured ? current['.name'] : null
+		section: sources.configured ? sources.current['.name'] : null
 	};
 }
 
@@ -714,6 +723,6 @@ function logs(only_errors) {
 		});
 }
 
-export { hostname, catalog, presets, state, finish, subscription_info, details, update_preset_rule, action, logs, launch, configured_routes };
+export { hostname, catalog, presets, state, finish, subscription_info, subscription_link, details, update_preset_rule, action, logs, launch, configured_routes };
 export { is_personal_proxy, proxy_public, proxy_host, proxy_kind, proxy_sni, proxy_node, proxy_references,
 	valid_proxy_auth, save_proxy, delete_proxy, configure_xray };

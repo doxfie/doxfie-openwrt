@@ -160,6 +160,14 @@
 .dx .dx-stacked { align-items: stretch; flex-direction: column; gap: 4px; }
 .dx .dx-input, .dx .dx-file { min-width: 0; max-width: 100%; color: var(--text); }
 .dx .dx-input { flex: 1; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); font: inherit; }
+.dx .dx-sub-link-row { gap: 8px; }
+.dx .dx-sub-link { width: 0; height: 38px; box-sizing: border-box; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font: 13px ui-monospace, Consolas, monospace; }
+.dx .dx-sub-link:focus { text-overflow: clip; }
+.dx .dx-sub-copy { display: grid; flex: 0 0 40px; width: 40px; height: 38px; padding: 0; place-items: center; }
+.dx-sub-copy::before { content: ''; width: 17px; height: 17px; background: currentColor; mask: url('copy.svg') center / contain no-repeat; }
+.dx .dx-sub-copied { color: var(--ok); }
+.dx-sub-copied::before { mask-image: url('check.svg'); }
+.dx-sub-copy-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .dx .dx-proxy-form { border-top: 1px solid var(--line); }
 .dx .dx-proxy-field .dx-label { flex: 0 1 min(35%, 140px); }
 .dx .dx-proxy-field .dx-input, .dx .dx-proxy-field .dx-route-select { width: min(62%, 355px); flex: 0 1 auto; }

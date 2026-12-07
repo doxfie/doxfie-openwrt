@@ -168,8 +168,57 @@ function checkedServices(result) {
 	});
 }
 
+function subscriptionLinkRow(url, ui) {
+	const input = E('input', {
+		type: 'text', class: 'dx-input dx-sub-link', readonly: '',
+		'aria-label': 'Ссылка подписки', autocomplete: 'off', spellcheck: 'false'
+	});
+	input.value = url;
+	const status = E('span', { class: 'dx-sub-copy-status', role: 'status' });
+	let timer;
+	const copy = actionButton('', async () => {
+		let copied = false;
+		try {
+			if (navigator.clipboard?.writeText) {
+				await navigator.clipboard.writeText(url);
+				copied = true;
+			}
+		} catch {}
+		if (!input.isConnected)
+			return;
+		if (!copied) {
+			input.focus({ preventScroll: true });
+			input.select();
+			input.setSelectionRange(0, url.length);
+			try {
+				copied = document.execCommand('copy');
+			} catch {}
+			if (!copied) {
+				ui.notify('Ссылка выделена. Скопируй ее вручную.');
+				return;
+			}
+			input.setSelectionRange(0, 0);
+			copy.focus({ preventScroll: true });
+		}
+		window.clearTimeout(timer);
+		copy.classList.add('dx-sub-copied');
+		copy.title = 'Ссылка скопирована';
+		status.textContent = copy.title;
+		timer = window.setTimeout(() => {
+			copy.classList.remove('dx-sub-copied');
+			copy.title = 'Копировать ссылку';
+			status.textContent = '';
+		}, 2000);
+	}, false, 'dx-retry dx-sub-copy');
+	copy.dataset.dxAction = 'subscription_copy';
+	copy.setAttribute('aria-label', 'Копировать ссылку подписки');
+	copy.title = 'Копировать ссылку';
+	return E('div', { class: 'dx-row dx-sub-link-row' }, [input, copy, status]);
+}
+
 function openSubscription(data, ui) {
 	const current = data.management.subscription;
+	const link = ui.subscriptionLink;
 	const buttons = [];
 	if (L.hasViewPermission()) {
 		buttons.push(actionButton(data.has_subscription ? 'Изменить' : 'Добавить',
@@ -179,7 +228,8 @@ function openSubscription(data, ui) {
 				() => ui.run('subscription_refresh', {}, 'Подписка обновлена'), ui.busy, 'Обновляем…'));
 	}
 	const rows = [
-		row('Ссылка', data.has_subscription ? '••••••••••••' : 'Не настроена'),
+		link?.row ?? row('Ссылка', link?.loading ? 'Загружаем…' : data.has_subscription ? '••••••••••••' : 'Не настроена'),
+		...ui.errors('subscription_link'),
 		...(current.updated ? [row('Обновлена', new Date(current.updated * 1000).toLocaleString('ru-RU'))] : [])
 	];
 	if (buttons.length)
@@ -1070,6 +1120,29 @@ return view.extend({
 			draw();
 			panel.querySelector('.dx-route-select')?.focus();
 		};
+		const syncSubscriptionLink = async show => {
+			if (!show) {
+				ui.subscriptionLink = null;
+				ui.setError('subscription_link');
+				return;
+			}
+			if (ui.subscriptionLink)
+				return;
+			const link = ui.subscriptionLink = { loading: true };
+			try {
+				const { url } = await manage('subscription_link', {});
+				if (ui.subscriptionLink === link && typeof url === 'string' && url)
+					link.row = subscriptionLinkRow(url, ui);
+			} catch {
+				if (ui.subscriptionLink === link)
+					ui.setError('subscription_link', 'Не удалось прочитать ссылку подписки.');
+			} finally {
+				if (ui.subscriptionLink === link) {
+					link.loading = false;
+					draw();
+				}
+			}
+		};
 		const draw = () => {
 			const focusedAction = panel.contains(document.activeElement) ? document.activeElement?.dataset.dxAction : null;
 			const visibleTabs = data?.management ? tabs : tabs.slice(0, 3);
@@ -1079,6 +1152,8 @@ return view.extend({
 			links.forEach((link, i) => { link.hidden = i >= visibleTabs.length; });
 			const animate = activeTab != null && activeTab !== id;
 			activeTab = id;
+			syncSubscriptionLink(id === 'servers' && data?.configured && !navigation.hidden &&
+				data.has_subscription && data.management?.subscription.refreshable && L.hasViewPermission());
 			links.forEach((link, i) => {
 				if (tabs[i].id === id)
 					link.setAttribute('aria-current', 'page');
@@ -1309,6 +1384,11 @@ return view.extend({
 			const updated = refresh && await fetchOverview();
 			if (updated)
 				data = updated;
+			if (['subscription_save', 'subscription_refresh', 'restore', 'reset'].includes(action) &&
+				['done', 'restart_failed'].includes(reply.state)) {
+				ui.subscriptionLink = null;
+				ui.setError('subscription_link');
+			}
 			if (action === 'panel_check' && reply.state === 'done') {
 				if (updated?.management)
 					ui.panelChecked = true;

@@ -449,6 +449,8 @@ return {
 				unlink(path);
 				return { contents };
 			}
+			if (action == 'subscription_link')
+				return { url: settings.subscription_link(cursor()) };
 			if (apply_state() == 'running')
 				return { state: 'busy' };
 			const ctx = cursor();
