@@ -1,12 +1,12 @@
 {
-  "version": "1.1.2-r1",
-  "url": "https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download/v1.1.2-r1/luci-app-doxfie-1.1.2-r1.apk",
-  "sha256": "d673c402dd52551215da8d7502e9d73894f07e677b7e5934e3676f3f455e2c12",
+  "version": "1.1.3-r1",
+  "url": "https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download/v1.1.3-r1/luci-app-doxfie-1.1.3-r1.apk",
+  "sha256": "6428993bb7c5b1541fba24f3c39bc932256cf19b66bd8d6c4b44497895c117da",
   "min_openwrt": "25.12",
   "changes": [
-    "Сквозная проверка серверов через HTTPS, включая выход за мостом.",
-    "Отступ после заголовка и вкладки по ширине карточек.",
-    "Версия в адресе CSS и отдельный блок со ссылкой в установщике."
+    "Кнопка показывает ход действия. Короткие подтверждения всплывают без сдвига страницы.",
+    "Ошибки остаются рядом с действием при переключении вкладок.",
+    "Информация об обновлении и список изменений теперь внутри карточки «Сервис»."
   ],
-  "mirror": "https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/v1.1.2-r1/luci-app-doxfie-1.1.2-r1.apk"
+  "mirror": "https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/v1.1.3-r1/luci-app-doxfie-1.1.3-r1.apk"
 }
