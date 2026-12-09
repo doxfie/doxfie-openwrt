@@ -159,8 +159,9 @@ function strict_routes(ctx, current, previous) {
 
 function restart() {
 	const ctx = cursor();
-	if (length(ctx.changes(conf) ?? {}) || !strict_routes(ctx, profile(ctx), null) ||
-		(length(ctx.changes(conf) ?? {}) && !ctx.commit(conf)))
+	const active = profile(ctx);
+	if (length(ctx.changes(conf) ?? {}) || !strict_routes(ctx, active, null) ||
+		!settings.sync_rule_fakedns(ctx, active?.['.name']) || (length(ctx.changes(conf) ?? {}) && !ctx.commit(conf)))
 		return false;
 	return system('/etc/init.d/passwall2 restart >/dev/null 2>&1') == 0;
 }
@@ -274,7 +275,7 @@ function subscription(action, payload) {
 
 	if (!fresh.set(conf, section, 'url', next.url) ||
 		!fresh.set(conf, section, 'doxfie_updated', '' + time()) ||
-		!strict_routes(fresh, active, old_profile)) {
+		!strict_routes(fresh, active, old_profile) || !settings.sync_rule_fakedns(fresh, active?.['.name'])) {
 		restore_passwall(old);
 		return { state: 'failed' };
 	}
@@ -445,6 +446,8 @@ function apply_catalog(next, cache) {
 	const previous_catalog = settings.presets();
 	if (!settings.reconcile_catalog(ctx, previous_catalog, next))
 		return { state: 'preset_invalid' };
+	if (!settings.sync_profile_fakedns(ctx, next))
+		return { state: 'failed' };
 	const changed = length(ctx.changes(conf) ?? {});
 	if (cache && !writefile('/etc/doxfie-presets.json.next', sprintf('%J', next)))
 		return { state: 'failed' };
@@ -653,6 +656,7 @@ function perform(action, data) {
 		const chains = run('nft -t list chain inet fw4 doxfie_leak 2>/dev/null');
 		const output = run('nft -t list chain inet fw4 doxfie_leak_output 2>/dev/null');
 		const ctx = cursor();
+		const expected_fake = settings.fakedns_options(ctx, active);
 		return { state: 'done', protection: {
 			routes: length(protected_routes) > 0 && !length(filter(protected_routes, p => {
 				const id = 'dx_' + p.id;
@@ -662,7 +666,7 @@ function perform(action, data) {
 					active[id] != proxy_id || !settings.is_personal_proxy(node) :
 					!node?.address || node.remarks != active[id + '_dof_name']);
 			})),
-			fake: active?.fakedns == '1' && !length(filter(protected_routes, p => active['dx_' + p.id + '_fakedns'] != '1')),
+			fake: !length(filter(keys(expected_fake), key => (active?.[key] ?? null) != expected_fake[key])),
 			firewall: index(chains, 'chain doxfie_leak') >= 0 && index(output, 'chain doxfie_leak_output') >= 0,
 			dns: type(ctx.get('dhcp', 'doxfie_leak', 'domain')) == 'array'
 		} };

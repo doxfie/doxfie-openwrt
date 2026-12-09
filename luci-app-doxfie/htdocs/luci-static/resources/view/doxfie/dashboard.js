@@ -301,10 +301,12 @@ function presetRows(data, ui, wizard) {
 			if (enabled && !entry.target)
 				entry.target = entry.strict ? '' : (wizard || data.shunt?.shared?.ready ? sharedRoute : '');
 		}, wizard), presetDisabled || (current.required && (wizard || current.enabled)), 'dx-p-' + id);
-		const controls = [E('span', { class: 'dx-tile', 'aria-hidden': 'true' }, current.icon), label];
+		const controls = [toggle, label];
 		if (preset.enabled) {
 			const blocked = preset.strict && preset.target === '_blackhole';
 			const values = siteChoices(data, !preset.strict && (wizard || !!data.shunt?.shared?.ready));
+			if (preset.target === '_direct' || preset.target === '_default')
+				values.unshift([preset.target, preset.target === '_direct' ? 'Напрямую' : 'По умолчанию']);
 			if (blocked)
 				values.unshift(['_blackhole', 'Доступ закрыт']);
 			const [serverLabel, select] = control('Сервер для ' + current.name, values, preset.target,
@@ -316,7 +318,7 @@ function presetRows(data, ui, wizard) {
 			select.classList.toggle('dx-preset-blocked', blocked);
 			controls.push(select);
 		}
-		rows.push(E('div', { class: 'dx-row dx-preset-row' }, [...controls, toggle]));
+		rows.push(E('div', { class: 'dx-row dx-preset-row' }, controls));
 		if (preset.enabled && presetProtectionAvailable(current))
 			rows.push(E('div', { class: 'dx-row dx-preset-protection' },
 				checkbox('Не пускать напрямую — ' + current.name, preset.strict, strict => ui.editConfig(config => {
@@ -427,6 +429,8 @@ function listCard(data, ui, list) {
 	const choices = siteChoices(data, !current.strict && !!data.shunt?.shared?.ready);
 	if (current.target === '_blackhole')
 		choices.unshift(['_blackhole', 'Доступ закрыт']);
+	if (current.target === '_direct' || current.target === '_default')
+		choices.unshift([current.target, current.target === '_direct' ? 'Напрямую' : 'По умолчанию']);
 	if (current.target && !choices.some(([id]) => id === current.target))
 		choices.push([current.target, 'Сервер недоступен']);
 	const save = remove => ui.saveList({ ...current, id: list.id, name: title.value.trim(), remove,
@@ -444,11 +448,6 @@ function listCard(data, ui, list) {
 		entries,
 		E('div', { class: 'dx-row' }, control('Сервер', choices, current.target,
 			target => edit(next => { next.target = target; }), disabled, 'dx-list-target-' + key, 'Выбрать сервер')),
-		E('div', { class: 'dx-row' }, checkbox('Не пускать напрямую', current.strict, strict => edit(next => {
-			next.strict = strict;
-			if ((strict && next.target === sharedRoute) || (!strict && next.target === '_blackhole'))
-				next.target = '';
-		}), disabled || (!current.entries.length && !current.strict), 'dx-list-strict-' + key)),
 		...(current.strict ? [E('p', { class: 'dx-note' }, 'Пока VPN включен, недоступный сервер закрывает доступ по этому списку.')] : []),
 		...ui.errors(action),
 		...(ui.listWarnings.get(key)?.items ?? []).map(warning => E('p', { class: 'dx-note', role: 'status' },

@@ -304,6 +304,45 @@ function list_rule(rule) {
 		(rule.doxfie_list == '1' || rule['.name'] == 'dx_custom');
 }
 
+function fakedns_options(ctx, active, catalog) {
+	const mappings = {};
+	if (active?.protocol != '_shunt' || active.type != 'Xray')
+		return mappings;
+	const presets_ids = map((catalog ?? presets())?.presets ?? [], preset => 'dx_' + preset.id);
+	ctx.foreach(conf, 'shunt_rules', rule => {
+		const id = rule['.name'];
+		if (rule.group != active.shunt_group || rule.doxfie_owner != '1' ||
+			(!list_rule(rule) && index(presets_ids, id) < 0))
+			return;
+		// PassWall2's _default target inherits the profile's default outbound.
+		const target = active[id] == '_default' ? active.default_node : active[id];
+		const proxied = target && substr(target, 0, 1) != '_' && ctx.get(conf, target) == 'nodes';
+		mappings[id + '_fakedns'] = proxied ? '1' : null;
+		if (proxied)
+			mappings.fakedns = '1';
+	});
+	// The profile switch may also be used by rules configured outside DoxfieVPN.
+	return mappings;
+}
+
+function sync_rule_fakedns(ctx, profile_id, catalog) {
+	const active = profile_id ? ctx.get_all(conf, profile_id) : null;
+	return !active || set_options(ctx, conf, profile_id, fakedns_options(ctx, active, catalog));
+}
+
+function sync_profile_fakedns(ctx, catalog) {
+	const profiles = [];
+	ctx.foreach(conf, 'nodes', node => {
+		if (node.type == 'Xray' && node.protocol == '_shunt')
+			push(profiles, node['.name']);
+	});
+	for (let id in profiles) {
+		if (!sync_rule_fakedns(ctx, id, catalog))
+			return false;
+	}
+	return true;
+}
+
 function rules_revision() {
 	const handle = popen('sha256sum /etc/config/passwall2 2>/dev/null', 'r');
 	if (!handle)
@@ -409,7 +448,8 @@ function list_change(ctx, active, data, allowed, shared_target) {
 		const mappings = { doxfie_shared_rules: linked };
 		for (let suffix in ['', '_dof_strict', '_fakedns', '_dof_name', '_dof_group', '_dof_proxy', '_proxy_tag'])
 			mappings[id + suffix] = null;
-		return { state: set_options(ctx, conf, data.profile, mappings) ? 'valid' : 'failed', id };
+		const saved = set_options(ctx, conf, data.profile, mappings) && sync_rule_fakedns(ctx, data.profile);
+		return { state: saved ? 'valid' : 'failed', id };
 	}
 
 	const name = trim(data.name);
@@ -429,8 +469,10 @@ function list_change(ctx, active, data, allowed, shared_target) {
 	const chosen = data.target == '@shared' ? shared_target : data.target;
 	const node = allowed && chosen ? ctx.get_all(conf, chosen) : null;
 	const blocked = data.strict && data.target == '_blackhole' && active[id] == '_blackhole';
+	const same_direct = !data.strict && index(['_direct', '_default'], chosen) >= 0 && active[id] == chosen;
 	if ((data.target == '@shared' && (data.strict || !shared_target)) ||
-		(!blocked && (length(values) || data.target) && !node) || (data.strict && !length(values)))
+		(!blocked && !same_direct && (length(values) || data.target) && !node) ||
+		(data.strict && (!length(values) || (active[id + '_dof_strict'] != '1' && old?.doxfie_list_strict != '1'))))
 		return { state: data.target == '@shared' && !shared_target ? 'choose_shared' : 'invalid' };
 	if (!id) {
 		for (let i = 1; i <= 1000; i++) {
@@ -459,16 +501,14 @@ function list_change(ctx, active, data, allowed, shared_target) {
 		return { state: 'failed' };
 	const mappings = {
 		[id]: length(values) ? chosen : null,
-		[id + '_fakedns']: data.strict ? '1' : null,
 		[id + '_dof_strict']: data.strict ? '1' : null,
 		[id + '_dof_name']: data.strict ? node?.remarks ?? active[id + '_dof_name'] : null,
 		[id + '_dof_group']: data.strict ? node?.group ?? active[id + '_dof_group'] : null,
 		[id + '_dof_proxy']: data.strict ? blocked ? active[id + '_dof_proxy'] : is_personal_proxy(node) ? chosen : null : null,
 		doxfie_shared_rules: linked
 	};
-	if (data.strict)
-		mappings.fakedns = '1';
-	return { state: set_options(ctx, conf, data.profile, mappings) ? 'valid' : 'failed', id, warnings: collisions.warnings, warnings_partial: collisions.partial };
+	const saved = set_options(ctx, conf, data.profile, mappings) && sync_rule_fakedns(ctx, data.profile);
+	return { state: saved ? 'valid' : 'failed', id, warnings: collisions.warnings, warnings_partial: collisions.partial };
 }
 
 function dhcp_devices(ctx) {
@@ -718,7 +758,10 @@ function configured_routes(ctx, shunt, data, nodes, shared) {
 		if (!entry.enabled && p.required && shunt[id])
 			return { state: 'invalid' };
 		if (entry.enabled) {
-			if (entry.strict && (!p.leak || (!valid[entry.target] && entry.target != '_blackhole')))
+			const same_direct = !entry.strict && index(['_direct', '_default'], entry.target) >= 0 &&
+				shunt[id] == entry.target;
+			const protectable = p.id == 'claude' || p.id == 'openai' || shunt[id + '_dof_strict'] == '1';
+			if (entry.strict && (!protectable || !p.leak || (!valid[entry.target] && entry.target != '_blackhole')))
 				return { state: 'invalid' };
 			if (!entry.strict && entry.target == '@shared') {
 				if (!shared.stored_target)
@@ -726,7 +769,7 @@ function configured_routes(ctx, shunt, data, nodes, shared) {
 				mappings[id] = shared.stored_target;
 				linked[id] = true;
 			} else {
-				if (!valid[entry.target] && !(entry.strict && entry.target == '_blackhole'))
+				if (!valid[entry.target] && !same_direct && !(entry.strict && entry.target == '_blackhole'))
 					return { state: 'invalid' };
 				mappings[id] = entry.target;
 				delete linked[id];
@@ -736,7 +779,6 @@ function configured_routes(ctx, shunt, data, nodes, shared) {
 			delete linked[id];
 		}
 		mappings[id + '_dof_strict'] = entry.enabled && entry.strict ? '1' : null;
-		mappings[id + '_fakedns'] = entry.enabled && entry.strict ? '1' : null;
 		mappings[id + '_dof_name'] = entry.enabled && entry.strict ?
 			(valid[entry.target]?.remarks ?? shunt[id + '_dof_name']) : null;
 		mappings[id + '_dof_group'] = entry.enabled && entry.strict ?
@@ -771,9 +813,7 @@ function configured_routes(ctx, shunt, data, nodes, shared) {
 	mappings.doxfie_shared_rules = keys(linked);
 	if (data.wizard)
 		mappings.doxfie_setup = '1';
-	if (data.wizard || length(filter(keys(mappings), key => match(key, /_dof_strict$/) && mappings[key] == '1')))
-		mappings.fakedns = '1';
-	if (!set_options(ctx, conf, profile, mappings))
+	if (!set_options(ctx, conf, profile, mappings) || !sync_rule_fakedns(ctx, profile))
 		return { state: 'failed' };
 	if (data.wizard && !set_options(ctx, conf, '@global[0]', { enabled: '1', client_proxy: '1', localhost_proxy: '1' }))
 		return { state: 'failed' };
@@ -921,4 +961,4 @@ export { hostname, catalog, presets, state, finish, subscription_info, subscript
 export { is_personal_proxy, proxy_public, proxy_host, proxy_kind, proxy_sni, proxy_node, proxy_references,
 	valid_proxy_auth, save_proxy, delete_proxy, configure_xray };
 
-export { list_rule, list_change, rule_entries, reconcile_catalog };
+export { list_rule, list_change, rule_entries, reconcile_catalog, fakedns_options, sync_rule_fakedns, sync_profile_fakedns };

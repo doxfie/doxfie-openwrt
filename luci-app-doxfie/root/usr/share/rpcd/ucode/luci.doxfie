@@ -307,7 +307,7 @@ function apply_routes(request) {
 		if (!devices_ok)
 			return { state: 'failed' };
 	}
-	const restart = device_restart || length(validated) || (configure_auto && length(linked_ids));
+	let restart = device_restart || length(validated) || (configure_auto && length(linked_ids));
 	if (enabled && restart && !apply_prefs && !access('/etc/init.d/passwall2'))
 		return { state: 'failed' };
 	for (let id in validated) {
@@ -342,6 +342,12 @@ function apply_routes(request) {
 		!ctx.delete(config_name, profile, 'doxfie_shared_rules')))
 		return { state: 'failed' };
 
+	const before_fakedns = sprintf('%J', ctx.get_all(config_name, profile));
+	if (!settings.sync_rule_fakedns(ctx, profile))
+		return { state: 'failed' };
+	restart = restart || before_fakedns != sprintf('%J', ctx.get_all(config_name, profile));
+	if (enabled && restart && !access('/etc/init.d/passwall2'))
+		return { state: 'failed' };
 	if (enabled && restart && !writefile(apply_file, 'running'))
 		return { state: 'failed' };
 	if (!ctx.commit(config_name)) {
