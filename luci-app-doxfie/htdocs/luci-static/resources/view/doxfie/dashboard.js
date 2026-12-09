@@ -283,6 +283,10 @@ function subscriptionEditor(ui, wizard) {
 	];
 }
 
+function presetProtectionAvailable(preset) {
+	return preset.protectable && (preset.id === 'claude' || preset.id === 'openai');
+}
+
 function presetRows(data, ui, wizard) {
 	const view = ui.configDraft ?? ui.configuration(wizard);
 	const disabled = ui.busy || !L.hasViewPermission();
@@ -290,28 +294,31 @@ function presetRows(data, ui, wizard) {
 	for (const preset of view.presets) {
 		const current = data.management.presets.find(entry => entry.id === preset.id);
 		const id = preset.id;
-		rows.push(E('div', { class: 'dx-row' }, [
-			E('span', { class: 'dx-tile', 'aria-hidden': 'true' }, [current.icon]),
-			...checkbox(current.name, preset.enabled, enabled => ui.editConfig(config => {
-				const entry = config.presets.find(row => row.id === id);
-				entry.enabled = enabled;
-				if (enabled && !entry.target)
-					entry.target = entry.strict ? '' : (wizard || data.shunt?.shared?.ready ? sharedRoute : '');
-			}, wizard), disabled || !current.owned || (current.required && (wizard || current.enabled)), 'dx-p-' + id)
-		]));
-		if (!preset.enabled)
-			continue;
-		if (preset.strict && preset.target === '_blackhole')
-			rows.push(row('Доступ закрыт', 'Выбери сервер', dot('bad')));
-		const values = siteChoices(data, !preset.strict && (wizard || !!data.shunt?.shared?.ready));
-		if (preset.target === '_blackhole')
-			values.unshift(['_blackhole', 'Заблокировано']);
-		rows.push(E('div', { class: 'dx-row dx-rule-detail' },
-			control('Сервер для ' + current.name, values, preset.target,
+		const presetDisabled = disabled || !current.owned;
+		const [label, toggle] = checkbox(current.name, preset.enabled, enabled => ui.editConfig(config => {
+			const entry = config.presets.find(row => row.id === id);
+			entry.enabled = enabled;
+			if (enabled && !entry.target)
+				entry.target = entry.strict ? '' : (wizard || data.shunt?.shared?.ready ? sharedRoute : '');
+		}, wizard), presetDisabled || (current.required && (wizard || current.enabled)), 'dx-p-' + id);
+		const controls = [E('span', { class: 'dx-tile', 'aria-hidden': 'true' }, current.icon), label];
+		if (preset.enabled) {
+			const blocked = preset.strict && preset.target === '_blackhole';
+			const values = siteChoices(data, !preset.strict && (wizard || !!data.shunt?.shared?.ready));
+			if (blocked)
+				values.unshift(['_blackhole', 'Доступ закрыт']);
+			const [serverLabel, select] = control('Сервер для ' + current.name, values, preset.target,
 				target => ui.editConfig(config => { config.presets.find(row => row.id === id).target = target; }, wizard),
-				disabled || !current.owned, 'dx-p-target-' + id, 'Выбрать сервер')));
-		if (current.protectable)
-			rows.push(E('div', { class: 'dx-row dx-rule-detail' },
+				presetDisabled, 'dx-p-target-' + id, 'Выбрать сервер');
+			select.setAttribute('aria-label', serverLabel.textContent);
+			select.title = (blocked ? 'Доступ закрыт. Выбери сервер.' : select.selectedOptions[0]?.textContent) ||
+				serverLabel.textContent;
+			select.classList.toggle('dx-preset-blocked', blocked);
+			controls.push(select);
+		}
+		rows.push(E('div', { class: 'dx-row dx-preset-row' }, [...controls, toggle]));
+		if (preset.enabled && presetProtectionAvailable(current))
+			rows.push(E('div', { class: 'dx-row dx-preset-protection' },
 				checkbox('Не пускать напрямую — ' + current.name, preset.strict, strict => ui.editConfig(config => {
 					const entry = config.presets.find(row => row.id === id);
 					entry.strict = strict;
@@ -319,7 +326,7 @@ function presetRows(data, ui, wizard) {
 						entry.target = '';
 					if (!strict && entry.target === '_blackhole')
 						entry.target = wizard || data.shunt?.shared?.ready ? sharedRoute : '';
-				}, wizard), disabled || !current.owned, 'dx-p-strict-' + id)));
+				}, wizard), presetDisabled, 'dx-p-strict-' + id)));
 	}
 	return rows;
 }
@@ -1722,7 +1729,8 @@ return view.extend({
 				revision: data.shunt?.shared?.revision,
 				presets: data.management.presets.map(preset => {
 					const enabled = preset.enabled || (wizard && preset.default && preset.owned);
-					const strict = preset.enabled ? preset.strict : !!(wizard && preset.strict_default);
+					const strict = preset.enabled ? preset.strict :
+						!!(wizard && preset.strict_default && presetProtectionAvailable(preset));
 					const target = preset.target || (wizard && enabled && !strict ? sharedRoute : '');
 					return { id: preset.id, enabled, strict, target, expected: preset.raw,
 						expected_linked: preset.linked, expected_strict: preset.strict };
