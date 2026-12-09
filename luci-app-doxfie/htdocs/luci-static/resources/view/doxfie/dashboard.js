@@ -38,6 +38,9 @@ const operationMessages = {
 	failed: 'Операция не завершилась',
 	conflict: 'Настройки изменились. Обнови страницу перед повторной попыткой',
 	invalid: 'Проверь выбранные параметры',
+	geo_unavailable: 'Не удалось прочитать базы geo. Проверь геоданные и geoview в PassWall2.',
+	geo_invalid_code: 'Код не найден в установленной базе geo или не удалось прочитать категорию.',
+	list_restored: 'PassWall2 не запустился. Предыдущий список восстановлен.',
 	invalid_url: 'Нужна ссылка подписки https://sub.doxfie.top/…',
 	subscription_failed: 'Подписка не открылась или в ней нет серверов DoxfieVPN',
 	preview_expired: 'Срок проверки ссылки истек. Проверь ее еще раз',
@@ -155,16 +158,20 @@ function siteChoices(data, sharedAvailable) {
 	];
 }
 
-function checkedServices(result) {
+function checkedServices(result, enabled = true) {
+	const curlErrors = { 6: 'Ошибка DNS', 7: 'Нет соединения', 28: 'Таймаут', 35: 'Ошибка TLS' };
 	const labels = {
 		youtube: 'YouTube', telegram: 'Telegram', chatgpt: 'ChatGPT',
 		instagram: 'Instagram', gosuslugi: 'Госуслуги'
 	};
 	return Object.entries(labels).map(([id, label]) => {
 		const check = result?.[id];
-		const status = !check ? '—' : check.ok && Number.isFinite(check.ms) ?
-			(Math.round(check.ms) + ' мс') : check.code ? ('HTTP ' + check.code) : 'Нет ответа';
-		return row(label, status, dot(check ? check.ok ? 'good' : 'bad' : 'neutral'));
+		const off = !enabled || check?.state === 'vpn_off';
+		const status = off ? 'VPN выключен' : !check ? '—' :
+			check.ok && Number.isFinite(check.ms) ? Math.round(check.ms) + ' мс' :
+			check.exitcode ? curlErrors[check.exitcode] ?? 'Ошибка curl ' + check.exitcode :
+			check.code ? 'HTTP ' + check.code : 'Нет ответа';
+		return row(label, status, dot(off || !check ? 'neutral' : check.ok ? 'good' : 'bad'));
 	});
 }
 
@@ -317,52 +324,235 @@ function presetRows(data, ui, wizard) {
 	return rows;
 }
 
-function customRows(data, ui, wizard) {
-	const view = ui.configDraft ?? ui.configuration(wizard);
-	const disabled = ui.busy || !L.hasViewPermission() || !data.management.custom.owned;
-	const input = E('input', { type: 'text', class: 'dx-input', placeholder: 'example.com', 'aria-label': 'Домен' });
-	input.disabled = disabled;
-	function insert() {
-		const value = input.value.trim();
+const listHostname = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/;
+const listHints = ['habr.com', 'onlinesim.io', 'ipinfo.io'];
+
+function listEntry(input) {
+	const text = input.trim().toLowerCase();
+	if (!text || text.length > 260)
+		return null;
+	if (/^(geoip|geosite):[a-z0-9][a-z0-9._!-]{0,63}$/.test(text))
+		return text;
+	const ip = /^([a-f0-9:.]+)(?:\/(\d{1,3}))?$/.exec(text);
+	if (ip && ip[1].includes(':')) {
 		try {
-			const url = new URL(value.includes('://') ? value : 'https://' + value);
-			const domain = url.hostname.toLowerCase().replace(/\.$/, '');
-			if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
-				!/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/.test(domain))
-				throw new Error('domain');
-			ui.editConfig(config => {
-				if (!config.domains.includes(domain))
-					config.domains.push(domain);
-				if (!config.custom_target && (wizard || data.shunt?.shared?.ready))
-					config.custom_target = sharedRoute;
-			}, wizard);
-		} catch {
-			input.setCustomValidity('Введи домен или ссылку на сайт');
-			input.reportValidity();
-		}
+			const address = new URL('http://[' + ip[1] + ']').hostname.slice(1, -1);
+			return ip[2] == null ? address : +ip[2] <= 128 ? address + '/' + +ip[2] : null;
+		} catch { return null; }
 	}
-	input.addEventListener('input', () => input.setCustomValidity(''));
+	if (ip && /^(\d{1,3}\.){3}\d{1,3}$/.test(ip[1]) &&
+		ip[1].split('.').every(part => +part <= 255 && String(+part) === part)) {
+		return ip[2] == null ? ip[1] : +ip[2] <= 32 ? ip[1] + '/' + +ip[2] : null;
+	}
+	const explicit = /^(domain|full):(.+)$/.exec(text);
+	let host;
+	try {
+		if (explicit) {
+			host = explicit[2];
+		} else {
+			const url = new URL(text.includes('://') ? text : 'https://' + text);
+			if (url.username || url.password || !['http:', 'https:'].includes(url.protocol))
+				return null;
+			host = url.hostname.replace(/\.$/, '');
+		}
+	} catch { return null; }
+	return host.length <= 253 && listHostname.test(host) ? (explicit?.[1] ?? 'domain') + ':' + host : null;
+}
+
+function listCard(data, ui, list) {
+	const original = data.management.lists.find(item => item.id === list.id);
+	const key = list.id || 'new';
+	const action = 'list:' + key;
+	const draft = ui.listDrafts.get(key);
+	const current = draft ?? list;
+	const view = ui.listView.get(key) ?? { search: '', input: '', expanded: false };
+	ui.listView.set(key, view);
+	const disabled = ui.busy || !L.hasViewPermission();
+	const edit = (change, redraw = true) => {
+		const next = ui.listDrafts.get(key) ?? {
+			...current, entries: [...current.entries], revision: data.management.lists_revision
+		};
+		change(next);
+		ui.listDrafts.set(key, next);
+		if (redraw)
+			ui.draw();
+	};
+	const title = E('input', { class: 'dx-input', value: current.name, placeholder: 'Название списка',
+		'aria-label': 'Название списка', maxlength: 40 });
+	title.disabled = disabled;
+	title.addEventListener('change', () => edit(next => { next.name = title.value; }, false));
+
+	const input = E('textarea', { class: 'dx-input dx-list-input', rows: 2,
+		placeholder: 'example.com, geosite:youtube, 192.0.2.0/24', 'aria-label': 'Записи списка' });
+	input.value = view.input;
+	input.disabled = disabled;
+	input.addEventListener('input', () => { view.input = input.value; input.setCustomValidity(''); });
+	const add = () => {
+		const values = view.input.trim().split(/[\s,]+/).filter(Boolean);
+		const entries = values.map(listEntry);
+		if (!entries.length || entries.includes(null) || new Set([...current.entries, ...entries]).size > 500) {
+			input.setCustomValidity('Проверь записи. В списке может быть до 500 записей.');
+			input.reportValidity();
+			return;
+		}
+		view.input = '';
+		edit(next => { next.name = title.value; next.entries = [...new Set([...next.entries, ...entries])]; });
+	};
+	const search = E('input', { class: 'dx-input', type: 'search', placeholder: 'Поиск по списку',
+		'aria-label': 'Поиск по списку', value: view.search });
+	const entries = E('div', { class: 'dx-list-entries' });
+	const drawEntries = () => {
+		const filtered = current.entries.filter(entry => entry.toLowerCase().includes(view.search.trim().toLowerCase()));
+		const visible = view.expanded ? filtered : filtered.slice(0, 10);
+		dom.content(entries, [
+			...visible.map(entry => E('div', { class: 'dx-row' }, [
+				E('span', { class: 'dx-label' }, entry.replace(/^domain:/, '')),
+				actionButton('Удалить', () => edit(next => { next.entries = next.entries.filter(value => value !== entry); }), disabled)
+			])),
+			...(filtered.length > 10 ? [E('div', { class: 'dx-row' }, [actionButton(
+				view.expanded ? 'Свернуть' : 'Показать все (' + filtered.length + ')',
+				() => { view.expanded = !view.expanded; drawEntries(); }, false)])] : []),
+			...(view.search && !filtered.length ? [row('Совпадений нет', '')] : [])
+		]);
+	};
+	search.addEventListener('input', () => { view.search = search.value; drawEntries(); });
+	drawEntries();
+	const choices = siteChoices(data, !current.strict && !!data.shunt?.shared?.ready);
+	if (current.target === '_blackhole')
+		choices.unshift(['_blackhole', 'Доступ закрыт']);
+	if (current.target && !choices.some(([id]) => id === current.target))
+		choices.push([current.target, 'Сервер недоступен']);
+	const save = remove => ui.saveList({ ...current, id: list.id, name: title.value.trim(), remove,
+		revision: current.revision ?? data.management.lists_revision }, action, key);
+	return section(original?.name || 'Новый список', [
+		E('div', { class: 'dx-row' }, [title]),
+		E('div', { class: 'dx-row dx-list-add' }, [input, actionButton('Добавить', add, disabled)]),
+		E('div', { class: 'dx-row dx-list-tools' }, [
+			E('span', { class: 'dx-help' }, 'Часто добавляют'),
+			...listHints.map(host => actionButton(host, () => edit(next => {
+				next.entries = [...new Set([...next.entries, 'domain:' + host])];
+			}), disabled))
+		]),
+		...(current.entries.length > 10 ? [E('div', { class: 'dx-row' }, [search])] : []),
+		entries,
+		E('div', { class: 'dx-row' }, control('Сервер', choices, current.target,
+			target => edit(next => { next.target = target; }), disabled, 'dx-list-target-' + key, 'Выбрать сервер')),
+		E('div', { class: 'dx-row' }, checkbox('Не пускать напрямую', current.strict, strict => edit(next => {
+			next.strict = strict;
+			if ((strict && next.target === sharedRoute) || (!strict && next.target === '_blackhole'))
+				next.target = '';
+		}), disabled || (!current.entries.length && !current.strict), 'dx-list-strict-' + key)),
+		...(current.strict ? [E('p', { class: 'dx-note' }, 'Пока VPN включен, недоступный сервер закрывает доступ по этому списку.')] : []),
+		...ui.errors(action),
+		...(ui.listWarnings.get(key)?.items ?? []).map(warning => E('p', { class: 'dx-note', role: 'status' },
+			warning.value.replace(/^domain:/, '') + ' уже входит в правило «' + warning.name + '».')),
+		...(ui.listWarnings.get(key)?.partial ? [E('p', { class: 'dx-note', role: 'status' },
+			'Часть категорий не удалось сверить. Отдельный адрес можно проверить выше.')] : []),
+		E('div', { class: 'dx-row dx-list-tools' }, [
+			ui.action(action, 'Сохранить список', () => save(false), disabled, 'Сохраняем…', 'dx-apply'),
+			...(draft ? [actionButton('Отменить', () => {
+				ui.listDrafts.delete(key);
+				ui.setError(action);
+				ui.draw();
+			}, disabled)] : []),
+			...(list.id ? [actionButton('Удалить список', async () => {
+				if (await confirmDialog({ title: 'Удалить список?', text: original.name,
+					confirm: 'Удалить', danger: true }))
+					save(true);
+			}, disabled, 'dx-retry dx-danger')] : [])
+		])
+	]);
+}
+
+function geoCheck(data, ui) {
+	const result = ui.geoResult;
+	const disabled = ui.busy || !L.hasViewPermission();
+	const input = E('input', { class: 'dx-input', value: ui.geoInput,
+		placeholder: 'Домен, IP, geosite: или geoip:', 'aria-label': 'Домен, IP или код категории' });
+	input.disabled = disabled;
+	input.addEventListener('input', () => { ui.geoInput = input.value; input.setCustomValidity(''); });
+	const lookup = (value, offset = 0, search = '') => {
+		const entry = listEntry(value);
+		if (!entry || entry.startsWith('full:') || entry.includes('/')) {
+			input.setCustomValidity('Введи домен, IP-адрес или код категории.');
+			input.reportValidity();
+			return;
+		}
+		ui.geoInput = value;
+		ui.run('geo_lookup', { value: entry, offset, search }, '', { refresh: false, key: 'geo_lookup' });
+	};
 	input.addEventListener('keydown', event => {
 		if (event.key === 'Enter') {
 			event.preventDefault();
-			insert();
+			lookup(input.value);
 		}
 	});
-	const rows = [
-		E('div', { class: 'dx-row' }, [input, actionButton('Добавить', insert, disabled)])
+	const rows = [E('div', { class: 'dx-row' }, [input]), ...ui.errors('geo_lookup')];
+	const selectList = value => {
+		const lists = data.management.lists;
+		const options = [['new', 'Новый список'], ...lists.map(list => [list.id, list.name])];
+		const fields = control('Добавить в список', options, lists[0]?.id ?? 'new', () => {},
+			disabled, 'dx-geo-list');
+		return E('div', { class: 'dx-row dx-list-tools' }, [...fields, actionButton('Добавить', () => {
+			ui.addEntryToList(fields[1].value, value);
+		}, disabled)]);
+	};
+	if (result?.category) {
+		const search = E('input', { class: 'dx-input', type: 'search', value: result.search,
+			placeholder: 'Поиск по категории', 'aria-label': 'Поиск по категории' });
+		const applySearch = () => lookup(result.category, 0, search.value);
+		search.disabled = disabled;
+		search.addEventListener('keydown', event => {
+			if (event.key === 'Enter') {
+				event.preventDefault();
+				applySearch();
+			}
+		});
+		rows.push(row(result.category, new Intl.NumberFormat('ru').format(result.total) + ' записей'));
+		rows.push(E('div', { class: 'dx-row' }, [search, actionButton('Найти', applySearch, disabled)]));
+		if (result.matched > 50 || result.offset) {
+			rows.push(E('div', { class: 'dx-row dx-list-tools' }, [
+				actionButton('Назад', () => lookup(result.category, result.offset - 50, result.search), disabled || result.offset === 0),
+				E('span', { class: 'dx-value' }, result.offset + 1 + '–' + (result.offset + result.entries.length) +
+					' из ' + result.matched),
+				actionButton(result.offset ? 'Далее' : 'Показать остальные', () =>
+					lookup(result.category, result.offset + 50, result.search), disabled || result.offset + 50 >= result.matched)
+			]));
+		}
+		rows.push(selectList(result.category));
+		rows.push(...result.entries.map(entry => row(entry, '')));
+		if (!result.entries.length)
+			rows.push(row('Совпадений нет', ''));
+	} else if (result?.route) {
+		const route = result.route;
+		const via = route.kind === 'node' || route.kind === 'auto' ? 'Через сервер «' + route.name + '»' :
+			route.kind === 'disabled' ? 'VPN выключен' : route.kind === 'unknown' ? 'Маршрут не определен' :
+			route.kind === 'blocked' ? 'Доступ закрыт' : route.rule ? 'Напрямую' : 'Напрямую по умолчанию';
+		const source = { list: 'Список', preset: 'Пресет', passwall: 'Правило PassWall2' }[route.source];
+		rows.push(row(result.value, via));
+		if (route.rule)
+			rows.push(row(source + ' «' + route.rule + '»', route.entry?.replace(/^domain:/, '') ?? ''));
+		if (route.conditional)
+			rows.push(E('p', { class: 'dx-note' }, 'Маршрут может зависеть от IP после DNS, устройства, порта или протокола.'));
+		if (result.categories.length)
+			rows.push(E('div', { class: 'dx-row dx-list-tools' }, result.categories.map(category =>
+				actionButton(category, () => lookup(category), disabled))));
+		if (!route.rule)
+			rows.push(selectList(listEntry(result.value)));
+	}
+	return section('Проверка маршрута и geo', rows, ui.action('geo_lookup', 'Проверить', () => lookup(input.value),
+		disabled, 'Проверяем…'));
+}
+
+function listsSection(data, ui) {
+	const lists = data.management.lists;
+	const create = ui.listDrafts.get('new');
+	return [
+		section('Свои списки', [row('Действует первое совпадение в порядке PassWall2. При сохранении строгие пресеты поднимаются выше.', '')],
+			actionButton('Новый список', () => ui.addEntryToList('new', null), ui.busy || !!create || !L.hasViewPermission())),
+		...(create ? [listCard(data, ui, create)] : []),
+		...lists.map(list => listCard(data, ui, list))
 	];
-	for (const domain of view.domains)
-		rows.push(E('div', { class: 'dx-row' }, [
-			E('span', { class: 'dx-label' }, [domain]), actionButton('Удалить', () => ui.editConfig(config => {
-				config.domains = config.domains.filter(entry => entry !== domain);
-			}, wizard), disabled)
-		]));
-	if (view.domains.length)
-		rows.push(E('div', { class: 'dx-row' }, control('Сервер для своих сайтов',
-			siteChoices(data, wizard || !!data.shunt?.shared?.ready), view.custom_target,
-			target => ui.editConfig(config => { config.custom_target = target; }, wizard),
-			disabled, 'dx-custom-target', 'Выбрать сервер')));
-	return rows;
 }
 
 function panelUpdate(management, ui, disabled) {
@@ -390,8 +580,11 @@ function panelUpdate(management, ui, disabled) {
 		...(update.changes.length ? [details] : []),
 		E('div', {}, [ui.action('panel_update', 'Обновить', async () => {
 			const reply = await ui.run('panel_update', { version: update.version }, '');
-			if (reply?.state === 'done')
+			if (reply?.state === 'done') {
+				const slot = document.querySelector('.dx-update-slot:not([hidden])');
+				await Promise.allSettled((slot?.getAnimations({ subtree: true }) ?? []).map(animation => animation.finished));
 				window.location.reload();
+			}
 		}, disabled, 'Обновляем…')]),
 		...ui.errors('panel_update')
 	])];
@@ -627,7 +820,7 @@ function home(data, ui) {
 				E('span', { class: 'dx-chevron', 'aria-hidden': 'true' })
 			])
 		]),
-		...(data.management ? [section('Проверка сервисов с роутера', [...checkedServices(ui.services), ...ui.errors('checks')],
+		...(data.management ? [section('Проверка сервисов с роутера', [...checkedServices(ui.services, data.enabled), ...ui.errors('checks')],
 			ui.action('checks', 'Проверить', () => ui.run('checks', {}, ''),
 				ui.busy || !L.hasViewPermission(), 'Проверяем…'))] : []),
 		section('Состояние', [
@@ -924,25 +1117,7 @@ function routeLabel(route) {
 	}
 }
 
-function siteRule(rule, data, shared, drafts, busy, onChange) {
-	const choices = siteChoices(data, !!shared);
-	if (!L.hasViewPermission() || !rule.editable || !choices.length)
-		return row(rule.name, rule.linked ? 'Общий сервер' : routeLabel(rule.route));
-
-	const current = rule.linked ? sharedRoute : rule.target;
-	const options = choices.map(([value, label]) => E('option', { value }, [label]));
-	if (!rule.linked && !choices.some(([value]) => value === rule.target))
-		options.unshift(E('option', { value: rule.target }, [routeLabel(rule.route)]));
-	const select = E('select', { class: 'dx-route-select', id: 'dx-route-' + rule.id }, options);
-	select.value = drafts.get(rule.id) ?? current;
-	select.disabled = busy;
-	select.addEventListener('change', () => onChange(rule, select.value));
-	return E('div', { class: 'dx-row dx-route-row' }, [
-		E('label', { class: 'dx-label', for: select.id }, [rule.name]), select
-	]);
-}
-
-function sites(data, shared, drafts, busy, onChange, ui) {
+function sites(data, shared, ui) {
 	const shunt = data.shunt;
 	const summary = shunt ? row('Остальные сайты', routeLabel(shunt.fallback)) :
 		row('Маршрут для сайтов', modeLabel(data));
@@ -951,7 +1126,6 @@ function sites(data, shared, drafts, busy, onChange, ui) {
 	])];
 	if (shunt && data.management && shared) {
 		sections.push(section('Пресеты', presetRows(data, ui, false)));
-		sections.push(section('Свои сайты', customRows(data, ui, false)));
 		if (data.management.presets.some(preset => preset.strict && preset.enabled)) {
 			const labels = { routes: 'Маршруты', fake: 'FakeDNS', firewall: 'Правила firewall4', dns: 'Списки DNS' };
 			const checks = Object.entries(labels).map(([key, label]) =>
@@ -960,15 +1134,8 @@ function sites(data, shared, drafts, busy, onChange, ui) {
 				ui.action('leak_check', 'Проверить защиту', () => ui.run('leak_check', {}, ''),
 					ui.busy || !L.hasViewPermission(), 'Проверяем…')));
 		}
+		sections.push(geoCheck(data, ui), ...listsSection(data, ui));
 	}
-	const managedIds = new Set(data.management?.presets.filter(preset => preset.owned).map(preset => 'dx_' + preset.id) ?? []);
-	if (data.management?.custom.owned)
-		managedIds.add('dx_custom');
-	const other = shunt?.rules.filter(rule => !managedIds.has(rule.id));
-	if (other)
-		sections.push(section(data.management ? 'Другие правила PassWall2' : 'Правила PassWall2', other.length ? other.map(rule =>
-			siteRule(rule, data, shared, drafts, busy, onChange)
-		) : [row('В этой группе пока нет правил', '')]));
 	return sections;
 }
 
@@ -990,7 +1157,7 @@ function setupScreen(data, ui) {
 		const finish = ui.action('rules', 'Применить и проверить', () => ui.applyConfiguration(true),
 			ui.busy, 'Применяем…', 'dx-apply');
 		return [heading, progress, section('Что пускать через VPN', presetRows(data, ui, true)),
-			section('Свои сайты', customRows(data, ui, true)), E('div', { class: 'dx-inline-actions' }, [finish]),
+			E('div', { class: 'dx-inline-actions' }, [finish]),
 			...ui.errors('rules')];
 	}
 	return [heading, progress, section('Проверка сервисов с роутера', [
@@ -1019,19 +1186,26 @@ return view.extend({
 		let checking = false;
 		const results = new Map();
 		let activeTab;
-		const drafts = new Map();
 		let sharedDraft;
 		let applying = false;
 		let applyMessage = '';
 		let pendingAction;
 		let toastTimer;
 		const errors = new Map();
-		const panel = E('div', { class: 'dx-panel' });
+		const tabsContent = E('div');
+		const updateCard = E('div', { class: 'dx-card dx-update-banner', role: 'region', 'aria-label': 'Обновление DoxfieVPN' });
+		const updateSlot = E('div', { class: 'dx-update-slot', inert: '' }, [
+			E('div', { class: 'dx-update-clip' }, updateCard)
+		]);
+		const panel = E('div', { class: 'dx-panel' }, [updateSlot, tabsContent]);
+		let bannerVersion;
+		let bannerRendered = false;
 		const links = tabs.map(tab => E('a', { 'aria-label': tab.label, href: `#${tab.id}`, class: `dx-tab dx-tab-${tab.icon}` }, tab.label));
 		const heading = E('h1', { class: 'dx-page-title' }, 'DoxfieVPN');
 		const navigation = E('nav', { class: 'dx-nav', 'aria-label': 'DoxfieVPN' }, links);
 		const toast = E('div', { class: 'dx-toast', role: 'status', 'aria-atomic': 'true' });
-		const ui = { busy: false, subscriptionUrl: '', subscriptionEditing: false, proxyResults: new Map(), draw: () => draw() };
+		const ui = { busy: false, subscriptionUrl: '', subscriptionEditing: false, proxyResults: new Map(), listDrafts: new Map(), listView: new Map(), listWarnings: new Map(),
+			geoInput: '', draw: () => draw() };
 		const retry = E('button', { type: 'button', class: 'dx-retry' }, 'Повторить');
 		const pingButton = E('button', { type: 'button', class: 'dx-ping', 'data-dx-action': 'server_ping' }, 'Проверить');
 		const applyButton = E('button', { type: 'button', class: 'dx-apply' }, 'Применить');
@@ -1083,9 +1257,9 @@ return view.extend({
 			const shared = data?.shunt?.shared;
 			return shared ? { ...shared, ...sharedDraft } : null;
 		};
-		const hasDrafts = () => !!(drafts.size || sharedDraft || ui.configDraft);
+		const hasDrafts = () => !!(sharedDraft || ui.configDraft);
 		const validSharedSelection = () => {
-			if (!sharedDraft && !Array.from(drafts.values()).includes(sharedRoute))
+			if (!sharedDraft)
 				return true;
 			const shared = currentShared();
 			return shared?.mode === 'auto' ? shared.auto_fallbacks.includes(shared.target) :
@@ -1104,13 +1278,6 @@ return view.extend({
 			dismissApply.hidden = !error;
 			applyButton.disabled = saving || ui.busy || !valid;
 			discardButton.disabled = saving || ui.busy;
-		};
-		const onRouteChange = (rule, target) => {
-			if (target === (rule.linked ? sharedRoute : rule.target))
-				drafts.delete(rule.id);
-			else
-				drafts.set(rule.id, target);
-			drawBar();
 		};
 		const onSharedChange = (mode, target) => {
 			const shared = data.shunt.shared;
@@ -1170,7 +1337,7 @@ return view.extend({
 			} else if (id === 'servers') {
 				content = servers(data, pingButton, results, checking, currentShared(), applying || ui.busy, onSharedChange, ui);
 			} else if (id === 'sites') {
-				content = sites(data, currentShared(), drafts, applying || ui.busy, onRouteChange, ui);
+				content = sites(data, currentShared(), ui);
 			} else if (id === 'dns') {
 				content = dnsTab(data, ui);
 			} else if (id === 'devices') {
@@ -1180,17 +1347,37 @@ return view.extend({
 			} else {
 				content = home(data, ui);
 			}
-			if (data?.configured && !navigation.hidden && id !== 'service' && data.management?.update)
-				content.unshift(E('div', { class: 'dx-card dx-update-banner', role: 'region', 'aria-label': 'Обновление DoxfieVPN' },
-					panelUpdate(data.management, ui, applying || ui.busy || !L.hasViewPermission())));
-			dom.content(panel, [E('div', { class: animate ? 'dx-tab-content dx-tab-enter' : 'dx-tab-content' }, content)]);
+			const management = data?.management;
+			const update = data?.configured && !navigation.hidden ? management?.update : null;
+			updateSlot.hidden = id === 'service' || navigation.hidden;
+			if (update) {
+				dom.content(updateCard, panelUpdate(management, ui, applying || ui.busy || !L.hasViewPermission()));
+				updateSlot.inert = false;
+				if (!bannerVersion) {
+					const reveal = !bannerRendered &&
+						(initial?.management?.update == null) && !updateSlot.hidden;
+					if (reveal) {
+						updateSlot.classList.add('dx-update-motion');
+						updateSlot.getBoundingClientRect();
+					} else {
+						updateSlot.classList.remove('dx-update-motion');
+					}
+					updateSlot.classList.add('dx-update-open');
+					bannerRendered = true;
+				}
+			} else if (bannerVersion) {
+				updateSlot.inert = true;
+				updateSlot.classList.add('dx-update-motion');
+				updateSlot.classList.remove('dx-update-open');
+			}
+			bannerVersion = update?.version;
+			dom.content(tabsContent, [E('div', { class: animate ? 'dx-tab-content dx-tab-enter' : 'dx-tab-content' }, content)]);
 			if (focusedAction)
 				focusAction(focusedAction);
 			drawBar();
 			syncLogTimer();
 		};
 		discardButton.addEventListener('click', () => {
-			drafts.clear();
 			sharedDraft = null;
 			ui.configDraft = null;
 			applyMessage = '';
@@ -1200,7 +1387,7 @@ return view.extend({
 		applyButton.addEventListener('click', async () => {
 			if (applying || ui.busy || !hasDrafts() || !validSharedSelection())
 				return;
-			if (ui.configDraft && !drafts.size && !sharedDraft) {
+			if (ui.configDraft && !sharedDraft) {
 				await ui.applyConfiguration(false);
 				return;
 			}
@@ -1213,10 +1400,7 @@ return view.extend({
 			}))
 				return;
 
-			const { id, rules, shared } = data.shunt;
-			const changes = rules.filter(rule => drafts.has(rule.id)).map(rule => ({
-				rule: rule.id, expected: rule.target, target: drafts.get(rule.id)
-			}));
+			const { id, shared } = data.shunt;
 			applying = true;
 			applyMessage = '';
 			ui.setError('rules');
@@ -1224,7 +1408,7 @@ return view.extend({
 
 			let state;
 			try {
-				({ state } = await applyRoutes(id, changes, sharedDraft ?? {}, shared?.revision ?? '', ui.configDraft ?? {}));
+				({ state } = await applyRoutes(id, [], sharedDraft ?? {}, shared?.revision ?? '', ui.configDraft ?? {}));
 				if (state === 'running' && ui.configDraft) {
 					for (let attempt = 0; attempt < 45 && state === 'running'; attempt++) {
 						await new Promise(resolve => window.setTimeout(resolve, 1000));
@@ -1246,19 +1430,11 @@ return view.extend({
 			const updated = await fetchOverview();
 			if (updated) {
 				data = updated;
-				if (state === 'failed' || state === 'busy') {
-					for (const change of changes) {
-						const rule = updated.shunt?.rules.find(rule => rule.id === change.rule);
-						if (updated.shunt?.id !== id || !rule?.editable || rule.target !== change.expected ||
-							(change.target === sharedRoute && updated.shunt.shared?.revision !== shared?.revision))
-							drafts.delete(change.rule);
-					}
-					if (updated.shunt?.id !== id || updated.shunt.shared?.revision !== shared?.revision)
-						sharedDraft = null;
-				} else {
-					drafts.clear();
+				if ((!['failed', 'busy'].includes(state)) || updated.shunt?.id !== id ||
+					updated.shunt.shared?.revision !== shared?.revision)
 					sharedDraft = null;
-				}
+				if (['applied', 'saved', 'saved_no_restart'].includes(state))
+					ui.geoResult = null;
 			}
 			if (state === 'applied' && updated?.enabled && !updated.running)
 				state = 'restart_failed';
@@ -1381,8 +1557,14 @@ return view.extend({
 			let reply = await send(action, payload);
 			if (reply.services)
 				ui.services = reply.services;
+			if (action === 'vpn' && reply.state === 'done')
+				ui.services = null;
 			if (reply.dns)
 				ui.dns = reply.dns;
+			if (reply.geo)
+				ui.geoResult = reply.geo;
+			if (reply.state === 'done' && ['rules', 'vpn', 'subscription_refresh', 'restore', 'reset'].includes(action))
+				ui.geoResult = null;
 			if (reply.protection)
 				ui.protection = reply.protection;
 			const updated = refresh && await fetchOverview();
@@ -1404,11 +1586,53 @@ return view.extend({
 			if (reply.state === 'done' || reply.state === 'preview') {
 				if (success)
 					ui.notify(success);
-			} else {
+			} else if (reply.state !== 'list_overlap') {
 				ui.setError(key, reply.message || operationMessages[reply.state] || operationMessages.unknown);
 			}
 			draw();
 			return reply;
+		};
+		ui.addEntryToList = (key, value) => {
+			const source = data.management.lists.find(item => item.id === key);
+			const draft = ui.listDrafts.get(key) ?? {
+				...(source ?? { id: '', name: '', strict: false, target: data.shunt?.shared?.ready ? sharedRoute : '' }),
+				entries: [...(source?.entries ?? [])], revision: data.management.lists_revision
+			};
+			if (value && !draft.entries.includes(value)) {
+				if (draft.entries.length >= 500) {
+					ui.setError('list:' + key, 'В списке уже 500 записей.');
+				} else {
+					draft.entries.push(value);
+				}
+			}
+			ui.listDrafts.set(key, draft);
+			draw();
+			document.getElementById('dx-list-target-' + key)?.scrollIntoView({ block: 'center' });
+		};
+		ui.saveList = async (list, key, draftId) => {
+			const payload = { ...list, profile: data.shunt.id };
+			const success = list.remove ? 'Список удален' : 'Список сохранен';
+			let reply = await ui.run('list_save', payload, success, { key });
+			if (reply?.state === 'list_overlap') {
+				const examples = reply.warnings.slice(0, 4).map(warning =>
+					warning.value.replace(/^domain:/, '') + ' уже входит в правило «' + warning.name + '»');
+				if (!await confirmDialog({
+					title: 'Некоторые записи уже используются',
+					text: examples.join('. ') + '. При совпадении сработает первое правило.',
+					confirm: 'Сохранить список'
+				}))
+					return;
+				reply = await ui.run('list_save', { ...payload, accept_overlap: true }, success, { key });
+			}
+			if (reply?.state === 'done') {
+				ui.listDrafts.delete(draftId);
+				ui.listView.delete(draftId);
+				ui.listWarnings.delete(draftId);
+				if (reply.warnings?.length || reply.warnings_partial)
+					ui.listWarnings.set(reply.id, { items: reply.warnings, partial: reply.warnings_partial });
+				ui.geoResult = null;
+				draw();
+			}
 		};
 		ui.saveProxy = async payload => {
 			if (payload.id && data.enabled && !await confirmDialog({
@@ -1493,7 +1717,6 @@ return view.extend({
 			ui.run('vpn', { enabled, expected: data.enabled }, enabled ? 'VPN включен' : 'VPN выключен');
 		};
 		ui.configuration = wizard => {
-			const custom = data.management.custom;
 			return {
 				profile: data.shunt?.id,
 				revision: data.shunt?.shared?.revision,
@@ -1503,12 +1726,7 @@ return view.extend({
 					const target = preset.target || (wizard && enabled && !strict ? sharedRoute : '');
 					return { id: preset.id, enabled, strict, target, expected: preset.raw,
 						expected_linked: preset.linked, expected_strict: preset.strict };
-				}),
-				domains: [...custom.domains],
-				expected_domains: [...custom.domains],
-				custom_expected: custom.raw,
-				custom_expected_linked: custom.linked,
-				custom_target: custom.target
+				})
 			};
 		};
 		ui.editConfig = (edit, wizard) => {
@@ -1518,7 +1736,7 @@ return view.extend({
 		};
 		ui.validConfiguration = config => {
 			const invalid = config.presets.some(preset => preset.enabled && (!preset.target ||
-				(preset.strict && preset.target === sharedRoute))) || (config.domains.length && !config.custom_target);
+				(preset.strict && preset.target === sharedRoute)));
 			if (invalid) {
 				ui.setError('rules', 'Выбери сервер для каждого включенного правила.');
 				draw();
@@ -1536,7 +1754,7 @@ return view.extend({
 				confirm: 'Сохранить'
 			}))
 				return;
-			if (wizard && ([...config.presets.map(preset => preset.target), config.custom_target].includes(sharedRoute)) &&
+			if (wizard && config.presets.some(preset => preset.target === sharedRoute) &&
 				!data.shunt.shared.ready) {
 				const shared = data.shunt.shared;
 				const choice = shared.target ? { mode: shared.mode, target: shared.target } :

@@ -40,6 +40,8 @@ cat >"$stage/post-upgrade" <<'POST'
 [ -z "${IPKG_INSTROOT:-}" ] || exit 0
 # Upgrades keep the existing baseline, crontab and PassWall2 menu preference.
 rm -f /etc/uci-defaults/91-doxfie /tmp/luci-indexcache.*.json
+[ -s /www/luci-static/resources/view/doxfie/dashboard.js ] || exit 1
+/usr/bin/ucode /usr/libexec/doxfie-worker --upgrade || exit 1
 /etc/init.d/rpcd reload
 POST
 if [ -n "${DOXFIE_APK_SIGNING_KEY:-}" ]; then

@@ -5,6 +5,7 @@ import { access, readfile, writefile, popen, unlink, stat } from 'fs';
 import { cursor } from 'uci';
 import { addrinfo, SOCK_STREAM } from 'socket';
 import * as settings from 'doxfie.settings';
+import * as geo from 'doxfie.geo';
 
 const conf = 'passwall2';
 const job = '/tmp/doxfie-job';
@@ -34,12 +35,12 @@ function profile(ctx) {
 	return id ? ctx.get_all(conf, id) : null;
 }
 
-function protection(ctx) {
+function protection(ctx, catalog) {
 	const active = profile(ctx);
 	const domains = [];
 	const ipv4 = [];
 	const ipv6 = [];
-	for (let p in settings.presets()?.presets ?? []) {
+	for (let p in (catalog ?? settings.presets())?.presets ?? []) {
 		const id = 'dx_' + p.id;
 		if (!active?.[id] || active[id + '_dof_strict'] != '1' || !p.leak)
 			continue;
@@ -120,21 +121,24 @@ function restore_passwall(contents) {
 		system('chmod 600 /etc/config/passwall2.doxfie-next && mv -f /etc/config/passwall2.doxfie-next /etc/config/passwall2') == 0;
 }
 
-function restart() {
-	return system('/etc/init.d/passwall2 restart >/dev/null 2>&1') == 0;
-}
-
 function strict_routes(ctx, current, previous) {
 	if (!current)
 		return true;
-	for (let p in settings.presets()?.presets ?? []) {
-		const id = 'dx_' + p.id;
+	const ids = map(settings.presets()?.presets ?? [], preset => 'dx_' + preset.id);
+	ctx.foreach(conf, 'shunt_rules', rule => {
+		if (settings.list_rule(rule) && rule.group == current.shunt_group)
+			push(ids, rule['.name']);
+	});
+	for (let id in ids) {
 		if (current[id + '_dof_strict'] != '1')
+			continue;
+		const live = current[id] ? ctx.get_all(conf, current[id]) : null;
+		if (!previous && live?.['.type'] == 'nodes' && live.address)
 			continue;
 		const proxy_id = current[id + '_dof_proxy'] ?? previous?.[id + '_dof_proxy'];
 		if (proxy_id) {
 			const target = settings.is_personal_proxy(ctx.get_all(conf, proxy_id)) ? proxy_id : '_blackhole';
-			if (!ctx.set(conf, current['.name'], id, target))
+			if (current[id] != target && !ctx.set(conf, current['.name'], id, target))
 				return false;
 			continue;
 		}
@@ -147,10 +151,18 @@ function strict_routes(ctx, current, previous) {
 				push(candidates, node['.name']);
 		});
 		const target = length(candidates) == 1 ? candidates[0] : '_blackhole';
-		if (!ctx.set(conf, current['.name'], id, target))
+		if (current[id] != target && !ctx.set(conf, current['.name'], id, target))
 			return false;
 	}
 	return true;
+}
+
+function restart() {
+	const ctx = cursor();
+	if (length(ctx.changes(conf) ?? {}) || !strict_routes(ctx, profile(ctx), null) ||
+		(length(ctx.changes(conf) ?? {}) && !ctx.commit(conf)))
+		return false;
+	return system('/etc/init.d/passwall2 restart >/dev/null 2>&1') == 0;
 }
 
 function lifecycle_subscription(ctx, id) {
@@ -279,11 +291,54 @@ function subscription(action, payload) {
 	return { state: !needs_restart || restart() ? 'done' : 'restart_failed' };
 }
 
-function test_service(url) {
-	const response = trim(run('curl --disable --silent --output /dev/null --connect-timeout 3 --max-time 5 --write-out "%{http_code} %{time_total}" ' + url));
-	const result = match(response, /^([0-9]{3}) ([0-9.]+)$/);
+function service_socks() {
+	const ctx = cursor();
+	const port = ctx.get(conf, '@global[0]', 'node_socks_port') ?? '1070';
+	if (ctx.get(conf, '@global[0]', 'enabled') != '1' ||
+		!match(port, /^[0-9]{1,5}$/) || +port < 1 || +port > 65535)
+		return null;
+
+	const listeners = readfile('/proc/net/tcp') ?? '';
+	const local = sprintf(':%04X', +port);
+	for (let line in split(listeners, '\n')) {
+		const entry = match(line, /\s[0-9]+:\s+(0100007F|00000000)(:[0-9A-F]{4})\s+\S+\s+0A\s/);
+		if (entry?.[2] == local)
+			return 'socks5h://127.0.0.1:' + (+port);
+	}
+	return null;
+}
+
+function test_service(url, socks) {
+	const response = trim(run('LC_ALL=C curl --disable --silent --noproxy "" --proxy ' + socks +
+		' --output /dev/null --connect-timeout 2 --max-time 3 --write-out "%{http_code} %{time_starttransfer} %{exitcode}" ' + url));
+	const result = match(response, /^([0-9]{3}) ([0-9.]+) ([0-9]+)$/);
 	const code = result ? +result[1] : 0;
-	return { code, ok: code >= 200 && code < 400, ms: result ? int(+result[2] * 1000) : null };
+	const exitcode = result ? +result[3] : null;
+	const ok = exitcode == 0 && code >= 200 && code < 400;
+	return { code, exitcode, ok, ms: ok ? int(+result[2] * 1000) : null };
+}
+
+function check_services() {
+	const urls = {
+		youtube: 'https://www.youtube.com/generate_204',
+		telegram: 'https://telegram.org/',
+		chatgpt: 'https://chatgpt.com/',
+		instagram: 'https://www.instagram.com/',
+		gosuslugi: 'https://www.gosuslugi.ru/'
+	};
+	const services = {};
+	for (let id in keys(urls)) {
+		const socks = service_socks();
+		if (!socks) {
+			services[id] = { state: 'vpn_off', ok: false };
+			continue;
+		}
+		const first = test_service(urls[id], socks);
+		services[id] = first.ok ? first : test_service(urls[id], socks);
+		if (!services[id].ok && !service_socks())
+			services[id] = { state: 'vpn_off', ok: false };
+	}
+	return { state: 'done', services };
 }
 
 function curl_address(host) {
@@ -378,9 +433,45 @@ function with_backup(payload, reset) {
 	return { state: restart() ? 'done' : 'restart_failed' };
 }
 
-function sync_presets() {
+function apply_catalog(next, cache) {
 	const ctx = cursor();
+	if (!next || length(ctx.changes(conf) ?? {}))
+		return { state: 'conflict' };
+	if ((stat('/etc/config/passwall2')?.size ?? 0) > 1048576)
+		return { state: 'failed' };
+	const previous = readfile('/etc/config/passwall2', 1048576);
+	if (!previous)
+		return { state: 'done' };
+	const previous_catalog = settings.presets();
+	if (!settings.reconcile_catalog(ctx, previous_catalog, next))
+		return { state: 'preset_invalid' };
+	const changed = length(ctx.changes(conf) ?? {});
+	if (cache && !writefile('/etc/doxfie-presets.json.next', sprintf('%J', next)))
+		return { state: 'failed' };
+	if (changed && (!ctx.commit(conf) || !protection(cursor(), next) ||
+		(ctx.get(conf, '@global[0]', 'enabled') == '1' && !restart()))) {
+		restore_passwall(previous);
+		protection(cursor(), previous_catalog);
+		restart();
+		unlink('/etc/doxfie-presets.json.next');
+		return { state: 'failed' };
+	}
+	if (cache && system('mv -f /etc/doxfie-presets.json.next /etc/doxfie-presets.json') != 0) {
+		if (changed) {
+			restore_passwall(previous);
+			protection(cursor(), previous_catalog);
+			restart();
+		}
+		return { state: 'failed' };
+	}
+	return { state: 'done' };
+}
+
+function sync_presets() {
 	const curated = settings.presets();
+	const local = apply_catalog(curated, false);
+	if (local.state != 'done')
+		return local;
 	const cmd = 'curl --disable -fsS --proto "=https" --connect-timeout 5 --max-time 15 --max-filesize 65536 ' +
 		'https://raw.githubusercontent.com/doxfie/doxfie-openwrt/main/luci-app-doxfie/root/usr/share/doxfie/presets.json ' +
 		'-o /tmp/doxfie-job/presets';
@@ -389,34 +480,108 @@ function sync_presets() {
 	const next = settings.catalog(job + '/presets');
 	if (!next)
 		return { state: 'preset_invalid' };
-	if (next.version <= (curated?.version ?? 0))
-		return { state: 'done' };
-	const active = profile(ctx);
-	if (active?.protocol == '_shunt') {
-		const incoming = map(next.presets, p => p.id);
-		for (let previous in curated?.presets ?? []) {
-			const id = 'dx_' + previous.id;
-			if (active[id] && ctx.get(conf, id, 'doxfie_owner') == '1' &&
-				(index(incoming, previous.id) < 0 || (active[id + '_dof_strict'] == '1' &&
-					!filter(next.presets, p => p.id == previous.id)[0]?.leak)))
-				return { state: 'preset_invalid' };
-		}
-		for (let preset in next.presets) {
-			const id = 'dx_' + preset.id;
-			if (active[id] && ctx.get(conf, id, 'doxfie_owner') == '1' &&
-				!settings.update_preset_rule(ctx, id, preset, active.shunt_group))
-				return { state: 'failed' };
-		}
-	}
-	const changed = length(ctx.changes(conf) ?? {});
-	if (!writefile('/etc/doxfie-presets.json.next', sprintf('%J', next)) ||
-		system('mv -f /etc/doxfie-presets.json.next /etc/doxfie-presets.json') != 0 ||
-		!protection(cursor()) || !ctx.commit(conf))
+	return next.version > (curated?.version ?? 0) ? apply_catalog(next, true) : { state: 'done' };
+}
+
+function list_save(data) {
+	const ctx = cursor();
+	if ((stat('/etc/config/passwall2')?.size ?? 0) > 1048576)
 		return { state: 'failed' };
-	return { state: changed && !restart() ? 'restart_failed' : 'done' };
+	const previous = readfile('/etc/config/passwall2', 1048576);
+	const result = settings.list_change(ctx, profile(ctx), data, data.allowed, data.shared_target);
+	if (result.state != 'valid')
+		return result;
+	if (!previous || !ctx.commit(conf))
+		return { state: 'failed' };
+	if (ctx.get(conf, '@global[0]', 'enabled') == '1' && !restart()) {
+		const restored = restore_passwall(previous) && restart();
+		return { state: restored ? 'list_restored' : 'restart_failed' };
+	}
+	return { ...result, state: 'done' };
+}
+
+function route_target(ctx, active, target) {
+	if (target == '_default')
+		target = active.default_node || '_direct';
+	if (target == '_direct')
+		return { kind: 'direct' };
+	if (target == '_blackhole')
+		return { kind: 'blocked' };
+	const node = ctx.get_all(conf, target);
+	if (!node)
+		return { kind: 'unknown' };
+	return { kind: node.protocol == '_balancing' ? 'auto' : 'node', name: node.remarks || target };
+}
+
+function route_preview(ctx, item, categories) {
+	if (ctx.get(conf, '@global[0]', 'enabled') != '1')
+		return { kind: 'disabled' };
+	const active = profile(ctx);
+	if (!active)
+		return { kind: 'unknown' };
+	if (active.protocol != '_shunt' || active.type != 'Xray')
+		return route_target(ctx, active, active['.name']);
+
+	const presets = {};
+	for (let preset in settings.presets()?.presets ?? [])
+		presets['dx_' + preset.id] = true;
+	let route;
+	let conditional = false;
+	let has_ip_rules = false;
+	let order = 0;
+	ctx.foreach(conf, 'shunt_rules', rule => {
+		const id = rule['.name'];
+		if (route || !active[id] || rule.group != active.shunt_group)
+			return;
+		order++;
+		if (rule.ip_list)
+			has_ip_rules = true;
+		// PassWall2 emits separate Xray rules for domains and IPs at the same UCI position.
+		const all = settings.rule_entries(rule);
+		let unsupported = false;
+		const hit = filter(all, value => {
+			if (geo.matches(item, value, categories))
+				return true;
+			if (item.kind == 'domain' && substr(value, 0, 8) == 'keyword:')
+				return index(item.host, lc(substr(value, 8))) >= 0;
+			if (match(value, /^(regexp|ext|rule-set|rs):/) || match(value, /^geosite:.*@/))
+				unsupported = true;
+			return false;
+		})[0];
+		if (!hit && length(all)) {
+			conditional = conditional || unsupported;
+			return;
+		}
+		if (rule.source || rule.protocol || rule.port ||
+			(rule.network && rule.network != 'tcp,udp') || (rule.inbound && rule.inbound != 'tproxy socks' && rule.inbound != 'socks tproxy')) {
+			conditional = true;
+			return;
+		}
+		route = { ...route_target(ctx, active, active[id]), rule: rule.remarks || id, entry: hit,
+			order, source: settings.list_rule(rule) ? 'list' : presets[id] && rule.doxfie_owner == '1' ? 'preset' : 'passwall' };
+	});
+	return { ...(route ?? route_target(ctx, active, active.default_node || '_direct')),
+		conditional: conditional || (!route && item.kind == 'domain' && has_ip_rules && active.domainStrategy != 'AsIs') };
+}
+
+function geo_lookup(data) {
+	const item = geo.entry(data.value);
+	if (!item || item.prefix || item.exact)
+		return { state: 'invalid' };
+	const ctx = cursor();
+	if (item.code)
+		return geo.category_page(ctx, item, data);
+	const categories = geo.lookup(ctx, item);
+	if (!categories)
+		return { state: 'geo_unavailable' };
+	return { state: 'done', geo: { value: item.host ?? item.value, categories, route: route_preview(ctx, item, categories) } };
 }
 
 function perform(action, data) {
+	if (action == 'geo_lookup')
+		return geo_lookup(data);
+	if (action == 'list_save')
+		return list_save(data);
 	if (action == 'proxy_test')
 		return test_proxy(data);
 	if (action == 'proxy_delete')
@@ -468,13 +633,7 @@ function perform(action, data) {
 		return { state: 'done', results };
 	}
 	if (action == 'checks')
-		return { state: 'done', services: {
-			youtube: test_service('https://www.youtube.com/generate_204'),
-			telegram: test_service('https://telegram.org/'),
-			chatgpt: test_service('https://chatgpt.com/'),
-			instagram: test_service('https://www.instagram.com/'),
-			gosuslugi: test_service('https://www.gosuslugi.ru/')
-		} };
+		return check_services();
 	if (action == 'dns_check')
 		return { state: 'done', dns: { lan: dns_probe('example.com', null), direct: dns_probe('example.com', '5053') } };
 	if (action == 'geo') {
@@ -528,6 +687,9 @@ function perform(action, data) {
 		return with_backup(data.backup, action == 'reset');
 	return { state: 'invalid' };
 }
+
+if (ARGV[0] == '--upgrade')
+	exit(apply_catalog(settings.presets(), false).state == 'done' ? 0 : 1);
 
 const data = read_json(job + '/job');
 let result;

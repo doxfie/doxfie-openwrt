@@ -2,6 +2,7 @@
 
 import { access, readfile, writefile, glob, popen, stat, unlink } from 'fs';
 import { cursor } from 'uci';
+import * as geo from 'doxfie.geo';
 
 const conf = 'passwall2';
 const bundled = '/usr/share/doxfie/presets.json';
@@ -166,7 +167,8 @@ function catalog(path) {
 		const found = {};
 		for (let p in data.presets) {
 			if (type(p.id) != 'string' || !match(p.id, /^[a-z][a-z0-9_]{0,25}$/) || found[p.id] ||
-				p.id == 'custom' || type(p.name) != 'string' || type(p.icon) != 'string' ||
+				p.id == 'custom' || index(p.id, 'list_') == 0 || (data.version >= 2 && p.id == 'other') ||
+				type(p.name) != 'string' || type(p.icon) != 'string' ||
 				type(p.domains) != 'array' || !length(p.domains) || length(p.domains) > 120 ||
 				length(filter(p.domains, entry => !domain_rule(entry))) ||
 				(p.ips && (type(p.ips) != 'array' || length(p.ips) > 120 ||
@@ -297,14 +299,176 @@ function preset_rows(ctx, active, rules) {
 	return list;
 }
 
-function custom_row(ctx, active, rules) {
-	const rule = ctx.get_all(conf, 'dx_custom');
-	return {
-		domains: map(filter(split(rule?.domain_list ?? '', '\n'), entry => index(entry, 'domain:') == 0),
-			entry => substr(entry, 7)),
-		target: rules.dx_custom?.linked ? '@shared' : active?.dx_custom ?? '',
-		owned: !rule || rule.doxfie_owner == '1', raw: active?.dx_custom ?? '', linked: !!rules.dx_custom?.linked
+function list_rule(rule) {
+	return rule?.['.type'] == 'shunt_rules' && rule.doxfie_owner == '1' &&
+		(rule.doxfie_list == '1' || rule['.name'] == 'dx_custom');
+}
+
+function rules_revision() {
+	const handle = popen('sha256sum /etc/config/passwall2 2>/dev/null', 'r');
+	if (!handle)
+		return null;
+	const hash = match(handle.read(100) ?? '', /^[0-9a-f]{64}/)?.[0];
+	return handle.close() == 0 ? hash : null;
+}
+
+function rule_entries(rule) {
+	return filter(map(split((rule.domain_list ?? '') + '\n' + (rule.ip_list ?? ''), '\n'), value => trim(value)),
+		value => value && substr(value, 0, 1) != '#');
+}
+
+function custom_lists(ctx, active, rules) {
+	const list = [];
+	if (active?.protocol != '_shunt')
+		return list;
+	ctx.foreach(conf, 'shunt_rules', rule => {
+		if (!list_rule(rule) || rule.group != active.shunt_group)
+			return;
+		const id = rule['.name'];
+		const raw = active[id];
+		const item = {
+			id, name: rule.remarks || (id == 'dx_custom' ? 'Свои сайты' : id),
+			entries: rule_entries(rule), blocked: raw == '_blackhole',
+			target: rules[id]?.linked ? '@shared' : raw ?? rule.doxfie_target ?? '',
+			strict: active[id + '_dof_strict'] == '1' || rule.doxfie_list_strict == '1'
+		};
+		if (id == 'dx_custom')
+			unshift(list, item);
+		else
+			push(list, item);
+	});
+	return list;
+}
+
+function overlaps(ctx, active, id, entries) {
+	const warnings = [];
+	const cache = {};
+	const deadline = time() + 8;
+	let budget = 393216;
+	let partial = false;
+	if (!length(entries))
+		return { warnings, partial };
+	ctx.foreach(conf, 'shunt_rules', rule => {
+		const rid = rule['.name'];
+		if (rid == id || !active[rid] || rule.group != active.shunt_group || length(warnings) >= 20)
+			return;
+		const values = rule_entries(rule);
+		for (let item in entries) {
+			let found;
+			for (let value in values) {
+				if (item.value == value || geo.matches(item, value, [])) {
+					found = value;
+					break;
+				}
+				const type = item.kind == 'domain' ? 'geosite:' : item.kind == 'ip' ? 'geoip:' : null;
+				if (!type || index(value, type) != 0)
+					continue;
+				if (!(value in cache)) {
+					cache[value] = geo.category_rules(ctx, value, deadline, budget) ?? false;
+					budget -= cache[value]?.bytes ?? 0;
+				}
+				if (!cache[value])
+					partial = true;
+				else if (geo.category_matches(item, cache[value])) {
+					found = value;
+					break;
+				}
+			}
+			if (found)
+				push(warnings, { value: item.value, name: rule.remarks || rid, match: found });
+			if (length(warnings) >= 20)
+				break;
+		}
+	});
+	return { warnings, partial };
+}
+
+function list_change(ctx, active, data, allowed, shared_target) {
+	if (!active || active.protocol != '_shunt' || active.type != 'Xray' || active['.name'] != data.profile ||
+		data.revision != rules_revision() || length(ctx.changes(conf) ?? {}))
+		return { state: 'conflict' };
+	let id = data.id;
+	const old = id ? ctx.get_all(conf, id) : null;
+	if (id && (!list_rule(old) || old.group != active.shunt_group))
+		return { state: 'conflict' };
+	if (id) {
+		let used_elsewhere = false;
+		ctx.foreach(conf, 'nodes', node => {
+			if (node['.name'] != data.profile && node.protocol == '_shunt' && node[id])
+				used_elsewhere = true;
+		});
+		if (used_elsewhere)
+			return { state: 'conflict', message: 'Список также используется в другом профиле PassWall2.' };
+	}
+
+	const linked = filter(type(active.doxfie_shared_rules) == 'array' ? active.doxfie_shared_rules : [],
+		rule => rule != id);
+	if (data.remove) {
+		if (!id || !ctx.delete(conf, id))
+			return { state: 'failed' };
+		const mappings = { doxfie_shared_rules: linked };
+		for (let suffix in ['', '_dof_strict', '_fakedns', '_dof_name', '_dof_group', '_dof_proxy', '_proxy_tag'])
+			mappings[id + suffix] = null;
+		return { state: set_options(ctx, conf, data.profile, mappings) ? 'valid' : 'failed', id };
+	}
+
+	const name = trim(data.name);
+	if (!length(name) || length(name) > 160 || match(name, /[[:cntrl:]]/))
+		return { state: 'invalid' };
+	const parsed = map(uniq(data.entries), geo.entry);
+	if (length(filter(parsed, item => !item)))
+		return { state: 'invalid' };
+	const original = old ? rule_entries(old) : [];
+	const added = filter(parsed, item => index(original, item.value) < 0);
+	const geo_error = geo.validate_codes(ctx, added);
+	if (geo_error)
+		return geo_error;
+	const values = uniq(map(parsed, item => item.value));
+	const domains = filter(values, value => match(value, /^(domain|full|geosite):/));
+	const ips = filter(values, value => !match(value, /^(domain|full|geosite):/));
+	const chosen = data.target == '@shared' ? shared_target : data.target;
+	const node = allowed && chosen ? ctx.get_all(conf, chosen) : null;
+	const blocked = data.strict && data.target == '_blackhole' && active[id] == '_blackhole';
+	if ((data.target == '@shared' && (data.strict || !shared_target)) ||
+		(!blocked && (length(values) || data.target) && !node) || (data.strict && !length(values)))
+		return { state: data.target == '@shared' && !shared_target ? 'choose_shared' : 'invalid' };
+	if (!id) {
+		for (let i = 1; i <= 1000; i++) {
+			const candidate = 'dx_list_' + i;
+			if (!ctx.get(conf, candidate)) {
+				id = candidate;
+				break;
+			}
+		}
+		if (!id || !ctx.set(conf, id, 'shunt_rules'))
+			return { state: 'failed' };
+	}
+	if (length(values) && data.target == '@shared')
+		push(linked, id);
+	const collisions = overlaps(ctx, active, id, added);
+	// The catalog reads above can take several seconds on the router.
+	if (data.revision != rules_revision())
+		return { state: 'conflict' };
+	if (length(collisions.warnings) && !data.accept_overlap)
+		return { state: 'list_overlap', warnings: collisions.warnings };
+	if (!set_options(ctx, conf, id, {
+		doxfie_owner: '1', doxfie_list: '1', doxfie_target: data.target == '@shared' ? '@shared' : chosen,
+		doxfie_list_strict: data.strict ? '1' : null,
+		remarks: name, group: active.shunt_group, domain_list: join('\n', domains), ip_list: join('\n', ips)
+	}))
+		return { state: 'failed' };
+	const mappings = {
+		[id]: length(values) ? chosen : null,
+		[id + '_fakedns']: data.strict ? '1' : null,
+		[id + '_dof_strict']: data.strict ? '1' : null,
+		[id + '_dof_name']: data.strict ? node?.remarks ?? active[id + '_dof_name'] : null,
+		[id + '_dof_group']: data.strict ? node?.group ?? active[id + '_dof_group'] : null,
+		[id + '_dof_proxy']: data.strict ? blocked ? active[id + '_dof_proxy'] : is_personal_proxy(node) ? chosen : null : null,
+		doxfie_shared_rules: linked
 	};
+	if (data.strict)
+		mappings.fakedns = '1';
+	return { state: set_options(ctx, conf, data.profile, mappings) ? 'valid' : 'failed', id, warnings: collisions.warnings, warnings_partial: collisions.partial };
 }
 
 function dhcp_devices(ctx) {
@@ -370,7 +534,7 @@ function proxy_references(ctx, ids) {
 					label = 'Устройства · ' + (devices[section.doxfie_mac] || section.remarks || sid);
 					active = global?.acl_enable == '1' && section.enabled == '1' && section.mode != '0' && section.mode != '2';
 				} else if (rule?.['.type'] == 'shunt_rules') {
-					const category = rule_id == 'dx_custom' ? 'Свои сайты' :
+					const category = list_rule(rule) ? 'Свой список' :
 						rule.doxfie_owner == '1' ? 'Пресет' : 'Правило';
 					label = category + ' · ' + (rule.remarks || rule_id);
 					if (sid != global?.node)
@@ -452,7 +616,8 @@ function details(ctx, active, shunt, has_subscription) {
 		setup: !has_subscription || (subscription.managed && active?.doxfie_setup == 'pending'),
 		subscription,
 		presets: preset_rows(ctx, active, rules),
-		custom: custom_row(ctx, active, rules),
+		lists: custom_lists(ctx, active, rules),
+		lists_revision: rules_revision(),
 		devices: dhcp_devices(ctx),
 		dns: dns_details(ctx),
 		versions,
@@ -477,9 +642,42 @@ function update_preset_rule(ctx, section, preset, group) {
 	});
 }
 
+function reconcile_catalog(ctx, previous, next) {
+	const ids = map(next.presets, item => item.id);
+	for (let preset in previous?.presets ?? []) {
+		if (preset.id == 'other' || index(ids, preset.id) >= 0)
+			continue;
+		const id = 'dx_' + preset.id;
+		if (ctx.get(conf, id, 'doxfie_owner') == '1')
+			return false;
+	}
+	let safe = true;
+	ctx.foreach(conf, 'nodes', node => {
+		for (let preset in next.presets) {
+			if (node['dx_' + preset.id + '_dof_strict'] == '1' && !preset.leak)
+				safe = false;
+		}
+	});
+	if (!safe)
+		return false;
+	if (index(ids, 'other') < 0) {
+		const legacy = ctx.get_all(conf, 'dx_other');
+		if (legacy?.doxfie_owner == '1' && legacy.doxfie_list != '1' &&
+			!set_options(ctx, conf, 'dx_other', { doxfie_list: '1', remarks: 'Из гайда' }))
+			return false;
+	}
+	for (let preset in next.presets) {
+		const id = 'dx_' + preset.id;
+		const old = ctx.get_all(conf, id);
+		if (old?.doxfie_owner == '1' && old.doxfie_list != '1' &&
+			!update_preset_rule(ctx, id, preset, old.group))
+			return false;
+	}
+	return true;
+}
+
 function configured_routes(ctx, shunt, data, nodes, shared) {
-	if (type(data.presets) != 'array' || type(data.domains) != 'array' || length(data.domains) > 100 ||
-		length(filter(data.domains, domain => !hostname(domain))))
+	if (type(data.presets) != 'array')
 		return { state: 'invalid' };
 
 	const valid = {};
@@ -548,39 +746,10 @@ function configured_routes(ctx, shunt, data, nodes, shared) {
 				is_personal_proxy(valid[entry.target]) ? entry.target : null) : null;
 	}
 
-	const domains = uniq(data.domains);
-	const custom = ctx.get_all(conf, 'dx_custom');
-	if (custom && custom.doxfie_owner != '1')
-		return { state: 'conflict' };
-	if (data.custom_expected !== (shunt.dx_custom ?? '') || !!data.custom_expected_linked != !!linked.dx_custom ||
-		sprintf('%J', data.expected_domains) != sprintf('%J', custom_row(ctx, shunt, {}).domains))
-		return { state: 'conflict' };
-
-	if (length(domains)) {
-		if (data.custom_target == '@shared' && shared.stored_target) {
-			mappings.dx_custom = shared.stored_target;
-			linked.dx_custom = true;
-		} else if (valid[data.custom_target]) {
-			mappings.dx_custom = data.custom_target;
-			delete linked.dx_custom;
-		} else {
-			return { state: data.custom_target == '@shared' ? 'choose_shared' : 'invalid' };
-		}
-	} else {
-		mappings.dx_custom = null;
-		delete linked.dx_custom;
-	}
-
 	for (let p in profiles) {
 		const id = 'dx_' + p.id;
 		if (mappings[id] && (!update_preset_rule(ctx, id, p, shunt.shunt_group) ||
 			(mappings[id + '_dof_strict'] && !ctx.reorder(conf, id, 0))))
-			return { state: 'failed' };
-	}
-	if (length(domains) || custom) {
-		if (!update_preset_rule(ctx, 'dx_custom', {
-			name: 'Свои сайты', domains: map(domains, domain => 'domain:' + domain)
-		}, shunt.shunt_group))
 			return { state: 'failed' };
 	}
 
@@ -642,6 +811,31 @@ function device_route(ctx, data, nodes, shared) {
 function action(name, data, ctx, active, nodes, shared) {
 	if (type(data) != 'object')
 		return { state: 'invalid' };
+	if (name == 'geo_lookup') {
+		if (type(data.value) != 'string' || length(data.value) > 260 ||
+			type(data.offset) != 'int' || data.offset < 0 || data.offset > 250000 ||
+			type(data.search) != 'string' || length(data.search) > 160 || match(data.search, /[[:cntrl:]]/))
+			return { state: 'invalid' };
+		return launch(name, { value: data.value, offset: data.offset, search: data.search });
+	}
+	if (name == 'list_save') {
+		const revision = rules_revision();
+		if (!active || active['.name'] != data.profile || !shared || !revision || data.revision != revision)
+			return { state: 'conflict' };
+		if (type(data.id) != 'string' || (data.id != '' && !match(data.id, /^dx_(custom|other|list_[a-z0-9_]{1,32})$/)) ||
+			type(data.remove) != 'bool' || (data.accept_overlap != null && type(data.accept_overlap) != 'bool') ||
+			type(data.name) != 'string' || length(data.name) > 160 ||
+			type(data.target) != 'string' || length(data.target) > 80 || type(data.strict) != 'bool' ||
+			type(data.entries) != 'array' || length(data.entries) > 500 ||
+			length(filter(data.entries, value => type(value) != 'string' || length(value) > 260)))
+			return { state: 'invalid' };
+		const allowed = data.target == '@shared' ? !!shared.stored_target :
+			!!length(filter(nodes, node => node['.name'] == data.target));
+		return launch(name, { id: data.id, profile: data.profile, revision: data.revision,
+			remove: data.remove, accept_overlap: data.accept_overlap == true,
+			name: data.name, target: data.target, strict: data.strict, entries: data.entries,
+			allowed, shared_target: shared.stored_target });
+	}
 	if (name == 'panel_update') {
 		if (!match(data.version ?? '', /^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$/))
 			return { state: 'invalid' };
@@ -726,3 +920,5 @@ function logs(only_errors) {
 export { hostname, catalog, presets, state, finish, subscription_info, subscription_link, details, update_preset_rule, action, logs, launch, configured_routes };
 export { is_personal_proxy, proxy_public, proxy_host, proxy_kind, proxy_sni, proxy_node, proxy_references,
 	valid_proxy_auth, save_proxy, delete_proxy, configure_xray };
+
+export { list_rule, list_change, rule_entries, reconcile_catalog };
