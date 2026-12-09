@@ -1,13 +1,11 @@
 {
-  "version": "1.1.8-r1",
-  "url": "https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download/v1.1.8-r1/luci-app-doxfie-1.1.8-r1.apk",
-  "sha256": "8588bc0171b1462e9ea3bd25bb09521e5c7e5f9dddb3b5b7ccad0a62baaf4010",
+  "version": "1.1.9-r1",
+  "url": "https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download/v1.1.9-r1/luci-app-doxfie-1.1.9-r1.apk",
+  "sha256": "926f5f2e9a9465ee5146c790af7637e137a24b7300ede892716ed18cf0127c83",
   "min_openwrt": "25.12",
   "changes": [
-    "Во вкладке «Сайты» появились именованные списки с собственным сервером, массовым добавлением и поиском. Прежние списки и их серверы переносятся при обновлении.",
-    "Проверка маршрута показывает подходящее правило, сервер и категории geo. Категории можно просматривать и искать по ним.",
-    "Обновлены пресеты Claude и Instagram/Facebook. Добавлен отдельный пресет Docker Hub.",
-    "Плашка обновления появляется плавно. Проверка сервисов идет через правила PassWall2 и показывает причину ошибки."
+    "Сервер выбирается в строке с названием и галочкой пресета.",
+    "Переключатель «Не пускать напрямую» доступен у Claude и ChatGPT. Уже сохраненная защита у других пресетов продолжает действовать."
   ],
-  "mirror": "https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/v1.1.8-r1/luci-app-doxfie-1.1.8-r1.apk"
+  "mirror": "https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/v1.1.9-r1/luci-app-doxfie-1.1.9-r1.apk"
 }
