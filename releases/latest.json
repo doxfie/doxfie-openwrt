@@ -1,11 +1,12 @@
 {
-  "version": "1.1.9-r1",
-  "url": "https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download/v1.1.9-r1/luci-app-doxfie-1.1.9-r1.apk",
-  "sha256": "926f5f2e9a9465ee5146c790af7637e137a24b7300ede892716ed18cf0127c83",
+  "version": "1.1.10-r1",
+  "url": "https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download/v1.1.10-r1/luci-app-doxfie-1.1.10-r1.apk",
+  "sha256": "9dc3ce83843dfcb68766f7c712d6b6a76fee105ce87744b43ebf5fb340e5ad09",
   "min_openwrt": "25.12",
   "changes": [
-    "Сервер выбирается в строке с названием и галочкой пресета.",
-    "Переключатель «Не пускать напрямую» доступен у Claude и ChatGPT. Уже сохраненная защита у других пресетов продолжает действовать."
+    "FakeDNS включается для всех активных пресетов и списков через VPN или прокси. При обновлении исправляются и сохраненные правила.",
+    "Галочки пресетов перенесены влево вместо букв. Сервер по-прежнему выбирается в той же строке.",
+    "Переключатель «Не пускать напрямую» доступен у Claude и ChatGPT. Сохраненная строгая защита других правил продолжает действовать."
   ],
-  "mirror": "https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/v1.1.9-r1/luci-app-doxfie-1.1.9-r1.apk"
+  "mirror": "https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/v1.1.10-r1/luci-app-doxfie-1.1.10-r1.apk"
 }
