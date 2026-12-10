@@ -1,12 +1,12 @@
 {
-  "version": "1.1.10-r1",
-  "url": "https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download/v1.1.10-r1/luci-app-doxfie-1.1.10-r1.apk",
-  "sha256": "9dc3ce83843dfcb68766f7c712d6b6a76fee105ce87744b43ebf5fb340e5ad09",
+  "version": "1.1.11-r1",
+  "url": "https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download/v1.1.11-r1/luci-app-doxfie-1.1.11-r1.apk",
+  "sha256": "c8aa517dcfb93d6fa7de8256b06a86ff8f19f6a1d9e973deadd2e64b376dd506",
   "min_openwrt": "25.12",
   "changes": [
-    "FakeDNS включается для всех активных пресетов и списков через VPN или прокси. При обновлении исправляются и сохраненные правила.",
-    "Галочки пресетов перенесены влево вместо букв. Сервер по-прежнему выбирается в той же строке.",
-    "Переключатель «Не пускать напрямую» доступен у Claude и ChatGPT. Сохраненная строгая защита других правил продолжает действовать."
+    "В «Обслуживании» появился «Доступ для поддержки» по SSH и LuCI на два часа или постоянно.",
+    "Активный доступ виден на «Главной». Туннель идет напрямую через SSH-релей.",
+    "Проверенный APK предыдущей версии можно вернуть из LuCI. Откат закрывает доступ для поддержки."
   ],
-  "mirror": "https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/v1.1.10-r1/luci-app-doxfie-1.1.10-r1.apk"
+  "mirror": "https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/v1.1.11-r1/luci-app-doxfie-1.1.11-r1.apk"
 }
