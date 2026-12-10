@@ -1,12 +1,12 @@
 {
-  "version": "1.1.12-r1",
-  "url": "https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download/v1.1.12-r1/luci-app-doxfie-1.1.12-r1.apk",
-  "sha256": "126bfed2374272647ada5abeeb669e58fc2717a40cf5fa4923cfb433ae4e9400",
+  "version": "1.1.12-r2",
+  "url": "https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download/v1.1.12-r2/luci-app-doxfie-1.1.12-r2.apk",
+  "sha256": "9b0306b9f77fe43853f017374e6db0bbea7625392803abda199bf4d002adceb7",
   "min_openwrt": "25.12",
   "changes": [
-    "Компактная карточка доступа для поддержки. Копирование ключа находится в общей рамке с кодом, кнопка «Закрыть» уменьшена.",
+    "Компактная карточка доступа для поддержки. Код и иконка копирования находятся в одной рамке. После копирования видна галочка.",
     "Для временного доступа отображается обратный отсчет. Он также виден на «Главной».",
     "Исправлен вход по SSH через релей на Cudy. Ключ доступа хранится отдельно от ключей обычного SSH."
   ],
-  "mirror": "https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/v1.1.12-r1/luci-app-doxfie-1.1.12-r1.apk"
+  "mirror": "https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/v1.1.12-r2/luci-app-doxfie-1.1.12-r2.apk"
 }
