@@ -1,12 +1,12 @@
 {
-  "version": "1.1.11-r1",
-  "url": "https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download/v1.1.11-r1/luci-app-doxfie-1.1.11-r1.apk",
-  "sha256": "c8aa517dcfb93d6fa7de8256b06a86ff8f19f6a1d9e973deadd2e64b376dd506",
+  "version": "1.1.12-r1",
+  "url": "https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download/v1.1.12-r1/luci-app-doxfie-1.1.12-r1.apk",
+  "sha256": "126bfed2374272647ada5abeeb669e58fc2717a40cf5fa4923cfb433ae4e9400",
   "min_openwrt": "25.12",
   "changes": [
-    "В «Обслуживании» появился «Доступ для поддержки» по SSH и LuCI на два часа или постоянно.",
-    "Активный доступ виден на «Главной». Туннель идет напрямую через SSH-релей.",
-    "Проверенный APK предыдущей версии можно вернуть из LuCI. Откат закрывает доступ для поддержки."
+    "Компактная карточка доступа для поддержки. Копирование ключа находится в общей рамке с кодом, кнопка «Закрыть» уменьшена.",
+    "Для временного доступа отображается обратный отсчет. Он также виден на «Главной».",
+    "Исправлен вход по SSH через релей на Cudy. Ключ доступа хранится отдельно от ключей обычного SSH."
   ],
-  "mirror": "https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/v1.1.11-r1/luci-app-doxfie-1.1.11-r1.apk"
+  "mirror": "https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/v1.1.12-r1/luci-app-doxfie-1.1.12-r1.apk"
 }
