@@ -1,0 +1,270 @@
+#!/bin/sh
+set -u
+umask 077
+
+config=/etc/doxfie-support
+assets=/usr/share/doxfie/support
+runtime=/var/run/doxfie-support
+service=/etc/init.d/doxfie-support
+host=95.85.240.123
+host_port=18443
+local_port=22022
+local_host_key=/etc/dropbear/dropbear_ed25519_host_key
+boot_id=$(cat /proc/sys/kernel/random/boot_id)
+
+key_info() {
+	public=$(dropbearkey -y -f "$config/router.key" 2>/dev/null |
+		awk '$1 == "ssh-ed25519" {print $1, $2; exit}')
+	[ -n "$public" ] || return 1
+	digest=$(printf %s "$public" | sha256sum)
+	code=$(printf %.8s "$digest")
+	port=$((20000 + 0x$code % 10000))
+}
+
+read_access() {
+	mode=off expires=0 issued=0 boot=none limit=0
+	read -r mode expires issued boot limit 2>/dev/null <"$config/access" || mode=off
+	case "$mode" in
+		off|permanent) ;;
+		temporary)
+			for value in "$expires" "$issued" "$limit"; do
+				case "$value" in ''|*[!0-9]*) mode=off; return ;; esac
+			done
+			;;
+		*) mode=off ;;
+	esac
+}
+
+uptime_seconds() {
+	read -r uptime _ </proc/uptime
+	printf '%s\n' "${uptime%%.*}"
+}
+
+grant_state() {
+	case "$mode" in
+		off) echo off ;;
+		permanent) echo on ;;
+		temporary)
+			now=$(date +%s)
+			if [ "$now" -ge "$expires" ] ||
+				{ [ "$boot" = "$boot_id" ] && [ "$(uptime_seconds)" -ge "$limit" ]; }; then
+				echo expired
+			elif [ "$now" -lt "$issued" ] ||
+				{ [ "$boot" != "$boot_id" ] && [ ! -f /tmp/doxfie-support-clock ]; }; then
+				echo clock
+			else
+				echo on
+			fi
+			;;
+	esac
+}
+
+write_access() {
+	printf '%s %s %s %s %s\n' "$@" >"$config/access.new" &&
+		mv -f "$config/access.new" "$config/access"
+}
+
+status() {
+	read_access
+	key_info || code=
+	state=$(grant_state)
+	case "$state" in
+		expired) mode=off; state=off ;;
+		on) state=$(cat "$runtime/state" 2>/dev/null || echo connecting) ;;
+	esac
+	case "$expires" in ''|*[!0-9]*) expires=0 ;; esac
+	printf '{"mode":"%s","state":"%s","expires":%s,"code":"%s","available":%s}\n' \
+		"$mode" "$state" "$expires" "$code" "$(if validate_assets; then echo true; else echo false; fi)"
+}
+
+validate_assets() {
+	grep -Eq '^ssh-ed25519 [A-Za-z0-9+/]{68}$' "$assets/operator.pub" 2>/dev/null &&
+		grep -Eq "^$host ssh-ed25519 [A-Za-z0-9+/]{68}$" "$assets/known_hosts" 2>/dev/null
+}
+
+configure() {
+	mkdir -p "$config" || return 1
+	chmod 700 "$config" || return 1
+	case "$1" in
+		off)
+			write_access off 0 0 none 0 || return 1
+			"$service" disable
+			rm -f "$config/authorized_keys"
+			"$service" stop >/dev/null 2>&1 || :
+			timeout -k 1 5 flock /var/lock/doxfie-support-worker true || return 1
+			logger -t doxfie-support 'Владелец закрыл доступ через LuCI'
+			;;
+		rotate)
+			read_access
+			case "$(grant_state)" in off|expired) generate_key ;; *) return 1 ;; esac
+			;;
+		temporary|permanent)
+			validate_assets || return 2
+			[ -e "$config/router.key" ] || generate_key || return 1
+			key_info || return 1
+			"$service" enable || return 1
+			now=$(date +%s)
+			if [ "$1" = temporary ]; then
+				write_access temporary "$((now + 7200))" "$now" "$boot_id" "$(($(uptime_seconds) + 7200))" || return 1
+				logger -t doxfie-support 'Владелец разрешил доступ на 2 часа через LuCI'
+			else
+				write_access permanent 0 0 "$boot_id" 0 || return 1
+				logger -t doxfie-support 'Владелец разрешил постоянный доступ через LuCI'
+			fi
+			"$service" restart >/dev/null 2>&1
+			;;
+		*) return 1 ;;
+	esac
+}
+
+generate_key() {
+	rm -f "$config/router.key.new" &&
+		dropbearkey -t ed25519 -f "$config/router.key.new" >/dev/null 2>&1 &&
+		chmod 600 "$config/router.key.new" &&
+		mv -f "$config/router.key.new" "$config/router.key"
+}
+
+phase() {
+	[ "$1" != "$current_phase" ] || return 0
+	current_phase=$1
+	printf '%s\n' "$1" >"$runtime/state.new" && mv -f "$runtime/state.new" "$runtime/state"
+	case "$1" in
+		open) logger -t doxfie-support 'Туннель поддержки открыт' ;;
+		network) logger -t doxfie-support 'Не удалось подключиться к серверу поддержки' ;;
+		host_key) logger -t doxfie-support 'Ошибка проверки ключа сервера поддержки' ;;
+		forward) logger -t doxfie-support 'Сервер отклонил порт туннеля поддержки' ;;
+		local_ssh) logger -t doxfie-support 'Не удалось запустить локальный SSH поддержки' ;;
+		firewall) logger -t doxfie-support 'Не удалось настроить прямой маршрут к серверу поддержки' ;;
+	esac
+}
+
+direct_path() {
+	nft list chain inet doxfie_support output >/dev/null 2>&1 && return 0
+	nft -f - <<-NFT
+		add table inet doxfie_support
+		add chain inet doxfie_support output { type route hook output priority -175; policy accept; }
+		add rule inet doxfie_support output ip daddr $host tcp dport $host_port counter meta mark set meta mark or 0xff
+	NFT
+}
+
+cleanup() {
+	if [ -n "$client" ]; then kill "$client" 2>/dev/null; wait "$client" 2>/dev/null; fi
+	if [ -n "$listener" ]; then kill "$listener" 2>/dev/null; wait "$listener" 2>/dev/null; fi
+	rm -f "$config/authorized_keys" "$runtime/state" "$runtime/client.err"
+	nft delete table inet doxfie_support 2>/dev/null || :
+}
+
+expire_grant() {
+	if flock -xn 9; then
+		read_access
+		if [ "$(grant_state)" = expired ] && write_access off 0 0 none 0; then
+			logger -t doxfie-support 'Временный доступ истек'
+			"$service" disable
+			"$service" stop >/dev/null 2>&1
+		fi
+	fi
+}
+
+supervise() {
+	client= listener= current_phase=
+	mkdir -p "$runtime/.ssh" || return 1
+	# procd may start the replacement before a previous instance has finished cleanup.
+	flock -x 8 || return 1
+	trap cleanup EXIT
+	trap 'exit 0' TERM INT HUP
+	read_access
+	initial_state=$(grant_state)
+	while [ "$initial_state" = clock ] && [ -x "$service" ]; do
+		phase clock
+		sleep 2
+		read_access
+		initial_state=$(grant_state)
+	done
+	case "$initial_state" in
+		expired) expire_grant; return 0 ;;
+		on) ;;
+		*) return 0 ;;
+	esac
+	validate_assets && key_info && [ -s "$local_host_key" ] || { phase local_ssh; sleep 10; return 1; }
+	# Separate key file and loopback listener keep the operator key out of regular LAN SSH.
+	printf 'no-agent-forwarding,no-X11-forwarding %s doxfie-support\n' "$(cat "$assets/operator.pub")" >"$config/authorized_keys" || return 1
+	cp "$assets/known_hosts" "$runtime/.ssh/known_hosts" || return 1
+	/usr/sbin/dropbear -F -s -k -G root -p "127.0.0.1:$local_port" -D "$config" \
+		-r "$local_host_key" -P "$runtime/dropbear.pid" 8>&- &
+	listener=$!
+	count=0
+	retry=0
+	grant="$mode:$expires:$issued:$boot:$limit"
+	while [ -x "$service" ] && [ -x "$0" ]; do
+		read_access
+		[ "$mode:$expires:$issued:$boot:$limit" = "$grant" ] && [ "$(grant_state)" = on ] || break
+		if ! kill -0 "$listener" 2>/dev/null; then
+			phase local_ssh
+			sleep 10
+			return 1
+		fi
+		if ! direct_path >/dev/null 2>&1; then
+			if [ -n "$client" ]; then
+				kill "$client" 2>/dev/null; wait "$client" 2>/dev/null; client=
+			fi
+			phase firewall
+			sleep 5
+			continue
+		fi
+		if [ -n "$client" ] && ! kill -0 "$client" 2>/dev/null; then
+			wait "$client" 2>/dev/null
+			events=$(client_events)
+			case "$events" in
+				*'No auth methods could be used'*) phase pending ;;
+				*'host key mismatch'*|*'validate host key'*) phase host_key ;;
+				*'Remote TCP forward request failed'*) phase forward ;;
+				*) phase network ;;
+			esac
+			client=
+			retry=15
+		fi
+		if [ -z "$client" ]; then
+			if [ "$retry" -gt 0 ]; then
+				retry=$((retry - 1))
+			else
+				[ -n "$current_phase" ] || phase connecting
+				env -u SSH_AUTH_SOCK -u DROPBEAR_PASSWORD HOME="$runtime" /usr/bin/dbclient -N -K 15 -p "$host_port" \
+					-o BatchMode=yes -o StrictHostKeyChecking=yes -o UseSyslog=yes -o ExitOnForwardFailure=yes \
+					-i "$config/router.key" -R "127.0.0.1:$port:127.0.0.1:$local_port" \
+					"relaylink@$host" </dev/null >"$runtime/client.err" 2>&1 8>&- &
+				client=$!
+				count=0
+				authenticated=0
+			fi
+		elif [ "$authenticated" -eq 0 ]; then
+			count=$((count + 1))
+			case "$(client_events)" in
+				*'Authentication succeeded.'*) authenticated=1; settle=$((count + 2)) ;;
+			esac
+			[ "$count" -lt 20 ] || kill "$client" 2>/dev/null
+		elif [ "$current_phase" != open ]; then
+			count=$((count + 1))
+			[ "$count" -lt "$settle" ] || phase open
+		fi
+		sleep 1
+	done
+	[ "$(grant_state)" != expired ] || expire_grant
+}
+
+client_events() {
+	logread -e "dbclient\[$client\]" 2>/dev/null
+	cat "$runtime/client.err"
+}
+
+case "${1:-}" in
+	status) status ;;
+	key) key_info && printf '%s\n' "$public" ;;
+	set)
+		flock -x 9 || exit 1
+		configure "${2:-}"
+		;;
+	supervise)
+		supervise 8>/var/lock/doxfie-support-worker
+		;;
+	*) exit 1 ;;
+esac 9>/var/lock/doxfie-support-config

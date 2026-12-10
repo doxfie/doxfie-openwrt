@@ -1,0 +1,6 @@
+#!/bin/sh
+
+# After reboot a temporary grant waits for network time before opening.
+case "${stratum:-}" in
+	[1-9]|1[0-5]) touch /tmp/doxfie-support-clock ;;
+esac

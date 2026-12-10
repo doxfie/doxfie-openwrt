@@ -646,6 +646,17 @@ function release_info(installed) {
 	return null;
 }
 
+function previous_release(installed) {
+	if (!match(installed ?? '', /^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$/))
+		return null;
+	const proc = popen('/usr/libexec/doxfie-release previous ' + installed, 'r');
+	if (!proc)
+		return null;
+	const version = trim(proc.read(64) ?? '');
+	proc.close();
+	return version || null;
+}
+
 function details(ctx, active, shunt, has_subscription) {
 	const rules = {};
 	for (let rule in shunt?.rules ?? [])
@@ -662,6 +673,7 @@ function details(ctx, active, shunt, has_subscription) {
 		dns: dns_details(ctx),
 		versions,
 		update: release_info(versions.doxfie),
+		previous: previous_release(versions.doxfie),
 		check_due: time() - (stat('/tmp/doxfie-release/checked')?.mtime ?? 0) >= 21600,
 		zapret_installed: access('/etc/init.d/zapret'),
 		zapret_page: access('/usr/share/luci/menu.d/luci-app-zapret-manager.json') ? 'zapret-manager' :
@@ -876,7 +888,7 @@ function action(name, data, ctx, active, nodes, shared) {
 			name: data.name, target: data.target, strict: data.strict, entries: data.entries,
 			allowed, shared_target: shared.stored_target });
 	}
-	if (name == 'panel_update') {
+	if (name == 'panel_update' || name == 'panel_rollback') {
 		if (!match(data.version ?? '', /^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$/))
 			return { state: 'invalid' };
 		return launch(name, { version: data.version });
@@ -939,7 +951,7 @@ function action(name, data, ctx, active, nodes, shared) {
 }
 
 function logs(only_errors) {
-	const proc = popen('tail -n 150 /tmp/log/passwall2.log 2>/dev/null; tail -n 50 /tmp/doxfie-maintenance.log 2>/dev/null', 'r');
+	const proc = popen("tail -n 150 /tmp/log/passwall2.log 2>/dev/null; tail -n 50 /tmp/doxfie-maintenance.log 2>/dev/null; logread -e ' doxfie-support:' 2>/dev/null | tail -n 25", 'r');
 	if (!proc)
 		return [];
 	const lines = split(proc.read(65536) ?? '', '\n');

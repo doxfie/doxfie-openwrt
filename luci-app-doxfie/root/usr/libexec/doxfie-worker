@@ -601,12 +601,12 @@ function perform(action, data) {
 	}
 	if (index(['subscription_preview', 'subscription_save', 'subscription_refresh'], action) >= 0)
 		return subscription(action, data);
-	if (index(['panel_update', 'panel_check', 'panel_cached', 'zapret_install'], action) >= 0) {
+	if (index(['panel_update', 'panel_rollback', 'panel_check', 'panel_cached', 'zapret_install'], action) >= 0) {
 		let cmd = '/usr/libexec/doxfie-release ' + (action == 'panel_check' ? 'check' : 'cached');
-		if (action == 'panel_update') {
+		if (action == 'panel_update' || action == 'panel_rollback') {
 			if (!match(data.version ?? '', /^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$/))
 				return { state: 'invalid' };
-			cmd = '/usr/libexec/doxfie-release install ' + data.version;
+			cmd = '/usr/libexec/doxfie-release ' + (action == 'panel_update' ? 'install ' : 'rollback ') + data.version;
 		}
 		if (action == 'zapret_install')
 			cmd = '/usr/libexec/doxfie-zapret';

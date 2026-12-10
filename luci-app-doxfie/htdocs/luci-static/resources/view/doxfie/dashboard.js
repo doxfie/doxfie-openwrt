@@ -6,6 +6,7 @@
 const overview = rpc.declare({
 	object: 'luci.doxfie',
 	method: 'overview',
+	params: ['support_only'],
 	reject: true
 });
 
@@ -648,8 +649,21 @@ function serviceTab(data, ui) {
 				make('Обновить пресеты', 'presets_sync', 'Пресеты проверены', 'Проверяем…')
 			]),
 			...ui.errors('restart', 'geo', 'panel_check', 'presets_sync'),
-			...panelUpdate(data.management, ui, disabled)
+			...panelUpdate(data.management, ui, disabled),
+			...(data.management.previous ? [
+				E('div', { class: 'dx-row dx-inline-actions' },
+					ui.action('panel_rollback', `Вернуть ${data.management.previous}`, async () => {
+						if (!await confirmDialog({ title: 'Вернуть предыдущую версию?',
+							text: 'Если доступ для поддержки открыт, он закроется.', confirm: 'Вернуть версию' }))
+							return;
+						const result = await ui.run('panel_rollback', { version: data.management.previous }, '');
+						if (result?.state === 'done')
+							window.location.reload();
+					}, disabled, 'Возвращаем…', 'dx-retry')),
+				...ui.errors('panel_rollback')
+			] : [])
 		]),
+		...(data.support ? [supportCard(data.support, ui)] : []),
 		...(data.xray ? [section('Настройки Xray', [
 			switchRow('Заменять целевой адрес соединения', data.xray.override_destination,
 				ui.setXrayDestination, disabled, 'dx-xray-destination', ui.pending('xray_settings')),
@@ -809,6 +823,58 @@ function vpnSwitch(enabled, onChange, disabled) {
 	return button;
 }
 
+function supportStatus(support) {
+	if (!support.available && support.mode === 'off')
+		return 'Недоступен в этой сборке';
+	if (support.state === 'open') {
+		if (support.mode === 'permanent')
+			return 'Открыт постоянно';
+		const until = new Date(support.expires * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+		return `Открыт до ${until}`;
+	}
+	return {
+		off: 'Выключен',
+		connecting: 'Подключается…',
+		pending: 'Ждет подтверждения поддержки',
+		clock: 'Ждет синхронизации времени',
+		network: 'Сервер поддержки недоступен',
+		host_key: 'Не совпал ключ сервера',
+		forward: 'Сервер отклонил порт',
+		local_ssh: 'Локальный SSH не запустился',
+		firewall: 'Не удалось настроить прямой маршрут'
+	}[support.state] ?? 'Не удалось проверить доступ';
+}
+
+function supportCard(support, ui) {
+	const readOnly = !L.hasViewPermission();
+	const disabled = readOnly || !support.available || ui.supportBusy;
+	const [, mode] = control('Режим поддержки', [
+		['off', 'Выключен'], ['temporary', 'На 2 часа'], ['permanent', 'Постоянно']
+	], support.mode, value => {
+		mode.value = support.mode;
+		ui.setSupport(value);
+	}, disabled, 'dx-support-mode');
+	mode.setAttribute('aria-label', 'Режим поддержки');
+	const live = E('span', { 'data-dx-support-status': '', role: 'status' }, supportStatus(support));
+	return section('Доступ для поддержки', [
+		row('Статус', live),
+		E('div', { class: 'dx-row dx-inline-actions dx-fill' }, [
+			mode,
+			actionButton('Закрыть доступ', () => ui.setSupport('off'),
+				readOnly || ui.supportBusy || support.mode === 'off', 'dx-retry')
+		]),
+		...(support.code ? [
+			row('Код для поддержки', E('code', {}, support.code)),
+			E('p', { class: 'dx-note' }, 'Один раз отправь публичный ключ в поддержку, чтобы зарегистрировать роутер.'),
+			E('div', { class: 'dx-row dx-inline-actions' }, [
+				actionButton('Копировать ключ', ui.copySupportKey, readOnly || ui.supportBusy, 'dx-retry'),
+				...(support.mode === 'off' ? [actionButton('Сменить код', () => ui.setSupport('rotate'), disabled, 'dx-retry')] : [])
+			])
+		] : []),
+		...ui.errors('support')
+	]);
+}
+
 function home(data, ui) {
 	const [status, color] = ui.pending('vpn') ? ['Переключаем VPN…', 'neutral'] : !data.enabled ? ['VPN выключен', 'neutral'] :
 		data.running ? ['VPN работает', 'good'] : ['VPN не запущен', 'bad'];
@@ -830,6 +896,12 @@ function home(data, ui) {
 			ui.action('checks', 'Проверить', () => ui.run('checks', {}, ''),
 				ui.busy || !L.hasViewPermission(), 'Проверяем…'))] : []),
 		section('Состояние', [
+			E('a', { class: 'dx-row dx-link-row', href: '#service',
+				'data-dx-support-home': '', hidden: !data.support || data.support.mode === 'off' ? '' : null }, [
+				E('span', { class: 'dx-label' }, 'Доступ для поддержки'),
+				E('span', { class: 'dx-value', 'data-dx-support-status': '' }, data.support ? supportStatus(data.support) : ''),
+				E('span', { class: 'dx-chevron', 'aria-hidden': 'true' })
+			]),
 			row('Подписка', data.has_subscription ? 'Настроена' : 'Не настроена',
 				dot(data.has_subscription ? 'good' : 'neutral')),
 			...(data.management && !data.management.zapret_installed ? [
@@ -1532,6 +1604,89 @@ return view.extend({
 			toast.textContent = message;
 			toastTimer = window.setTimeout(() => { toast.textContent = ''; }, 6000);
 		};
+		ui.setSupport = async mode => {
+			if (ui.supportBusy)
+				return;
+			const confirmation = {
+				permanent: { title: 'Открыть доступ постоянно?',
+					text: 'Поддержка сможет заходить на роутер в любой момент, пока не выключите доступ.', confirm: 'Открыть доступ' },
+				rotate: { title: 'Сменить код роутера?',
+					text: 'Понадобится снова отправить публичный ключ в поддержку.', confirm: 'Сменить код' }
+			}[mode];
+			if (confirmation && !await confirmDialog(confirmation))
+				return;
+			ui.supportBusy = true;
+			ui.setError('support');
+			draw();
+			try {
+				const result = await manage('support_mode', { mode, confirm: mode === 'permanent' });
+				if (result.support)
+					data.support = result.support;
+				if (result.state !== 'done')
+					throw new Error();
+			} catch {
+				ui.setError('support', 'Не удалось изменить доступ для поддержки');
+			} finally {
+				ui.supportBusy = false;
+				draw();
+			}
+		};
+		ui.copySupportKey = async () => {
+			try {
+				const { key } = await manage('support_key', {});
+				if (!key)
+					throw new Error();
+				const copied = await navigator.clipboard?.writeText(key).then(() => true, () => false);
+				if (!copied) {
+					const field = E('textarea', { class: 'dx-sub-copy-status', readonly: '', tabindex: '-1' });
+					field.value = key;
+					panel.appendChild(field);
+					try {
+						field.focus({ preventScroll: true });
+						field.select();
+						if (!document.execCommand('copy'))
+							throw new Error();
+					} finally {
+						field.remove();
+					}
+				}
+				ui.notify('Публичный ключ скопирован');
+			} catch {
+				ui.setError('support', 'Не удалось скопировать публичный ключ');
+				draw();
+			}
+		};
+		let readingSupport = false;
+		window.setInterval(async () => {
+			if (!panel.isConnected || document.hidden || !data?.support || ui.supportBusy || readingSupport ||
+				(activeTab !== 'service' && activeTab !== 'home'))
+				return;
+			readingSupport = true;
+			const before = data.support;
+			try {
+				const { support } = await overview(true);
+				if (!support || ui.supportBusy || data?.support !== before)
+					return;
+				data.support = support;
+				if (activeTab === 'service' && (support.mode !== before.mode || support.code !== before.code ||
+					support.available !== before.available)) {
+					draw();
+					return;
+				}
+				const text = supportStatus(support);
+				for (const value of panel.querySelectorAll('[data-dx-support-status]')) {
+					if (value.textContent !== text)
+						value.textContent = text;
+				}
+				const homeRow = panel.querySelector('[data-dx-support-home]');
+				if (homeRow)
+					homeRow.hidden = support.mode === 'off';
+			} catch {
+				// Keep the last displayed status while LuCI is reconnecting.
+			} finally {
+				readingSupport = false;
+			}
+		}, 2500);
 		async function send(action, payload) {
 			try {
 				let reply = await manage(action, payload);
@@ -1540,7 +1695,7 @@ return view.extend({
 					try {
 						reply = await operation();
 					} catch (error) {
-						if (action === 'panel_update' || action === 'zapret_install') continue;
+						if (action === 'panel_update' || action === 'panel_rollback' || action === 'zapret_install') continue;
 						throw error;
 					}
 					if (reply.action !== action)

@@ -10,6 +10,22 @@ get() { jsonfilter -i "$dir/next" -e "@.$1"; }
 installed() { apk list --installed luci-app-doxfie 2>/dev/null | sed -n 's/^luci-app-doxfie-\([^ ]*\) .*/\1/p'; }
 fetch() { curl --disable -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 4 --max-time "$1" --max-filesize "$2" -o "$3" "$4"; }
 fail() { echo "$1"; exit 1; }
+valid_version() { printf '%s\n' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$'; }
+verify_cached() {
+  [ -s "$cache/$1.apk" ] && (cd "$cache" && sha256sum -c "$1.sha256" >/dev/null 2>&1)
+}
+previous() {
+  best=
+  valid_version "$1" || return 1
+  for file in "$cache/"*.apk; do
+    version=${file##*/}
+    version=${version%.apk}
+    valid_version "$version" && [ -s "$cache/$version.sha256" ] &&
+      [ "$(apk version -t "$version" "$1")" = '<' ] || continue
+    if [ -z "$best" ] || [ "$(apk version -t "$version" "$best")" = '>' ]; then best=$version; fi
+  done
+  [ -z "$best" ] || printf '%s\n' "$best"
+}
 luci_ready() {
   for proto in http https; do
     for listener in $(uci -q get "uhttpd.main.listen_$proto"); do
@@ -33,10 +49,29 @@ health() {
   return 1
 }
 action=${1:?}
-if [ "$action" = install ]; then
+if [ "$action" = previous ]; then
+  previous "${2:-}"
+  exit
+fi
+if [ "$action" = install ] || [ "$action" = rollback ]; then
   lock=/tmp/doxfie-install.lock
   mkdir "$lock" 2>/dev/null || fail 'Установка уже выполняется'
   trap 'rmdir "$lock"' EXIT
+fi
+if [ "$action" = rollback ]; then
+  old=$(installed)
+  v=${2:-}
+  valid_version "$v" && [ "$(previous "$old")" = "$v" ] || fail 'Резервная версия изменилась'
+  verify_cached "$old" && verify_cached "$v" || fail 'Не прошла проверка резервных APK'
+  /usr/libexec/doxfie-support set off || fail 'Не удалось закрыть доступ для поддержки'
+  if apk --network=no add --allow-untrusted "$cache/$v.apk" && [ "$(installed)" = "$v" ] && health; then
+    rm -f "$dir/available"
+    date +%s >"$dir/checked"
+    exit 0
+  fi
+  apk --network=no add --allow-untrusted "$cache/$old.apk" && [ "$(installed)" = "$old" ] && health ||
+    fail 'Не удалось восстановить рабочую версию'
+  fail 'Откат не удался, рабочая версия восстановлена'
 fi
 now=$(date +%s)
 if [ "$action" = cached ] && [ -f "$dir/checked" ] && [ $((now - $(cat "$dir/checked"))) -lt 21600 ]; then exit 0; fi
@@ -62,7 +97,7 @@ fi
 mv -f "$dir/next" "$dir/available"
 [ "$action" = install ] || exit 0
 [ "$v" = "${2:-}" ] || fail 'Версия релиза изменилась, проверьте обновления'
-[ -f "$cache/$old.apk" ] && (cd "$cache" && sha256sum -c "$old.sha256" >/dev/null) || fail 'Нет проверенной копии установленного APK для отката'
+verify_cached "$old" || fail 'Нет проверенной копии установленного APK для отката'
 path="$dir/luci-app-doxfie-$v.apk"
 mirror=https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/v$v/luci-app-doxfie-$v.apk
 fetch 12 2097152 "$path" "$mirror" || fetch 35 2097152 "$path" "$release" || fail 'Не удалось скачать APK'

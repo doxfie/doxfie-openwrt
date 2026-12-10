@@ -1,6 +1,6 @@
 'use strict';
 
-import { access, readfile, writefile, glob, stat, unlink } from 'fs';
+import { access, readfile, writefile, glob, stat, unlink, popen } from 'fs';
 import { cursor } from 'uci';
 import * as settings from 'doxfie.settings';
 
@@ -397,11 +397,27 @@ function shunt_routes(ctx, shunt, nodes) {
 	};
 }
 
-function overview() {
+function support_command(command) {
+	const process = popen('/usr/libexec/doxfie-support ' + command + ' 2>/dev/null', 'r');
+	if (!process)
+		return null;
+	const output = process.read(2048) ?? '';
+	const result = process.close();
+	return result == 0 ? trim(output) : null;
+}
+
+function support_status() {
+	const output = support_command('status');
+	return output ? json(output) : { mode: 'off', state: 'failed', available: false };
+}
+
+function overview(request) {
+	if (request.args.support_only)
+		return { support: support_status() };
 	const ctx = cursor();
 	const config = ctx.get_all('passwall2', '@global[0]');
 	if (!config)
-		return { configured: false };
+		return { configured: false, support: support_status() };
 
 	const targets = route_nodes(ctx);
 	let has_subscription = false;
@@ -416,6 +432,7 @@ function overview() {
 	const references = settings.proxy_references(ctx, map(targets.proxies, node => node['.name']));
 	return {
 		configured: true,
+		support: support_status(),
 		enabled: config.enabled == '1',
 		running: runtime.passwall_running,
 		zapret: runtime.zapret_running,
@@ -449,6 +466,19 @@ return {
 		manage: { args: { action: '', data: {} }, call: request => {
 			const action = request.args.action;
 			const data = request.args.data ?? {};
+			if (action == 'support_key')
+				return { key: support_command('key') };
+			if (action == 'support_mode') {
+				const mode = data.mode;
+				if ((mode !== 'off' && mode !== 'temporary' && mode !== 'permanent' && mode !== 'rotate') ||
+					(mode == 'permanent' && data.confirm !== true))
+					return { state: 'invalid' };
+				const operation = settings.state();
+				if (mode !== 'off' && operation.state == 'running' && operation.action == 'panel_rollback')
+					return { state: 'busy' };
+				const result = support_command('set ' + mode);
+				return { state: result !== null ? 'done' : 'failed', support: support_status() };
+			}
 			if (action == 'backup_read') {
 				const path = '/tmp/doxfie-private/backup';
 				const contents = readfile(path, 1048576);
@@ -466,7 +496,7 @@ return {
 			const shared = active?.protocol == '_shunt' ? shared_state(ctx, active, targets.nodes) : null;
 			return settings.action(action, data, ctx, active, [...targets.nodes, ...targets.proxies], shared);
 		} },
-		overview: { call: overview },
+		overview: { args: { support_only: false }, call: overview },
 		ping: { args: { id: '' }, call: ping },
 		apply_state: { call: () => ({ state: apply_state() }) },
 		apply_routes: { args: { profile: '', changes: [], shared: {}, expected_shared: '', preferences: {} }, call: apply_routes }
