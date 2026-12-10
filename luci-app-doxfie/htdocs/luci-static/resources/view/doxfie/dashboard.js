@@ -859,19 +859,20 @@ function supportStatus(support, seconds = supportSeconds(support)) {
 
 function supportCopy(code, ui, disabled) {
 	const feedback = E('span', { class: 'dx-sub-copy-status', role: 'status' });
+	const icon = E('img', { src: `${assets}/copy.svg`, width: 14, height: 14, alt: '' });
 	let timer;
 	const copy = actionButton([
 		E('code', {}, code),
-		E('span', { class: 'dx-support-copy-icon', 'aria-hidden': 'true' })
+		E('span', { class: 'dx-support-copy-icon', 'aria-hidden': 'true' }, icon)
 	], async () => {
 		if (!await ui.copySupportKey() || !copy.isConnected)
 			return;
 		copy.focus({ preventScroll: true });
-		copy.classList.add('dx-support-copied');
+		icon.src = `${assets}/check.svg`;
 		feedback.textContent = 'Публичный ключ скопирован';
 		window.clearTimeout(timer);
 		timer = window.setTimeout(() => {
-			copy.classList.remove('dx-support-copied');
+			icon.src = `${assets}/copy.svg`;
 			feedback.textContent = '';
 		}, 1500);
 	}, disabled, 'dx-retry dx-support-copy');

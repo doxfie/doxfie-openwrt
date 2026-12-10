@@ -179,9 +179,10 @@
 .dx .dx-support-copy.dx-retry { display: inline-flex; align-items: stretch; min-height: 28px; padding: 0; border: 1px solid var(--line); overflow: hidden; font-family: ui-monospace, Consolas, monospace; }
 .dx .dx-support-copy code { align-self: center; padding: 0 8px; color: inherit; background: transparent; font-size: 13px; white-space: nowrap; }
 .dx-support-copy-icon { display: grid; width: 29px; place-items: center; border-inline-start: 1px solid var(--line); }
-.dx-support-copy-icon::before { content: ''; width: 14px; height: 14px; background: currentColor; mask: url('copy.svg') center / contain no-repeat; }
-.dx-support-copied .dx-support-copy-icon { color: var(--ok); }
-.dx-support-copied .dx-support-copy-icon::before { mask-image: url('check.svg'); }
+.dx-support-copy-icon img { display: block; width: 14px; height: 14px; }
+@media (prefers-color-scheme: dark) {
+	.dx-support-copy-icon img { filter: invert(1); }
+}
 @media (pointer: coarse) {
 	.dx .dx-support-copy.dx-retry, .dx .dx-support-close { min-height: 44px; }
 }
