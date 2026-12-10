@@ -3,6 +3,7 @@ set -u
 umask 077
 
 config=/etc/doxfie-support
+authorization=/root/.doxfie-support
 assets=/usr/share/doxfie/support
 runtime=/var/run/doxfie-support
 service=/etc/init.d/doxfie-support
@@ -89,7 +90,7 @@ configure() {
 		off)
 			write_access off 0 0 none 0 || return 1
 			"$service" disable
-			rm -f "$config/authorized_keys"
+			clear_authorization
 			"$service" stop >/dev/null 2>&1 || :
 			timeout -k 1 5 flock /var/lock/doxfie-support-worker true || return 1
 			logger -t doxfie-support 'Владелец закрыл доступ через LuCI'
@@ -150,8 +151,25 @@ direct_path() {
 cleanup() {
 	if [ -n "$client" ]; then kill "$client" 2>/dev/null; wait "$client" 2>/dev/null; fi
 	if [ -n "$listener" ]; then kill "$listener" 2>/dev/null; wait "$listener" 2>/dev/null; fi
-	rm -f "$config/authorized_keys" "$runtime/state" "$runtime/client.err"
+	clear_authorization
+	rm -f "$runtime/state" "$runtime/client.err"
 	nft delete table inet doxfie_support 2>/dev/null || :
+}
+
+clear_authorization() {
+	rm -f "$config/authorized_keys"
+	[ -L "$authorization" ] || rm -f "$authorization/authorized_keys"
+}
+
+prepare_authorization() {
+	# Dropbear stops checking parent ownership at the user's home directory.
+	# Some OpenWrt overlays have a non-root owner on /.
+	[ ! -L "$authorization" ] &&
+		mkdir -p "$authorization" &&
+		[ -O "$authorization" ] &&
+		chmod 700 "$authorization" &&
+		clear_authorization &&
+		printf 'no-agent-forwarding,no-X11-forwarding %s doxfie-support\n' "$(cat "$assets/operator.pub")" >"$authorization/authorized_keys"
 }
 
 expire_grant() {
@@ -185,11 +203,10 @@ supervise() {
 		on) ;;
 		*) return 0 ;;
 	esac
-	validate_assets && key_info && [ -s "$local_host_key" ] || { phase local_ssh; sleep 10; return 1; }
-	# Separate key file and loopback listener keep the operator key out of regular LAN SSH.
-	printf 'no-agent-forwarding,no-X11-forwarding %s doxfie-support\n' "$(cat "$assets/operator.pub")" >"$config/authorized_keys" || return 1
+	validate_assets && key_info && [ -s "$local_host_key" ] &&
+		prepare_authorization || { phase local_ssh; sleep 10; return 1; }
 	cp "$assets/known_hosts" "$runtime/.ssh/known_hosts" || return 1
-	/usr/sbin/dropbear -F -s -k -G root -p "127.0.0.1:$local_port" -D "$config" \
+	/usr/sbin/dropbear -F -s -k -G root -p "127.0.0.1:$local_port" -D "$authorization" \
 		-r "$local_host_key" -P "$runtime/dropbear.pid" 8>&- &
 	listener=$!
 	count=0

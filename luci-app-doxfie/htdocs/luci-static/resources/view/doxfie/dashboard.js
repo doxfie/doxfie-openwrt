@@ -823,17 +823,29 @@ function vpnSwitch(enabled, onChange, disabled) {
 	return button;
 }
 
-function supportStatus(support) {
+function supportSeconds(support) {
+	return support.mode === 'temporary' && support.state === 'open' && Number.isFinite(support.expires) ?
+		Math.max(0, Math.ceil(support.expires - Date.now() / 1000)) : null;
+}
+
+function supportRemaining(seconds) {
+	if (!seconds)
+		return '';
+	const minutes = String(Math.floor(seconds / 60) % 60).padStart(2, '0');
+	const remainder = String(seconds % 60).padStart(2, '0');
+	return `Осталось ${Math.floor(seconds / 3600)}:${minutes}:${remainder}`;
+}
+
+function supportStatus(support, seconds = supportSeconds(support)) {
 	if (!support.available && support.mode === 'off')
 		return 'Недоступен в этой сборке';
 	if (support.state === 'open') {
 		if (support.mode === 'permanent')
 			return 'Открыт постоянно';
-		const until = new Date(support.expires * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-		return `Открыт до ${until}`;
+		return seconds === 0 ? 'Срок истек' : 'Доступ открыт';
 	}
 	return {
-		off: 'Выключен',
+		off: 'Доступ закрыт',
 		connecting: 'Подключается…',
 		pending: 'Ждет подтверждения поддержки',
 		clock: 'Ждет синхронизации времени',
@@ -845,31 +857,62 @@ function supportStatus(support) {
 	}[support.state] ?? 'Не удалось проверить доступ';
 }
 
+function supportCopy(code, ui, disabled) {
+	const feedback = E('span', { class: 'dx-sub-copy-status', role: 'status' });
+	let timer;
+	const copy = actionButton([
+		E('code', {}, code),
+		E('span', { class: 'dx-support-copy-icon', 'aria-hidden': 'true' })
+	], async () => {
+		if (!await ui.copySupportKey() || !copy.isConnected)
+			return;
+		copy.focus({ preventScroll: true });
+		copy.classList.add('dx-support-copied');
+		feedback.textContent = 'Публичный ключ скопирован';
+		window.clearTimeout(timer);
+		timer = window.setTimeout(() => {
+			copy.classList.remove('dx-support-copied');
+			feedback.textContent = '';
+		}, 1500);
+	}, disabled, 'dx-retry dx-support-copy');
+	copy.dataset.dxAction = 'support_copy';
+	copy.setAttribute('aria-label', 'Копировать публичный ключ');
+	copy.title = 'Копировать публичный ключ';
+	return [copy, feedback];
+}
+
 function supportCard(support, ui) {
 	const readOnly = !L.hasViewPermission();
 	const disabled = readOnly || !support.available || ui.supportBusy;
-	const [, mode] = control('Режим поддержки', [
+	const [modeLabel, mode] = control('Режим', [
 		['off', 'Выключен'], ['temporary', 'На 2 часа'], ['permanent', 'Постоянно']
 	], support.mode, value => {
 		mode.value = support.mode;
 		ui.setSupport(value);
 	}, disabled, 'dx-support-mode');
-	mode.setAttribute('aria-label', 'Режим поддержки');
-	const live = E('span', { 'data-dx-support-status': '', role: 'status' }, supportStatus(support));
+	const seconds = supportSeconds(support);
 	return section('Доступ для поддержки', [
-		row('Статус', live),
-		E('div', { class: 'dx-row dx-inline-actions dx-fill' }, [
-			mode,
-			actionButton('Закрыть доступ', () => ui.setSupport('off'),
-				readOnly || ui.supportBusy || support.mode === 'off', 'dx-retry')
-		]),
-		...(support.code ? [
-			row('Код для поддержки', E('code', {}, support.code)),
-			E('p', { class: 'dx-note' }, 'Один раз отправь публичный ключ в поддержку, чтобы зарегистрировать роутер.'),
-			E('div', { class: 'dx-row dx-inline-actions' }, [
-				actionButton('Копировать ключ', ui.copySupportKey, readOnly || ui.supportBusy, 'dx-retry'),
-				...(support.mode === 'off' ? [actionButton('Сменить код', () => ui.setSupport('rotate'), disabled, 'dx-retry')] : [])
+		E('div', { class: 'dx-row dx-support-header' }, [
+			E('span', { class: 'dx-support-state' }, [
+				E('span', { class: `dx-dot${support.state === 'open' && seconds !== 0 ? ' dx-good' : ''}`,
+					'aria-hidden': 'true', 'data-dx-support-dot': '' }),
+				E('span', { 'data-dx-support-status': '', role: 'status' }, supportStatus(support, seconds))
+			]),
+			E('span', { class: 'dx-support-actions' }, [
+				E('span', { class: 'dx-value dx-support-timer', 'data-dx-support-timer': '' }, supportRemaining(seconds)),
+				actionButton('Закрыть', () => ui.setSupport('off'),
+					readOnly || ui.supportBusy || support.mode === 'off', 'dx-retry dx-support-close')
 			])
+		]),
+		E('div', { class: 'dx-row' }, [modeLabel, mode]),
+		...(support.code ? [
+			E('div', { class: 'dx-row dx-support-key-row' }, [
+				E('span', { class: 'dx-label' }, 'Код для поддержки'),
+				...supportCopy(support.code, ui, readOnly || ui.supportBusy),
+				...(support.mode === 'off' ? [actionButton('Сменить код', () => ui.setSupport('rotate'), disabled, 'dx-retry')] : [])
+			]),
+			E('p', { class: 'dx-note', 'data-dx-support-registration': '', hidden: support.state === 'pending' ? null : '' },
+				'Отправь публичный ключ в поддержку для регистрации роутера.')
 		] : []),
 		...ui.errors('support')
 	]);
@@ -899,7 +942,8 @@ function home(data, ui) {
 			E('a', { class: 'dx-row dx-link-row', href: '#service',
 				'data-dx-support-home': '', hidden: !data.support || data.support.mode === 'off' ? '' : null }, [
 				E('span', { class: 'dx-label' }, 'Доступ для поддержки'),
-				E('span', { class: 'dx-value', 'data-dx-support-status': '' }, data.support ? supportStatus(data.support) : ''),
+				E('span', { class: 'dx-value dx-support-timer', 'data-dx-support-home-status': '' },
+					data.support ? supportRemaining(supportSeconds(data.support)) || supportStatus(data.support) : ''),
 				E('span', { class: 'dx-chevron', 'aria-hidden': 'true' })
 			]),
 			row('Подписка', data.has_subscription ? 'Настроена' : 'Не настроена',
@@ -1650,12 +1694,41 @@ return view.extend({
 						field.remove();
 					}
 				}
-				ui.notify('Публичный ключ скопирован');
+				return true;
 			} catch {
 				ui.setError('support', 'Не удалось скопировать публичный ключ');
 				draw();
+				return false;
 			}
 		};
+		const updateSupportReadout = () => {
+			const support = data?.support;
+			if (!support || document.hidden || !panel.isConnected)
+				return;
+			const seconds = supportSeconds(support);
+			const status = supportStatus(support, seconds);
+			const remaining = supportRemaining(seconds);
+			for (const [selector, text] of [
+				['[data-dx-support-status]', status],
+				['[data-dx-support-timer]', remaining],
+				['[data-dx-support-home-status]', remaining || status]
+			]) {
+				const value = panel.querySelector(selector);
+				if (value && value.textContent !== text)
+					value.textContent = text;
+			}
+			panel.querySelector('[data-dx-support-dot]')?.classList.toggle('dx-good', support.state === 'open' && seconds !== 0);
+			const registration = panel.querySelector('[data-dx-support-registration]');
+			if (registration)
+				registration.hidden = support.state !== 'pending';
+			const homeRow = panel.querySelector('[data-dx-support-home]');
+			if (homeRow)
+				homeRow.hidden = support.mode === 'off';
+		};
+		window.setInterval(() => {
+			if (data?.support?.mode === 'temporary' && data.support.state === 'open')
+				updateSupportReadout();
+		}, 1000);
 		let readingSupport = false;
 		window.setInterval(async () => {
 			if (!panel.isConnected || document.hidden || !data?.support || ui.supportBusy || readingSupport ||
@@ -1673,14 +1746,7 @@ return view.extend({
 					draw();
 					return;
 				}
-				const text = supportStatus(support);
-				for (const value of panel.querySelectorAll('[data-dx-support-status]')) {
-					if (value.textContent !== text)
-						value.textContent = text;
-				}
-				const homeRow = panel.querySelector('[data-dx-support-home]');
-				if (homeRow)
-					homeRow.hidden = support.mode === 'off';
+				updateSupportReadout();
 			} catch {
 				// Keep the last displayed status while LuCI is reconnecting.
 			} finally {

@@ -43,7 +43,10 @@ cat >"$stage/post-upgrade" <<'POST'
 rm -f /etc/uci-defaults/91-doxfie /tmp/luci-indexcache.*.json
 [ -s /www/luci-static/resources/view/doxfie/dashboard.js ] || exit 1
 /usr/bin/ucode /usr/libexec/doxfie-worker --upgrade || exit 1
-/etc/init.d/rpcd reload
+/etc/init.d/rpcd reload || exit 1
+if /etc/init.d/doxfie-support enabled; then
+	/etc/init.d/doxfie-support restart
+fi
 POST
 if [ -n "${DOXFIE_APK_SIGNING_KEY:-}" ]; then
 	set -- --sign-key "$DOXFIE_APK_SIGNING_KEY"

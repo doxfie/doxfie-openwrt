@@ -169,6 +169,27 @@
 .dx .dx-sub-copied { color: var(--ok); }
 .dx-sub-copied::before { mask-image: url('check.svg'); }
 .dx-sub-copy-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.dx .dx-support-header, .dx .dx-support-key-row { flex-wrap: wrap; gap: 8px; }
+.dx-support-state, .dx-support-actions { display: flex; align-items: center; gap: 8px; }
+.dx-support-state { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.dx-support-actions { margin-inline-start: auto; }
+.dx-support-timer { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dx .dx-support-close { flex: none; min-height: 32px; border: 1px solid var(--line); background: transparent; }
+.dx .dx-support-close:disabled { cursor: default; }
+.dx .dx-support-copy.dx-retry { display: inline-flex; align-items: stretch; min-height: 28px; padding: 0; border: 1px solid var(--line); overflow: hidden; font-family: ui-monospace, Consolas, monospace; }
+.dx .dx-support-copy code { align-self: center; padding: 0 8px; color: inherit; background: transparent; font-size: 13px; white-space: nowrap; }
+.dx-support-copy-icon { display: grid; width: 29px; place-items: center; border-inline-start: 1px solid var(--line); }
+.dx-support-copy-icon::before { content: ''; width: 14px; height: 14px; background: currentColor; mask: url('copy.svg') center / contain no-repeat; }
+.dx-support-copied .dx-support-copy-icon { color: var(--ok); }
+.dx-support-copied .dx-support-copy-icon::before { mask-image: url('check.svg'); }
+@media (pointer: coarse) {
+	.dx .dx-support-copy.dx-retry, .dx .dx-support-close { min-height: 44px; }
+}
+@media (max-width: 440px) {
+	.dx .dx-support-header { gap: 6px; padding-inline: 12px; }
+	.dx-support-state, .dx-support-actions { gap: 6px; }
+	.dx .dx-support-state, .dx .dx-support-timer { font-size: 13px; }
+}
 .dx .dx-proxy-form { border-top: 1px solid var(--line); }
 .dx .dx-proxy-field .dx-label { flex: 0 1 min(35%, 140px); }
 .dx .dx-proxy-field .dx-input, .dx .dx-proxy-field .dx-route-select { width: min(62%, 355px); flex: 0 1 auto; }
