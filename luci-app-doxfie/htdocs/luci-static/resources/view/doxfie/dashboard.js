@@ -335,7 +335,6 @@ function presetRows(data, ui, wizard) {
 }
 
 const listHostname = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/;
-const listHints = ['habr.com', 'onlinesim.io', 'ipinfo.io'];
 
 function listEntry(input) {
 	const text = input.trim().toLowerCase();
@@ -369,13 +368,28 @@ function listEntry(input) {
 	return host.length <= 253 && listHostname.test(host) ? (explicit?.[1] ?? 'domain') + ':' + host : null;
 }
 
+function listTag(entry, remove, disabled) {
+	const category = /^(geosite|geoip|full):/.exec(entry);
+	const address = /^(?:\d{1,3}\.){3}\d{1,3}(?:\/\d+)?$|^[0-9a-f]*:[0-9a-f:]+(?:\/\d+)?$/i.test(entry);
+	const kind = category?.[1] || (address ? 'ip' : '');
+	const value = category ? entry.slice(category[0].length) : entry.replace(/^domain:/, '');
+	const button = actionButton('×', remove, disabled, 'dx-list-tag-remove');
+	button.setAttribute('aria-label', 'Удалить ' + entry.replace(/^domain:/, ''));
+	return E('div', { class: 'dx-list-tag' }, [
+		E('span', { class: 'dx-list-tag-value' }, kind ? [
+			E('span', { 'data-kind': kind }, address ? 'IP' : category[0]), ' ', value
+		] : value),
+		button
+	]);
+}
+
 function listCard(data, ui, list) {
 	const original = data.management.lists.find(item => item.id === list.id);
 	const key = list.id || 'new';
 	const action = 'list:' + key;
 	const draft = ui.listDrafts.get(key);
 	const current = draft ?? list;
-	const view = ui.listView.get(key) ?? { search: '', input: '', expanded: false };
+	const view = ui.listView.get(key) ?? { search: '', input: '' };
 	ui.listView.set(key, view);
 	const disabled = ui.busy || !L.hasViewPermission();
 	const edit = (change, redraw = true) => {
@@ -387,8 +401,9 @@ function listCard(data, ui, list) {
 		if (redraw)
 			ui.draw();
 	};
+	const titleId = 'dx-list-name-' + key;
 	const title = E('input', { class: 'dx-input', value: current.name, placeholder: 'Название списка',
-		'aria-label': 'Название списка', maxlength: 40 });
+		id: titleId, maxlength: 40 });
 	title.disabled = disabled;
 	title.addEventListener('change', () => edit(next => { next.name = title.value; }, false));
 
@@ -410,19 +425,16 @@ function listCard(data, ui, list) {
 	};
 	const search = E('input', { class: 'dx-input', type: 'search', placeholder: 'Поиск по списку',
 		'aria-label': 'Поиск по списку', value: view.search });
+	const count = E('span', { class: 'dx-help dx-list-count' });
 	const entries = E('div', { class: 'dx-list-entries' });
 	const drawEntries = () => {
-		const filtered = current.entries.filter(entry => entry.toLowerCase().includes(view.search.trim().toLowerCase()));
-		const visible = view.expanded ? filtered : filtered.slice(0, 10);
+		const query = view.search.trim().toLowerCase();
+		const filtered = current.entries.filter(entry => entry.toLowerCase().includes(query));
+		count.textContent = query ? `${filtered.length} из ${current.entries.length}` : `Записей: ${current.entries.length}`;
 		dom.content(entries, [
-			...visible.map(entry => E('div', { class: 'dx-row' }, [
-				E('span', { class: 'dx-label' }, entry.replace(/^domain:/, '')),
-				actionButton('Удалить', () => edit(next => { next.entries = next.entries.filter(value => value !== entry); }), disabled)
-			])),
-			...(filtered.length > 10 ? [E('div', { class: 'dx-row' }, [actionButton(
-				view.expanded ? 'Свернуть' : 'Показать все (' + filtered.length + ')',
-				() => { view.expanded = !view.expanded; drawEntries(); }, false)])] : []),
-			...(view.search && !filtered.length ? [row('Совпадений нет', '')] : [])
+			...filtered.map(entry => listTag(entry,
+				() => edit(next => { next.entries = next.entries.filter(value => value !== entry); }), disabled)),
+			...(query && !filtered.length ? [E('span', { class: 'dx-help' }, 'Совпадений нет')] : [])
 		]);
 	};
 	search.addEventListener('input', () => { view.search = search.value; drawEntries(); });
@@ -434,21 +446,18 @@ function listCard(data, ui, list) {
 		choices.unshift([current.target, current.target === '_direct' ? 'Напрямую' : 'По умолчанию']);
 	if (current.target && !choices.some(([id]) => id === current.target))
 		choices.push([current.target, 'Сервер недоступен']);
+	const target = control('Сервер', choices, current.target,
+		value => edit(next => { next.target = value; }), disabled, 'dx-list-target-' + key, 'Выбрать сервер');
 	const save = remove => ui.saveList({ ...current, id: list.id, name: title.value.trim(), remove,
 		revision: current.revision ?? data.management.lists_revision }, action, key);
 	return section(original?.name || 'Новый список', [
-		E('div', { class: 'dx-row' }, [title]),
-		E('div', { class: 'dx-row dx-list-add' }, [input, actionButton('Добавить', add, disabled)]),
-		E('div', { class: 'dx-row dx-list-tools' }, [
-			E('span', { class: 'dx-help' }, 'Часто добавляют'),
-			...listHints.map(host => actionButton(host, () => edit(next => {
-				next.entries = [...new Set([...next.entries, 'domain:' + host])];
-			}), disabled))
+		E('div', { class: 'dx-row dx-list-head' }, [
+			E('div', {}, [E('label', { for: titleId }, 'Название списка'), title]),
+			E('div', {}, target)
 		]),
-		...(current.entries.length > 10 ? [E('div', { class: 'dx-row' }, [search])] : []),
+		E('div', { class: 'dx-row dx-list-search' }, [count, ...(current.entries.length > 10 || view.search ? [search] : [])]),
 		entries,
-		E('div', { class: 'dx-row' }, control('Сервер', choices, current.target,
-			target => edit(next => { next.target = target; }), disabled, 'dx-list-target-' + key, 'Выбрать сервер')),
+		E('div', { class: 'dx-row dx-list-add' }, [input, actionButton('Добавить', add, disabled)]),
 		...(current.strict ? [E('p', { class: 'dx-note' }, 'Пока VPN включен, недоступный сервер закрывает доступ по этому списку.')] : []),
 		...ui.errors(action),
 		...(ui.listWarnings.get(key)?.items ?? []).map(warning => E('p', { class: 'dx-note', role: 'status' },
@@ -466,7 +475,7 @@ function listCard(data, ui, list) {
 				if (await confirmDialog({ title: 'Удалить список?', text: original.name,
 					confirm: 'Удалить', danger: true }))
 					save(true);
-			}, disabled, 'dx-retry dx-danger')] : [])
+			}, disabled, 'dx-retry dx-danger dx-list-delete')] : [])
 		])
 	]);
 }
@@ -640,28 +649,16 @@ function serviceTab(data, ui) {
 	window.requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
 	return [
 		section('Сервис', [
-			E('div', { class: 'dx-row dx-inline-actions dx-fill' }, [
+			E('div', { class: 'dx-row dx-service-grid' }, [
 				make('Перезапустить VPN', 'restart', 'VPN перезапущен', 'Перезапускаем…', {
 					title: 'Перезапустить VPN?', text: 'Соединения прервутся на несколько секунд.', confirm: 'Перезапустить'
 				}),
-				make('Обновить базы сайтов', 'geo', 'Обновление баз завершилось', 'Обновляем…'),
 				make('Проверить обновления', 'panel_check', '', 'Проверяем…'),
+				make('Обновить базы сайтов', 'geo', 'Обновление баз завершилось', 'Обновляем…'),
 				make('Обновить пресеты', 'presets_sync', 'Пресеты проверены', 'Проверяем…')
 			]),
 			...ui.errors('restart', 'geo', 'panel_check', 'presets_sync'),
-			...panelUpdate(data.management, ui, disabled),
-			...(data.management.previous ? [
-				E('div', { class: 'dx-row dx-inline-actions' },
-					ui.action('panel_rollback', `Вернуть ${data.management.previous}`, async () => {
-						if (!await confirmDialog({ title: 'Вернуть предыдущую версию?',
-							text: 'Если доступ для поддержки открыт, он закроется.', confirm: 'Вернуть версию' }))
-							return;
-						const result = await ui.run('panel_rollback', { version: data.management.previous }, '');
-						if (result?.state === 'done')
-							window.location.reload();
-					}, disabled, 'Возвращаем…', 'dx-retry')),
-				...ui.errors('panel_rollback')
-			] : [])
+			...panelUpdate(data.management, ui, disabled)
 		]),
 		...(data.support ? [supportCard(data.support, ui)] : []),
 		...(data.xray ? [section('Настройки Xray', [
