@@ -1,12 +1,60 @@
 #!/bin/sh
-# Refresh managed subscriptions and the matching preset catalog once a day.
-[ -x /usr/bin/ucode ] || exit 0
 umask 077
+
+case "${1:-}" in
+	--install|--clear-native)
+		[ -d /etc/crontabs ] || exit 1
+		tab=$(mktemp /tmp/doxfie-crontab.XXXXXX) || exit 1
+		trap 'rm -f "$tab"' EXIT
+		[ -f /etc/crontabs/root ] || touch /etc/crontabs/root || exit 1
+		if [ "$1" = --install ]; then
+			sed '\|^[^#]*[[:space:]]/usr/libexec/doxfie-cron\([[:space:]]--tick\)\?[[:space:]]*$|d' /etc/crontabs/root >"$tab" &&
+				printf '%s\n' \
+					'15 5 * * * [ -f /usr/share/ucode/doxfie/updates.uc ] || /usr/libexec/doxfie-cron' \
+					'* * * * * [ ! -f /usr/share/ucode/doxfie/updates.uc ] || /usr/libexec/doxfie-cron --tick' >>"$tab" || exit 1
+		else
+			awk -v geo="$2" -v owned="$3" '
+				/^[[:space:]]*#/ { print; next }
+				geo == "yes" && /[[:space:]]lua \/usr\/share\/passwall2\/rule_update\.lua log all cron / { next }
+				owned != "-" && /[[:space:]]lua \/usr\/share\/passwall2\/subscribe\.lua start / {
+					for (i = 7; i + 3 <= NF; i++) {
+						if ($i != "/usr/share/passwall2/subscribe.lua" || $(i+1) != "start" || $(i+3) != "cron")
+							continue
+						count = split($(i+2), ids, ",")
+						kept = ""
+						for (n = 1; n <= count; n++)
+							if (ids[n] != owned)
+								kept = (kept == "" ? ids[n] : kept "," ids[n])
+						if (kept == "")
+							next
+						if (kept != $(i+2))
+							$(i+2) = kept
+						break
+					}
+				}
+				{ print }
+			' /etc/crontabs/root >"$tab" || exit 1
+		fi
+		cmp -s "$tab" /etc/crontabs/root || crontab "$tab" || exit 1
+		if [ "$1" = --install ] && [ -x /etc/init.d/cron ]; then
+			/etc/init.d/cron reload >/dev/null 2>&1 || true
+		fi
+		exit 0
+		;;
+	--tick) ;;
+	'') exit 0 ;;
+	*) exit 1 ;;
+esac
+
+[ -x /usr/bin/ucode ] || exit 0
 /usr/bin/ucode -e '
 	import * as app from "doxfie.settings";
+	import * as updates from "doxfie.updates";
 	import { cursor } from "uci";
 	const ctx = cursor();
-	if (!app.subscription_info(ctx).managed || app.state().state == "running")
+	const now = localtime(time());
+	if (now.year < 2025 || app.state().state == "running" || length(ctx.changes("passwall2") ?? {}))
 		exit(0);
-	app.action("daily", {}, ctx, null, [], null);
+	if (length(updates.due(ctx, app.subscription_info(ctx), now)))
+		app.launch("updates_tick", {});
 '

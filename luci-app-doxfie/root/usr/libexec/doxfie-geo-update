@@ -1,0 +1,23 @@
+#!/usr/bin/lua
+
+local api = require("luci.passwall2.api")
+local found = {}
+local success_messages = {}
+for _, name in ipairs({ "geoip", "geosite" }) do
+    success_messages[api.i18n.translatef("%s update success.", name)] = name
+    success_messages[api.i18n.translatef("%s version is the same and does not need to be updated.", name)] = name
+end
+
+-- PassWall2 logs download and verification failures without returning a failing exit status.
+local log = api.log
+function api.log(level, ...)
+    local name = success_messages[(...)]
+    if name then
+        found[name] = true
+    end
+    return log(level, ...)
+end
+
+arg = { "log", "geoip,geosite" }
+dofile("/usr/share/passwall2/rule_update.lua")
+os.exit(found.geoip and found.geosite and 0 or 1)

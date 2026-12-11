@@ -5,7 +5,7 @@ import { cursor } from 'uci';
 import * as settings from 'doxfie.settings';
 
 const config_name = 'passwall2';
-const apply_file = '/var/run/doxfie-route-apply';
+const apply_file = settings.route_apply_file;
 const shared_route = '@shared';
 
 // Regional-indicator pairs are eight UTF-8 bytes, followed by a single country name.
@@ -187,12 +187,7 @@ function auto_used_elsewhere(ctx, profile, auto_id, linked, changes) {
 	return referenced;
 }
 
-function apply_state() {
-	const state = readfile(apply_file);
-	if (state == 'running' && time() - (stat(apply_file)?.mtime ?? 0) > 660)
-		return 'restart_failed';
-	return state ?? 'idle';
-}
+const apply_state = settings.route_apply_state;
 
 function apply_routes(request) {
 	const profile = request.args.profile;

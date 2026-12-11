@@ -423,7 +423,7 @@ function listCard(data, ui, list) {
 		view.input = '';
 		edit(next => { next.name = title.value; next.entries = [...new Set([...next.entries, ...entries])]; });
 	};
-	const search = E('input', { class: 'dx-input', type: 'search', placeholder: 'Поиск по списку',
+	const search = E('input', { class: 'dx-input', type: 'search', placeholder: 'Поиск',
 		'aria-label': 'Поиск по списку', value: view.search });
 	const count = E('span', { class: 'dx-help dx-list-count' });
 	const entries = E('div', { class: 'dx-list-entries' });
@@ -606,6 +606,65 @@ function panelUpdate(management, ui, disabled) {
 	])];
 }
 
+function updateSchedule(sources, ui, disabled) {
+	const items = ui.updateDraft ?? Object.fromEntries(Object.entries(sources).map(([id, source]) =>
+		[id, { enabled: source.enabled, scheduled: source.scheduled }]));
+	const labels = { subscription_refresh: 'Подписка', presets_sync: 'Пресеты', geo: 'Базы сайтов' };
+	const rows = Object.entries(labels).map(([id, label]) => {
+		const item = items[id];
+		const source = sources[id];
+		const time = E('input', { class: 'dx-input', type: 'time', 'aria-label': 'Время обновления: ' + label });
+		const toggle = E('input', { type: 'checkbox', 'aria-label': 'Автообновление: ' + label });
+		const title = E('span', {}, label);
+		time.value = item.scheduled;
+		time.disabled = disabled || !item.enabled;
+		toggle.checked = item.enabled;
+		toggle.disabled = disabled;
+		toggle.addEventListener('change', () => {
+			item.enabled = toggle.checked;
+			time.disabled = !item.enabled;
+			ui.updateDraft = items;
+		});
+		time.addEventListener('change', () => {
+			item.scheduled = time.value;
+			ui.updateDraft = items;
+		});
+		const last = source.last;
+		const outcome = last?.state === 'done' ? 'успешно' : last?.state === 'conflict' ? 'есть несохранённые настройки' : 'ошибка';
+		const hint = !source.ready ? 'Сначала добавь подписку' :
+			source.native ? 'Сейчас по расписанию PassWall2' : '';
+		return E('div', { class: 'dx-row dx-schedule-row' }, [
+			title, time, toggle,
+			E('span', { class: 'dx-help dx-schedule-history' }, [
+				last ? `${last.date} · ${last.automatic ? 'авто' : 'вручную'} · ${outcome}` : 'Попыток пока не было',
+				...(hint ? [E('span', {}, hint)] : [])
+			])
+		]);
+	});
+	const save = ui.action('updates_save', 'Сохранить расписание', async () => {
+		for (const item of Object.values(items)) {
+			if (!item.scheduled) {
+				ui.setError('updates_save', 'Укажи время для каждого обновления.');
+				ui.draw();
+				return;
+			}
+		}
+		const reply = await ui.run('updates_save', { items }, 'Расписание сохранено');
+		if (reply?.state === 'done') {
+			ui.updateDraft = null;
+			ui.draw();
+		}
+	}, disabled, 'Сохраняем…');
+	return section('Автоматические обновления', [
+		...rows,
+		...ui.errors('updates_save'),
+		E('div', { class: 'dx-row dx-schedule-actions' }, [
+			E('span', { class: 'dx-help' }, 'Ежедневно по времени роутера'),
+			save
+		])
+	]);
+}
+
 function serviceTab(data, ui) {
 	const disabled = ui.busy || !L.hasViewPermission();
 	const make = (label, action, message, pending, confirmation) =>
@@ -660,6 +719,7 @@ function serviceTab(data, ui) {
 			...ui.errors('restart', 'geo', 'panel_check', 'presets_sync'),
 			...panelUpdate(data.management, ui, disabled)
 		]),
+		...(data.management.auto_updates ? [updateSchedule(data.management.auto_updates, ui, disabled)] : []),
 		...(data.support ? [supportCard(data.support, ui)] : []),
 		...(data.xray ? [section('Настройки Xray', [
 			switchRow('Заменять целевой адрес соединения', data.xray.override_destination,
@@ -906,8 +966,7 @@ function supportCard(support, ui) {
 		...(support.code ? [
 			E('div', { class: 'dx-row dx-support-key-row' }, [
 				E('span', { class: 'dx-label' }, 'Код для поддержки'),
-				...supportCopy(support.code, ui, readOnly || ui.supportBusy),
-				...(support.mode === 'off' ? [actionButton('Сменить код', () => ui.setSupport('rotate'), disabled, 'dx-retry')] : [])
+				...supportCopy(support.code, ui, readOnly || ui.supportBusy)
 			]),
 			E('p', { class: 'dx-note', 'data-dx-support-registration': '', hidden: support.state === 'pending' ? null : '' },
 				'Отправь публичный ключ в поддержку для регистрации роутера.')
@@ -1649,13 +1708,11 @@ return view.extend({
 		ui.setSupport = async mode => {
 			if (ui.supportBusy)
 				return;
-			const confirmation = {
-				permanent: { title: 'Открыть доступ постоянно?',
-					text: 'Поддержка сможет заходить на роутер в любой момент, пока не выключите доступ.', confirm: 'Открыть доступ' },
-				rotate: { title: 'Сменить код роутера?',
-					text: 'Понадобится снова отправить публичный ключ в поддержку.', confirm: 'Сменить код' }
-			}[mode];
-			if (confirmation && !await confirmDialog(confirmation))
+			if (mode === 'permanent' && !await confirmDialog({
+				title: 'Открыть доступ постоянно?',
+				text: 'Поддержка сможет заходить на роутер в любой момент, пока не выключите доступ.',
+				confirm: 'Открыть доступ'
+			}))
 				return;
 			ui.supportBusy = true;
 			ui.setError('support');

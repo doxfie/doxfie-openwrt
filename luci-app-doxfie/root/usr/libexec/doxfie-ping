@@ -2,6 +2,43 @@
 set -eu
 umask 077
 
+report_probe() {
+  local id="$1" response
+  response=$(/usr/bin/timeout -k 2 12 "$0" "$id" 2>/dev/null) || response=
+  printf '%s %s\n' "$id" "$response" >&3
+}
+
+if [ "${1:-}" = --batch ]; then
+  limit=$2
+  [ "$limit" -ge 1 ] || exit 1
+  shift 2
+  dir=$(mktemp -d /tmp/doxfie-ping-queue.XXXXXX)
+  mkfifo "$dir/results"
+  exec 3<>"$dir/results"
+  rm "$dir/results"
+  rmdir "$dir"
+
+  pending=0
+  next_result() {
+    # Each child writes one short line. A timed read also handles a child killed before reporting.
+    IFS= read -r -t 18 result <&3
+    printf '%s\n' "$result"
+    pending=$((pending - 1))
+  }
+  for node do
+    report_probe "$node" &
+    pending=$((pending + 1))
+    if [ "$pending" -eq "$limit" ]; then
+      next_result
+    fi
+  done
+  while [ "$pending" -gt 0 ]; do
+    next_result
+  done
+  wait
+  exit
+fi
+
 dir=$(mktemp -d /tmp/doxfie-ping.XXXXXX)
 pid=
 cleanup() {

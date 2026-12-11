@@ -3,11 +3,13 @@
 import { access, readfile, writefile, glob, popen, stat, unlink } from 'fs';
 import { cursor } from 'uci';
 import * as geo from 'doxfie.geo';
+import * as updates from 'doxfie.updates';
 
 const conf = 'passwall2';
 const bundled = '/usr/share/doxfie/presets.json';
 const cached = '/etc/doxfie-presets.json';
 const events = '/var/run/doxfie-operation';
+const route_apply_file = '/var/run/doxfie-route-apply';
 const managed_subscription = 'doxfie_subscription';
 const helper = '/usr/libexec/doxfie-worker';
 
@@ -214,6 +216,13 @@ function finish(value) {
 	return system('mv -f /var/run/doxfie-operation.next /var/run/doxfie-operation') == 0;
 }
 
+function route_apply_state() {
+	const result = readfile(route_apply_file);
+	if (result == 'running' && time() - (stat(route_apply_file)?.mtime ?? 0) > 660)
+		return 'restart_failed';
+	return result ?? 'idle';
+}
+
 function worker_alive() {
 	for (let path in glob('/proc/[0-9]*/cmdline')) {
 		if (index(split(readfile(path) ?? '', '\x00'), helper) >= 0)
@@ -223,7 +232,7 @@ function worker_alive() {
 }
 
 function launch(action, payload) {
-	if (state().state == 'running')
+	if (state().state == 'running' || route_apply_state() == 'running')
 		return { state: 'busy' };
 	if (!access(helper))
 		return { state: 'failed' };
@@ -666,6 +675,7 @@ function details(ctx, active, shunt, has_subscription) {
 	return {
 		setup: !has_subscription || (subscription.managed && active?.doxfie_setup == 'pending'),
 		subscription,
+		auto_updates: updates.entries(ctx, subscription),
 		presets: preset_rows(ctx, active, rules),
 		lists: custom_lists(ctx, active, rules),
 		lists_revision: rules_revision(),
@@ -863,6 +873,8 @@ function device_route(ctx, data, nodes, shared) {
 function action(name, data, ctx, active, nodes, shared) {
 	if (type(data) != 'object')
 		return { state: 'invalid' };
+	if (name == 'updates_save')
+		return launch(name, { items: data.items });
 	if (name == 'geo_lookup') {
 		if (type(data.value) != 'string' || length(data.value) > 260 ||
 			type(data.offset) != 'int' || data.offset < 0 || data.offset > 250000 ||
@@ -917,7 +929,7 @@ function action(name, data, ctx, active, nodes, shared) {
 		return launch(name, { url: data.url });
 	}
 	if (index(['subscription_save', 'subscription_refresh', 'checks', 'dns_check', 'geo', 'panel_check', 'panel_cached', 'zapret_install',
-		'restart', 'backup', 'restore', 'reset', 'presets_sync', 'leak_check', 'daily'], name) >= 0)
+		'restart', 'backup', 'restore', 'reset', 'presets_sync', 'leak_check'], name) >= 0)
 		return launch(name, name == 'restore' ? { backup: data.backup } :
 			name == 'subscription_save' ? { receipt: data.receipt } : {});
 	if (!active || length(ctx.changes(conf) ?? {}) ||
@@ -969,7 +981,7 @@ function logs(only_errors) {
 		});
 }
 
-export { hostname, catalog, presets, state, finish, subscription_info, subscription_link, details, update_preset_rule, action, logs, launch, configured_routes };
+export { hostname, catalog, presets, state, finish, route_apply_file, route_apply_state, subscription_info, subscription_link, details, update_preset_rule, action, logs, launch, configured_routes };
 export { is_personal_proxy, proxy_public, proxy_host, proxy_kind, proxy_sni, proxy_node, proxy_references,
 	valid_proxy_auth, save_proxy, delete_proxy, configure_xray };
 

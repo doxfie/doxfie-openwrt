@@ -6,6 +6,7 @@ import { cursor } from 'uci';
 import { addrinfo, SOCK_STREAM } from 'socket';
 import * as settings from 'doxfie.settings';
 import * as geo from 'doxfie.geo';
+import * as updates from 'doxfie.updates';
 
 const conf = 'passwall2';
 const job = '/tmp/doxfie-job';
@@ -617,11 +618,20 @@ function perform(action, data) {
 	}
 	if (action == 'server_ping') {
 		const results = {};
-		for (let id in data.ids ?? []) {
-			if (!match(id ?? '', /^[a-zA-Z0-9_]+$/))
+		const ids = uniq(filter(data.ids ?? [], id => match(id ?? '', /^[a-zA-Z0-9_]+$/)));
+		const free = +(match(readfile('/proc/meminfo') ?? '', /MemAvailable:\s+([0-9]+)/)?.[1] ?? 0);
+		// Each check starts an Xray instance. Leave headroom for the router's active VPN.
+		const limit = free >= 56 * 1024 ? 3 : free >= 28 * 1024 ? 2 : 1;
+		const probes = length(ids) && popen('/usr/libexec/doxfie-ping --batch ' + limit + ' ' + join(' ', ids), 'r');
+		if (!probes)
+			return { state: 'failed' };
+		let line;
+		while ((line = probes.read('line')) != null) {
+			const entry = match(trim(line), /^([a-zA-Z0-9_]+)( (.*))?$/);
+			const id = entry?.[1];
+			if (!id || index(ids, id) < 0 || results[id])
 				continue;
-			const response = trim(run('/usr/bin/timeout -k 2 12 /usr/libexec/doxfie-ping ' + id + ' 2>/dev/null'));
-			const timing = match(response, /^([0-9]{3}) ([0-9]{3}) ([0-9]+(\.[0-9]+)?)$/);
+			const timing = match(entry[3] ?? '', /^([0-9]{3}) ([0-9]{3}) ([0-9]+(\.[0-9]+)?)$/);
 			let result = { state: 'unavailable' };
 			if (timing) {
 				const code = +timing[2];
@@ -633,6 +643,9 @@ function perform(action, data) {
 			results[id] = result;
 			settings.finish({ state: 'running', action, results });
 		}
+		probes.close();
+		for (let id in ids)
+			results[id] ??= { state: 'unavailable' };
 		return { state: 'done', results };
 	}
 	if (action == 'checks')
@@ -642,13 +655,14 @@ function perform(action, data) {
 	if (action == 'geo') {
 		if (!access('/usr/share/passwall2/rule_update.lua'))
 			return { state: 'failed' };
-		return { state: system('/usr/bin/timeout 180 /usr/bin/lua /usr/share/passwall2/rule_update.lua log geoip,geosite >/dev/null 2>&1') == 0 ?
+		if (length(cursor().changes(conf) ?? {}))
+			return { state: 'conflict' };
+		return { state: system('/usr/bin/timeout -k 2 180 /usr/bin/lua /usr/libexec/doxfie-geo-update >/dev/null 2>&1') == 0 ?
 			'done' : 'failed' };
 	}
-	if (action == 'daily') {
-		const result = subscription('subscription_refresh', {});
-		const update = sync_presets();
-		return { state: result.state, presets: update.state };
+	if (action == 'updates_save') {
+		const ctx = cursor();
+		return updates.save(ctx, data.items, settings.subscription_info(ctx));
 	}
 	if (action == 'leak_check') {
 		const active = profile(cursor());
@@ -692,6 +706,29 @@ function perform(action, data) {
 	return { state: 'invalid' };
 }
 
+function track_update(action, data, tick) {
+	const started = time();
+	let result;
+	try {
+		result = perform(action, data);
+	} catch {
+		result = { state: 'failed' };
+	}
+	if (!updates.record(action, result.state, started, tick))
+		system("logger -t doxfie 'Could not save update status'");
+	return result;
+}
+
+function scheduled_updates() {
+	const ctx = cursor();
+	if (settings.route_apply_state() == 'running' || length(ctx.changes(conf) ?? {}))
+		return { state: 'busy' };
+	const tick = time();
+	for (let source in updates.due(ctx, settings.subscription_info(ctx), localtime(tick)))
+		track_update(source, {}, tick);
+	return { state: 'done' };
+}
+
 if (ARGV[0] == '--upgrade')
 	exit(apply_catalog(settings.presets(), false).state == 'done' ? 0 : 1);
 
@@ -699,7 +736,12 @@ const data = read_json(job + '/job');
 let result;
 if (data?.action) {
 	try {
-		result = perform(data.action, data);
+		if (data.action == 'updates_tick')
+			result = scheduled_updates();
+		else if (index(updates.actions, data.action) >= 0)
+			result = track_update(data.action, data, null);
+		else
+			result = perform(data.action, data);
 	} catch {
 		result = { state: 'failed' };
 	}

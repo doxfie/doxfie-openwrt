@@ -159,7 +159,16 @@
 /* Buttons share the full row width; they wrap to new lines on narrow screens. */
 .dx .dx-fill > button { flex: 1 1 0; white-space: nowrap; }
 .dx .dx-service-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 8px; align-items: stretch; }
-.dx .dx-service-grid > button { min-width: 0; padding-block: 4px; white-space: normal; }
+.dx .dx-service-grid > button { min-width: 0; padding-block: 4px; white-space: nowrap; }
+@media (max-width: 480px) {
+	.dx .dx-service-grid { grid-template-columns: minmax(0, 1fr); }
+}
+.dx .dx-schedule-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 10px; }
+.dx .dx-schedule-row input[type='time'] { width: 7em; height: 34px; min-height: 34px; box-sizing: border-box; padding: 0 6px; font-size: 14px; }
+.dx .dx-schedule-row input[type='time']:disabled { opacity: .6; }
+.dx-schedule-history { grid-column: 1 / -1; }
+.dx-schedule-history > span { display: block; }
+.dx .dx-schedule-actions { flex-wrap: wrap; justify-content: space-between; gap: 8px; }
 .dx .dx-stacked { align-items: stretch; flex-direction: column; gap: 4px; }
 .dx .dx-input, .dx .dx-file { min-width: 0; max-width: 100%; color: var(--text); }
 .dx .dx-input { flex: 1; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); font: inherit; }
@@ -171,16 +180,18 @@
 .dx .dx-sub-copied { color: var(--ok); }
 .dx-sub-copied::before { mask-image: url('check.svg'); }
 .dx-sub-copy-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.dx .dx-support-header, .dx .dx-support-key-row { flex-wrap: wrap; gap: 8px; }
+.dx .dx-support-header { flex-wrap: wrap; gap: 8px; }
+.dx .dx-support-key-row { gap: 8px; }
+.dx-support-key-row .dx-label { overflow-wrap: normal; }
 .dx-support-state, .dx-support-actions { display: flex; align-items: center; gap: 8px; }
 .dx-support-state { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .dx-support-actions { margin-inline-start: auto; }
 .dx-support-timer { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dx .dx-support-close { flex: none; min-height: 32px; border: 1px solid var(--line); background: transparent; }
 .dx .dx-support-close:disabled { cursor: default; }
-.dx .dx-support-copy.dx-retry { display: inline-flex; align-items: stretch; min-height: 28px; padding: 0; border: 1px solid var(--line); overflow: hidden; font-family: ui-monospace, Consolas, monospace; }
+.dx .dx-support-copy.dx-retry { display: inline-flex; flex: none; align-items: stretch; width: max-content; min-height: 28px; padding: 0; border: 1px solid var(--line); }
 .dx .dx-support-copy code { align-self: center; display: block; margin: 0; padding: 0 6px 0 8px; color: inherit; background: transparent; font: 13px/16px ui-monospace, Consolas, monospace; white-space: nowrap; }
-.dx-support-copy-icon { display: grid; flex: 0 0 25px; place-items: center; border-inline-start: 1px solid #c2c2cb; }
+.dx-support-copy-icon { display: grid; flex: none; width: 28px; box-sizing: border-box; place-items: center; border-inline-start: 1px solid #c2c2cb; }
 .dx-support-copy-icon img { display: block; width: 14px; height: 14px; }
 @media (prefers-color-scheme: dark) {
 	.dx-support-copy-icon { border-inline-start-color: #59595f; }
@@ -296,17 +307,18 @@
 .dx .dx-list-head label { color: var(--muted); font-size: 12px; }
 .dx .dx-list-head :is(.dx-input, .dx-route-select) { width: 100%; height: 34px; padding: 0 9px; box-sizing: border-box; font: inherit; line-height: normal; }
 .dx .dx-list-head .dx-route-select { padding-block-end: 2px; }
-.dx .dx-list-search { justify-content: space-between; min-height: 49px; }
-.dx .dx-list-search .dx-input { flex: 0 1 220px; width: min(58%, 220px); height: 34px; }
-.dx-list-count { font-variant-numeric: tabular-nums; }
+.dx .dx-list-search { justify-content: space-between; min-height: 38px; padding-block: 4px; }
+.dx .dx-list-search input.dx-input { flex: none; width: min(45%, 160px); height: 30px; min-height: 30px; box-sizing: border-box; padding: 0 8px; font-size: 13px; }
+.dx .dx-list-search input::placeholder { font-size: 13px; }
+.dx-list-count { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dx .dx-list-entries:not(:empty) { display: flex; flex-wrap: wrap; gap: 4px; border-block: 1px solid var(--line); padding: 8px 18px; }
-.dx-list-tag { display: inline-flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; padding-inline-start: 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--row-hover); font-size: 13px; }
+.dx-list-tag { display: grid; flex: none; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px; box-sizing: border-box; width: max-content; max-width: 100%; padding-inline-start: 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--row-hover); font-size: 13px; }
 .dx-list-tag-value { min-width: 0; overflow-wrap: anywhere; }
 .dx-list-tag-value > span { font: inherit; vertical-align: baseline; color: var(--muted); }
 .dx-list-tag-value > [data-kind='geosite'] { color: var(--accent); }
 .dx-list-tag-value > [data-kind='geoip'] { color: var(--ok); }
 .dx-list-tag-value > [data-kind='full'] { text-decoration: underline dotted; }
-.dx .dx-list-tag-remove { display: grid; flex: 0 0 22px; min-height: 24px; padding: 0; place-items: center; border: 0; border-radius: 5px; background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
+.dx .dx-list-tag-remove { display: grid; width: 22px; min-height: 24px; padding: 0; place-items: center; border: 0; border-radius: 5px; background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
 .dx .dx-list-tag-remove:hover:not(:disabled), .dx .dx-list-tag-remove:focus-visible { background: var(--danger-bg); color: var(--error); }
 .dx .dx-list-tag-remove:disabled { opacity: .65; cursor: default; }
 .dx .dx-list-add { align-items: start; }
@@ -318,5 +330,5 @@
 	.dx-list-tag { padding-inline-start: 5px; font-size: 12px; }
 }
 @media (pointer: coarse) {
-	.dx .dx-list-tag-remove { flex-basis: 23px; min-height: 28px; }
+	.dx .dx-list-tag-remove { width: 23px; min-height: 28px; }
 }
