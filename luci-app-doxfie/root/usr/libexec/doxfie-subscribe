@@ -19,7 +19,12 @@ end
 
 if data.action == "preview" then
 	if type(data.url) ~= "string" or not data.url:match("^https://sub%.doxfie%.top/[%w_/%-]+$") then os.exit(1) end
-	local fd = assert(io.popen("curl --disable --silent --fail --proto '=https' --connect-timeout 5 --max-time 15 --max-filesize 1048576 --user-agent v2rayN -o " .. input .. ".partial --config - && mv -f " .. input .. ".partial " .. input, "w"))
+	local hwid_headers = input .. ".hwid"
+	fs.unlink(input)
+	-- curl writes these response headers even when --fail rejects the HTTP status.
+	local fd = assert(io.popen("curl --disable --silent --fail --proto '=https' --connect-timeout 5 --max-time 15 --max-filesize 1048576 --user-agent v2rayN" ..
+		" --write-out '%header{x-hwid-max-devices-reached}\n%header{x-hwid-limit}\n'" ..
+		" -o " .. input .. ".partial --config - > " .. hwid_headers .. " && mv -f " .. input .. ".partial " .. input, "w"))
 	fd:write('url = "', data.url, '"\n')
 	header(fd, "x-device-os", "OpenWrt")
 	local release = read("/etc/openwrt_release")
@@ -41,6 +46,13 @@ if data.action == "preview" then
 	end
 	header(fd, "x-hwid", identity)
 	fd:close()
+
+	for value in (read(hwid_headers) or ""):gmatch("[^\r\n]+") do
+		if api.trim(value):lower() == "true" then
+			io.write(api.jsonc.stringify({state = "subscription_device_limit"}))
+			return
+		end
+	end
 
 	local content = read(input)
 	if not content or #content > 1048576 then os.exit(1) end

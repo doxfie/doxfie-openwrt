@@ -80,7 +80,19 @@ FREE=$((free_kb / 1024))
 existing=0
 if apk info -e luci-app-passwall2 >/dev/null 2>&1; then existing=1; fi
 for pkg in luci-app-passwall luci-app-openclash podkop luci-app-podkop luci-app-ssr-plus; do
-  if apk info -e "$pkg" >/dev/null 2>&1; then die "установлен конфликтующий пакет $pkg"; fi
+  if apk info -e "$pkg" >/dev/null 2>&1; then
+    case "$pkg" in
+      podkop|luci-app-podkop)
+        echo "Остановите Podkop, чтобы он восстановил DNS dnsmasq: /etc/init.d/podkop stop" >&2
+        remove=
+        for component in luci-app-podkop podkop sing-box; do
+          if apk info -e "$component" >/dev/null 2>&1; then remove="$remove $component"; fi
+        done
+        printf 'Удалите установленные пакеты Podkop и sing-box: apk del%s\n' "$remove" >&2
+        ;;
+    esac
+    die "установлен конфликтующий пакет $pkg"
+  fi
 done
 if [ "$existing" = 1 ] || [ -s /etc/config/passwall2 ]; then
   [ "$existing" = 1 ] && [ "$(uci -q get passwall2.rulenode)" = nodes ] &&
@@ -90,12 +102,24 @@ fi
 for conf in passwall2 dhcp network system https-dns-proxy; do
   [ -z "$(uci -q changes "$conf")" ] || die "сначала сохраните изменения $conf в LuCI"
 done
-if [ "$existing" = 1 ]; then NEED=5; else NEED=80; fi
-[ "$FREE" -ge "$NEED" ] || die "свободно $FREE МиБ, требуется $NEED МиБ"
+if [ "$existing" = 1 ]; then
+  NEED=5
+else
+  # WR3000S used ~24 MiB on compressed flash after setup. Allow for package
+  # growth. On OpenWrt 25.12.4 x86/64, the same packages use ~65 MiB on ext4.
+  case "$(awk -v path="$mountpoint" '$2 == path { print $3; exit }' /proc/mounts)" in
+    ubifs|jffs2) NEED=35 ;;
+    *) NEED=72 ;;
+  esac
+fi
+[ "$FREE" -ge "$NEED" ] || die "в $mountpoint свободно $FREE МиБ, требуется $NEED МиБ"
+# APK indexes, the downloaded panel and DNS backup live on tmpfs.
+tmp_kb=$(df -Pk /tmp | awk 'NR==2 {print $4}')
+[ "${tmp_kb:-0}" -ge 8192 ] || die "в /tmp требуется не менее 8 МиБ свободного места"
 echo "OpenWrt $DISTRIB_RELEASE ($DISTRIB_ARCH), свободно $FREE МиБ"
 oldmask=$(umask)
 umask 077
-tmp=$(mktemp -d)
+tmp=$(mktemp -d /tmp/doxfie-install.XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 manifest=https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/latest.json
 wget -T 15 -O "$tmp/latest" "$manifest" || die "не скачался манифест"

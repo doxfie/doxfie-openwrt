@@ -1,19 +1,39 @@
 #!/bin/sh
 umask 077
 
+service=/etc/init.d/doxfie-schedule
+
+remove_legacy_jobs() {
+	[ -f /etc/crontabs/root ] || return 0
+	tab=$(mktemp /tmp/doxfie-crontab.XXXXXX) || return 1
+	trap 'rm -f "$tab"' EXIT
+	sed '\|^[^#]*[[:space:]]/usr/libexec/doxfie-cron\([[:space:]]--tick\)\?[[:space:]]*$|d' \
+		/etc/crontabs/root >"$tab" || return 1
+	cmp -s "$tab" /etc/crontabs/root || crontab "$tab"
+}
+
 case "${1:-}" in
-	--install|--clear-native)
+	--install)
+		remove_legacy_jobs && "$service" enable || exit 1
+		if "$service" running; then
+			"$service" restart
+		else
+			"$service" start
+		fi
+		exit $?
+		;;
+	--remove)
+		"$service" stop >/dev/null 2>&1
+		"$service" disable || exit 1
+		remove_legacy_jobs
+		exit $?
+		;;
+	--clear-native)
 		[ -d /etc/crontabs ] || exit 1
 		tab=$(mktemp /tmp/doxfie-crontab.XXXXXX) || exit 1
 		trap 'rm -f "$tab"' EXIT
 		[ -f /etc/crontabs/root ] || touch /etc/crontabs/root || exit 1
-		if [ "$1" = --install ]; then
-			sed '\|^[^#]*[[:space:]]/usr/libexec/doxfie-cron\([[:space:]]--tick\)\?[[:space:]]*$|d' /etc/crontabs/root >"$tab" &&
-				printf '%s\n' \
-					'15 5 * * * [ -f /usr/share/ucode/doxfie/updates.uc ] || /usr/libexec/doxfie-cron' \
-					'* * * * * [ ! -f /usr/share/ucode/doxfie/updates.uc ] || /usr/libexec/doxfie-cron --tick' >>"$tab" || exit 1
-		else
-			awk -v geo="$2" -v owned="$3" '
+		awk -v geo="$2" -v owned="$3" '
 				/^[[:space:]]*#/ { print; next }
 				geo == "yes" && /[[:space:]]lua \/usr\/share\/passwall2\/rule_update\.lua log all cron / { next }
 				owned != "-" && /[[:space:]]lua \/usr\/share\/passwall2\/subscribe\.lua start / {
@@ -33,12 +53,22 @@ case "${1:-}" in
 					}
 				}
 				{ print }
-			' /etc/crontabs/root >"$tab" || exit 1
-		fi
+		' /etc/crontabs/root >"$tab" || exit 1
 		cmp -s "$tab" /etc/crontabs/root || crontab "$tab" || exit 1
-		if [ "$1" = --install ] && [ -x /etc/init.d/cron ]; then
-			/etc/init.d/cron reload >/dev/null 2>&1 || true
-		fi
+		exit 0
+		;;
+	--loop)
+		delay=
+		trap '[ -z "$delay" ] || kill "$delay" 2>/dev/null; exit 0' TERM INT
+		# Check now, then at the start of each minute. A missing init script
+		# also stops the old process after downgrading to a cron-based build.
+		while [ -x "$service" ]; do
+			"$0" --tick >/dev/null 2>&1 || logger -t doxfie -p daemon.err 'Не удалось проверить расписание обновлений'
+			sleep "$((60 - $(date +%s) % 60))" &
+			delay=$!
+			wait "$delay"
+			delay=
+		done
 		exit 0
 		;;
 	--tick) ;;
@@ -55,6 +85,7 @@ esac
 	const now = localtime(time());
 	if (now.year < 2025 || app.state().state == "running" || length(ctx.changes("passwall2") ?? {}))
 		exit(0);
-	if (length(updates.due(ctx, app.subscription_info(ctx), now)))
-		app.launch("updates_tick", {});
+	if (length(updates.due(ctx, app.subscription_info(ctx), now)) &&
+		app.launch("updates_tick", {}).state == "failed")
+		exit(1);
 '

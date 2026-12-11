@@ -18,7 +18,7 @@ cp -R "$source/htdocs/." "$stage/package/www/"
 find "$stage/package" -type d -exec chmod 755 {} +
 find "$stage/package" -type f -exec chmod 644 {} +
 chmod 755 "$stage/package/usr/libexec/"doxfie-* "$stage/package/etc/uci-defaults/91-doxfie"
-chmod 755 "$stage/package/etc/init.d/doxfie-support"
+chmod 755 "$stage/package/etc/init.d/doxfie-support" "$stage/package/etc/init.d/doxfie-schedule"
 
 version=$(sed -n 's/^PKG_VERSION:=//p' "$source/Makefile" | tr -d '\r')
 release=$(sed -n 's/^PKG_RELEASE:=//p' "$source/Makefile" | tr -d '\r')
@@ -49,6 +49,11 @@ if /etc/init.d/doxfie-support enabled; then
 	/etc/init.d/doxfie-support restart
 fi
 POST
+cat >"$stage/pre-deinstall" <<'PRE'
+#!/bin/sh
+[ -z "${IPKG_INSTROOT:-}" ] || exit 0
+/usr/libexec/doxfie-cron --remove
+PRE
 if [ -n "${DOXFIE_APK_SIGNING_KEY:-}" ]; then
 	set -- --sign-key "$DOXFIE_APK_SIGNING_KEY"
 else
@@ -56,7 +61,8 @@ else
 fi
 set -- "$apk" mkpkg --info "name:$name" --info "version:$version-r$release" \
 	--info 'arch:noarch' --info "depends:$deps" --info 'description:Doxfie for OpenWrt' \
-	--script "post-upgrade:$stage/post-upgrade" --script "post-install:$stage/post-install" --files "$stage/package" --output "$output/$bundle" "$@"
+	--script "post-upgrade:$stage/post-upgrade" --script "post-install:$stage/post-install" \
+	--script "pre-deinstall:$stage/pre-deinstall" --files "$stage/package" --output "$output/$bundle" "$@"
 if [ "$(id -u)" = 0 ]; then
 	chown -R 0:0 "$stage/package"
 	"$@"

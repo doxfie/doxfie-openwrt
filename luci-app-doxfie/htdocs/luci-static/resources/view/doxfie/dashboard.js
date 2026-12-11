@@ -44,8 +44,9 @@ const operationMessages = {
 	list_restored: 'PassWall2 не запустился. Предыдущий список восстановлен.',
 	invalid_url: 'Нужна ссылка подписки https://sub.doxfie.top/…',
 	subscription_failed: 'Подписка не открылась или в ней нет серверов DoxfieVPN',
+	subscription_device_limit: 'Достигнут лимит устройств. Освободите одно место в подписке и попробуйте снова',
 	preview_expired: 'Срок проверки ссылки истек. Проверь ее еще раз',
-	choose_shared: 'Сначала выбери и сохрани общий сервер на вкладке «Серверы»',
+	choose_shared: 'Сначала выбери и сохрани сервер по умолчанию на вкладке «Серверы»',
 	protection_failed: 'Защиту не удалось применить. Проверь firewall4 и dnsmasq-full',
 	restart_failed: 'Настройки сохранены. Проверь перезапуск PassWall2',
 	invalid_backup: 'Файл не похож на резервную копию PassWall2',
@@ -153,7 +154,7 @@ function switchRow(label, enabled, onChange, disabled, id, pending = false) {
 
 function siteChoices(data, sharedAvailable) {
 	return [
-		...(sharedAvailable ? [[sharedRoute, 'Общий сервер']] : []),
+		...(sharedAvailable ? [[sharedRoute, defaultServerLabel]] : []),
 		...data.nodes.map(node => [node.id, bridgeName(node)]),
 		...(data.proxies ?? []).map(proxy => [proxy.id, proxy.name + ' · ' + proxyTypeName[proxy.kind]])
 	];
@@ -248,19 +249,24 @@ function openSubscription(data, ui) {
 		rows.push(E('div', { class: 'dx-row dx-inline-actions' }, buttons));
 	rows.push(...ui.errors('subscription_refresh'));
 	if (ui.subscriptionEditing)
-		rows.push(...subscriptionEditor(ui, false));
+		rows.push(...subscriptionEditor(ui));
 	return section('Подписка', rows);
 }
 
-function subscriptionEditor(ui, wizard) {
+function subscriptionInput(ui) {
 	const input = E('input', {
 		class: 'dx-input', type: 'url', id: 'dx-sub-url',
 		placeholder: 'https://sub.doxfie.top/…', autocomplete: 'off', spellcheck: 'false'
 	});
 	input.value = ui.subscriptionUrl;
 	input.disabled = ui.busy;
+	input.addEventListener('input', () => { ui.subscriptionUrl = input.value; });
+	return input;
+}
+
+function subscriptionEditor(ui) {
+	const input = subscriptionInput(ui);
 	input.addEventListener('input', () => {
-		ui.subscriptionUrl = input.value;
 		if (ui.preview) {
 			ui.preview = null;
 			previewRows.hidden = true;
@@ -272,13 +278,12 @@ function subscriptionEditor(ui, wizard) {
 		previewRows.append(row('Найдено серверов', String(ui.preview.count)));
 		for (const name of ui.preview.nodes)
 			previewRows.append(row(bridgeName({ name }), '', bridgeFlag({ name })));
-		previewRows.append(E('div', { class: 'dx-row' }, [ui.action('subscription_save', wizard ? 'Далее' : 'Сохранить подписку',
-			() => ui.saveSubscription(wizard), ui.busy, 'Сохраняем…', 'dx-apply')]));
+		previewRows.append(E('div', { class: 'dx-row' }, [ui.action('subscription_save', 'Сохранить подписку',
+			ui.saveSubscription, ui.busy, 'Сохраняем…', 'dx-apply')]));
 	}
 	return [
 		E('div', { class: 'dx-row dx-stacked' }, [
-			E('label', { for: 'dx-sub-url' }, 'Ссылка подписки'), input,
-			E('span', { class: 'dx-help' }, 'Роутер занимает одно устройство в подписке.')
+			E('label', { for: 'dx-sub-url' }, 'Ссылка подписки'), input
 		]),
 		E('div', { class: 'dx-row' }, [
 			ui.action('subscription_preview', 'Проверить ссылку', ui.previewSubscription, ui.busy, 'Проверяем…')
@@ -286,6 +291,28 @@ function subscriptionEditor(ui, wizard) {
 		...ui.errors('subscription_preview'),
 		previewRows, ...ui.errors('subscription_save')
 	];
+}
+
+function wizardSubscription(ui) {
+	const input = subscriptionInput(ui);
+	input.setAttribute('aria-describedby', 'dx-wizard-sub-hint');
+	const next = ui.action('subscription_save', 'Далее', ui.connectSubscription, ui.busy, 'Подключаем…', 'dx-apply');
+	next.disabled = ui.busy || !ui.subscriptionUrl.trim();
+	input.addEventListener('input', () => { next.disabled = !input.value.trim(); });
+	input.addEventListener('keydown', event => {
+		if (event.key === 'Enter' && !event.isComposing) {
+			event.preventDefault();
+			if (!next.disabled)
+				next.click();
+		}
+	});
+	const error = ui.errorMessage('subscription_save');
+	return E('section', { class: 'dx-card dx-wizard-field', 'aria-labelledby': 'dx-wizard-sub-label' }, [
+		E('label', { id: 'dx-wizard-sub-label', for: 'dx-sub-url' }, 'Ссылка подписки'),
+		E('p', { class: 'dx-help', id: 'dx-wizard-sub-hint' }, 'Скопируйте ссылку на подписку и вставьте её в поле ниже.'),
+		E('div', { class: 'dx-wizard-sub-entry' }, [input, next]),
+		...(error ? [E('div', { class: 'dx-action-error dx-help', role: 'alert' }, error)] : [])
+	]);
 }
 
 function presetProtectionAvailable(preset) {
@@ -310,12 +337,25 @@ function presetRows(data, ui, wizard) {
 		const current = data.management.presets.find(entry => entry.id === preset.id);
 		const id = preset.id;
 		const presetDisabled = disabled || !current.owned;
-		const [label, toggle] = checkbox(current.name, preset.enabled, enabled => ui.editConfig(config => {
-			const entry = config.presets.find(row => row.id === id);
-			entry.enabled = enabled;
-			if (enabled && !entry.target)
-				entry.target = entry.strict ? '' : (wizard || data.shunt?.shared?.ready ? sharedRoute : '');
-		}, wizard), presetDisabled || (current.required && (wizard || current.enabled)), 'dx-p-' + id);
+		const [label, toggle] = checkbox(current.name, preset.enabled, async enabled => {
+			if (id === 'github' && !enabled) {
+				toggle.checked = true;
+				if (!await confirmDialog({
+					title: 'Выключить GitHub и обновления роутера?',
+					text: 'Обновления админки и пакетов скачиваются с GitHub. Если у провайдера GitHub медленный или недоступен, обновления перестанут скачиваться. Выключить?',
+					confirm: 'Выключить', danger: true
+				}) || ui.busy)
+					return;
+			}
+			ui.editConfig(config => {
+				const entry = config.presets.find(row => row.id === id);
+				entry.enabled = enabled;
+				if (enabled && !entry.target)
+					entry.target = entry.strict ? (wizard ? (config.defaultServer ?? wizardSharedChoice(data)).target : '') :
+						(wizard || data.shunt?.shared?.ready ? sharedRoute : '');
+			}, wizard);
+		}, presetDisabled, 'dx-p-' + id);
+		const invalid = ui.invalidPresets?.has(id);
 		const controls = [toggle, label];
 		if (preset.enabled) {
 			const blocked = preset.strict && preset.target === '_blackhole';
@@ -324,13 +364,16 @@ function presetRows(data, ui, wizard) {
 				values.unshift([preset.target, preset.target === '_direct' ? 'Напрямую' : 'По умолчанию']);
 			if (blocked)
 				values.unshift(['_blackhole', 'Доступ закрыт']);
-			const [serverLabel, select] = control('Сервер для ' + current.name, values, preset.target,
+			const selected = values.some(([value]) => value === preset.target) ? preset.target : '';
+			const [serverLabel, select] = control('Сервер для ' + current.name, values, selected,
 				target => ui.editConfig(config => { config.presets.find(row => row.id === id).target = target; }, wizard),
 				presetDisabled, 'dx-p-target-' + id, 'Выбрать сервер');
 			select.setAttribute('aria-label', serverLabel.textContent);
 			select.title = (blocked ? 'Доступ закрыт. Выбери сервер.' : select.selectedOptions[0]?.textContent) ||
 				serverLabel.textContent;
 			select.classList.toggle('dx-preset-blocked', blocked);
+			if (invalid)
+				select.setAttribute('aria-invalid', 'true');
 			controls.push(select);
 		}
 		rows.push(E('div', { class: 'dx-row dx-preset-row' }, controls));
@@ -342,7 +385,7 @@ function presetRows(data, ui, wizard) {
 					const entry = config.presets.find(row => row.id === id);
 					entry.strict = strict;
 					if (strict && entry.target === sharedRoute)
-						entry.target = '';
+						entry.target = wizard ? (config.defaultServer ?? wizardSharedChoice(data)).target : '';
 					if (!strict && entry.target === '_blackhole')
 						entry.target = wizard || data.shunt?.shared?.ready ? sharedRoute : '';
 				}, wizard), presetDisabled, 'dx-p-strict-' + id)));
@@ -832,6 +875,7 @@ const countries = {
 const passwall = L.url('admin', 'services', 'passwall2');
 const assets = L.resource('doxfie');
 const sharedRoute = '@shared';
+const defaultServerLabel = 'Сервер по умолчанию';
 
 function section(title, rows, action) {
 	return E('section', { class: 'dx-section' }, [
@@ -1081,12 +1125,12 @@ function sharedServer(shared, nodes, busy, onChange) {
 			select
 		]),
 		E('p', { class: 'dx-note' }, fallbacks.length ?
-			'Используется правилами с маршрутом «Общий сервер».' :
+			'Его используют правила, где выбран «Сервер по умолчанию».' :
 			'Для Авто нужны два подходящих сервера в одной группе подписки.')
 	];
 	if (shared.mode === 'auto' || fallbacks.length)
 		rows.push(E('div', { class: 'dx-row' }, [switchMode]));
-	return section('Общий сервер', rows);
+	return section(defaultServerLabel, rows);
 }
 
 function parseProxyUrl(value) {
@@ -1343,27 +1387,77 @@ function fetchOverview() {
 	return overview().then(data => typeof data?.configured === 'boolean' ? data : null, () => null);
 }
 
+function wizardSharedChoice(data) {
+	const shared = data.shunt?.shared;
+	const node = data.nodes.find(node => node.id === shared?.target);
+	if (node && (shared.mode === 'manual' ||
+		(shared.mode === 'auto' && shared.auto_fallbacks.includes(node.id))))
+		return { mode: shared.mode, target: node.id };
+	return { mode: 'manual', target: data.nodes[0]?.id ?? '' };
+}
+
+function wizardDefaultServer(data, ui) {
+	const fallbacks = data.shunt?.shared?.auto_fallbacks ?? [];
+	const choice = ui.configDraft?.defaultServer ?? wizardSharedChoice(data);
+	const auto = '@auto';
+	const options = [
+		...(fallbacks.length ? [[auto, 'Авто']] : []),
+		...data.nodes.map(node => [node.id, bridgeName(node)])
+	];
+	const fallback = data.shunt?.shared?.target;
+	const [label, select] = control(defaultServerLabel, options, choice.mode === 'auto' ? auto : choice.target, target => {
+		ui.editConfig(config => {
+			config.defaultServer = target === auto ?
+				{ mode: 'auto', target: fallbacks.includes(fallback) ? fallback : fallbacks[0] } :
+				{ mode: 'manual', target };
+		}, true);
+		document.getElementById('dx-wizard-default-server')?.focus({ preventScroll: true });
+	}, ui.busy || !options.length, 'dx-wizard-default-server', 'Выбрать сервер');
+	select.setAttribute('aria-describedby', 'dx-wizard-default-server-help');
+	return E('section', { class: 'dx-card' }, [
+		E('div', { class: 'dx-row' }, [label, select]),
+		E('p', { class: 'dx-note', id: 'dx-wizard-default-server-help' }, 'Через этот сервер подключаются сайты и сервисы с настройкой «Сервер по умолчанию».' +
+			(choice.mode === 'auto' ? ' В режиме «Авто» VPN выбирает доступный сервер с наименьшей задержкой.' : ''))
+	]);
+}
+
+const wizardStorageKey = 'doxfie.setup.draft';
+
+function wizardRevision(data) {
+	return JSON.stringify([
+		data.shunt?.id, data.shunt?.shared?.revision, data.management.lists_revision,
+		data.nodes.map(node => node.id), (data.proxies ?? []).map(proxy => proxy.id),
+		data.management.presets.map(({ id, raw, linked, strict, owned, name, default: enabled, strict_default }) =>
+			[id, raw, linked, strict, owned, name, enabled, strict_default])
+	]);
+}
+
 function setupScreen(data, ui) {
-	const step = ui.wizardDone ? 3 : data.management.subscription.managed ? 2 : 1;
+	const step = ui.wizardStep();
 	const heading = E('h1', { class: 'dx-wizard-title' }, ['Настройка DoxfieVPN']);
 	const progress = E('ol', { class: 'dx-steps', 'aria-label': 'Этапы настройки' },
 		['Подписка', 'Что через VPN', 'Проверка'].map((label, index) =>
-			E('li', { 'aria-current': step === index + 1 ? 'step' : 'false' }, [label])));
+			E('li', { 'aria-current': step === index + 1 ? 'step' : 'false', class: step > index + 1 ? 'dx-step-complete' : '' },
+				[step > index + 1 ? E('span', { class: 'dx-step-check', 'aria-hidden': 'true' }) : '', label])));
+	const header = E('div', { class: 'dx-wizard-header' }, [heading, progress]);
 	if (!L.hasViewPermission())
-		return [heading, progress, section('Первая настройка', [row('Требуется доступ на изменение', '')])];
+		return [header, section('Первая настройка', [row('Требуется доступ на изменение', '')])];
 	if (step === 1)
-		return [heading, progress, section('Подписка', subscriptionEditor(ui, true))];
+		return [header, wizardSubscription(ui)];
 	if (step === 2) {
 		const finish = ui.action('rules', 'Применить и проверить', () => ui.applyConfiguration(true),
 			ui.busy, 'Применяем…', 'dx-apply');
-		return [heading, progress, section('Что пускать через VPN', presetRows(data, ui, true)),
-			E('div', { class: 'dx-inline-actions' }, [finish]),
+		return [header, wizardDefaultServer(data, ui), section('Сайты и сервисы', [
+			E('p', { class: 'dx-row dx-help dx-wizard-sites-intro' }, 'Отметьте, что должно работать через VPN.'),
+			...presetRows(data, ui, true)
+		]),
+			E('div', { class: 'dx-inline-actions dx-wizard-next' }, [finish]),
 			...ui.errors('rules')];
 	}
-	return [heading, progress, section('Проверка сервисов с роутера', [
+	return [header, section('Проверка сервисов с роутера', [
 		...checkedServices(ui.services), ...ui.errors('wizard_checks')
 	], ui.pending('wizard_checks') ? E('span', { role: 'status' }, 'Проверяем…') : null),
-		E('div', { class: 'dx-inline-actions' }, [actionButton('Готово', () => {
+		E('div', { class: 'dx-inline-actions dx-wizard-next' }, [actionButton('Готово', () => {
 			ui.wizardDone = false;
 			ui.draw();
 		}, ui.busy, 'dx-apply')])];
@@ -1406,6 +1500,18 @@ return view.extend({
 		const toast = E('div', { class: 'dx-toast', role: 'status', 'aria-atomic': 'true' });
 		const ui = { busy: false, subscriptionUrl: '', subscriptionEditing: false, proxyResults: new Map(), listDrafts: new Map(), listView: new Map(), listWarnings: new Map(),
 			geoInput: '', draw: () => draw() };
+		ui.wizardStep = () => ui.wizardDone ? 3 : data.management.subscription.managed ? 2 : 1;
+		const storeWizard = () => {
+			try {
+				if (!data?.management?.setup || ui.wizardDone)
+					sessionStorage.removeItem(wizardStorageKey);
+				else
+					sessionStorage.setItem(wizardStorageKey, JSON.stringify({
+						step: ui.wizardStep(), revision: ui.configDraft ? ui.wizardDraftRevision : wizardRevision(data),
+						config: ui.configDraft ?? null
+					}));
+			} catch { /* The wizard also works when sessionStorage is unavailable. */ }
+		};
 		const retry = E('button', { type: 'button', class: 'dx-retry' }, 'Повторить');
 		const pingButton = E('button', { type: 'button', class: 'dx-ping', 'data-dx-action': 'server_ping' }, 'Проверить');
 		const applyButton = E('button', { type: 'button', class: 'dx-apply' }, 'Применить');
@@ -1444,6 +1550,7 @@ return view.extend({
 			else
 				errors.delete(key);
 		};
+		ui.errorMessage = key => errors.get(key);
 		ui.errors = (...keys) => keys.filter(key => errors.has(key)).map(key =>
 			E('div', { class: 'dx-action-error' }, [
 				E('span', { role: 'alert' }, errors.get(key)),
@@ -1509,6 +1616,8 @@ return view.extend({
 			}
 		};
 		const draw = () => {
+			if (data?.management)
+				storeWizard();
 			const focusedAction = panel.contains(document.activeElement) ? document.activeElement?.dataset.dxAction : null;
 			const focusedOverride = document.activeElement?.id === 'dx-xray-destination';
 			const visibleTabs = data?.management ? tabs : tabs.slice(0, 3);
@@ -1837,9 +1946,9 @@ return view.extend({
 				readingSupport = false;
 			}
 		}, 2500);
-		async function send(action, payload) {
+		async function send(action, payload, start) {
 			try {
-				let reply = await manage(action, payload);
+				let reply = start ? await start() : await manage(action, payload);
 				for (let attempt = 0; reply.state === 'running' && attempt < (action === 'zapret_install' ? 840 : 190); attempt++) {
 					await new Promise(resolve => window.setTimeout(resolve, 1000));
 					try {
@@ -1856,7 +1965,7 @@ return view.extend({
 				return { state: 'unknown' };
 			}
 		}
-		ui.run = async (action, payload, success, { refresh = true, key = action } = {}) => {
+		ui.run = async (action, payload, success, { refresh = true, key = action, start } = {}) => {
 			if (ui.busy || applying)
 				return null;
 			ui.busy = true;
@@ -1865,7 +1974,7 @@ return view.extend({
 			if (action === 'panel_check')
 				ui.panelChecked = false;
 			draw();
-			let reply = await send(action, payload);
+			let reply = await send(action, payload, start);
 			if (reply.services)
 				ui.services = reply.services;
 			if (action === 'vpn' && reply.state === 'done')
@@ -1898,7 +2007,11 @@ return view.extend({
 				if (success)
 					ui.notify(success);
 			} else if (reply.state !== 'list_overlap' && reply.state !== 'proxy_override_choice') {
-				ui.setError(key, reply.message || operationMessages[reply.state] || operationMessages.unknown);
+				const addingSubscription = action === 'subscription_preview' || action === 'subscription_save';
+				const message = reply.state === 'subscription_failed' && addingSubscription ?
+					'Не удалось добавить подписку. Попробуйте ещё раз. Если ошибка повторится, обратитесь в поддержку DoxfieVPN.' :
+					operationMessages[reply.state] || operationMessages.unknown;
+				ui.setError(key, reply.message || message);
 			}
 			draw();
 			return reply;
@@ -2020,18 +2133,32 @@ return view.extend({
 				draw();
 			}
 		};
-		ui.saveSubscription = async wizard => {
-			if (!wizard && !await confirmDialog({
-				title: 'Сохранить подписку?', text: 'Если список серверов изменится, VPN перезапустится.', confirm: 'Сохранить'
-			}))
-				return;
-			const reply = await ui.run('subscription_save', { receipt: ui.preview?.receipt }, 'Подписка сохранена');
+		const finishSubscription = reply => {
 			if (reply?.state === 'done') {
 				ui.preview = null;
 				ui.subscriptionEditing = false;
 				ui.subscriptionUrl = '';
 				draw();
 			}
+		};
+		ui.connectSubscription = async () => {
+			const url = ui.subscriptionUrl.trim();
+			if (!url)
+				return;
+			finishSubscription(await ui.run('subscription_save', {}, 'Подписка сохранена', {
+				start: async () => {
+					const preview = await send('subscription_preview', { url });
+					return preview.state === 'preview' ?
+						send('subscription_save', { receipt: preview.receipt }) : preview;
+				}
+			}));
+		};
+		ui.saveSubscription = async () => {
+			if (!await confirmDialog({
+				title: 'Сохранить подписку?', text: 'Если список серверов изменится, VPN перезапустится.', confirm: 'Сохранить'
+			}))
+				return;
+			finishSubscription(await ui.run('subscription_save', { receipt: ui.preview?.receipt }, 'Подписка сохранена'));
 		};
 		ui.toggleVpn = async enabled => {
 			if (!enabled && !await confirmDialog({
@@ -2044,6 +2171,7 @@ return view.extend({
 			ui.run('vpn', { enabled, expected: data.enabled }, enabled ? 'VPN включен' : 'VPN выключен');
 		};
 		ui.configuration = wizard => {
+			const strictTarget = wizard ? wizardSharedChoice(data).target : '';
 			return {
 				profile: data.shunt?.id,
 				revision: data.shunt?.shared?.revision,
@@ -2051,25 +2179,69 @@ return view.extend({
 					const enabled = preset.enabled || (wizard && preset.default && preset.owned);
 					const strict = preset.enabled ? preset.strict :
 						!!(wizard && preset.strict_default && presetProtectionAvailable(preset));
-					const target = preset.target || (wizard && enabled && !strict ? sharedRoute : '');
+					const target = preset.target || (wizard && enabled ?
+						(strict ? strictTarget : sharedRoute) : '');
 					return { id: preset.id, enabled, strict, target, expected: preset.raw,
 						expected_linked: preset.linked, expected_strict: preset.strict };
 				})
 			};
 		};
 		ui.editConfig = (edit, wizard) => {
+			if (wizard && !ui.configDraft)
+				ui.wizardDraftRevision = wizardRevision(data);
 			ui.configDraft ??= ui.configuration(wizard);
 			edit(ui.configDraft);
+			if (ui.invalidPresets?.size) {
+				ui.invalidPresets = null;
+				ui.setError('rules');
+			}
 			draw();
 		};
 		ui.validConfiguration = config => {
-			const invalid = config.presets.some(preset => preset.enabled && (!preset.target ||
-				(preset.strict && preset.target === sharedRoute)));
-			if (invalid) {
-				ui.setError('rules', 'Выбери сервер для каждого включенного правила.');
+			const available = new Set(siteChoices(data, false).map(([id]) => id));
+			const owned = new Set(data.management.presets.filter(preset => preset.owned).map(preset => preset.id));
+			const missing = config.presets.filter(preset => preset.enabled && owned.has(preset.id) &&
+				!available.has(preset.target) && !(preset.strict ?
+					preset.target === '_blackhole' : [sharedRoute, '_direct', '_default'].includes(preset.target)));
+			ui.invalidPresets = new Set(missing.map(preset => preset.id));
+			if (missing.length) {
+				const names = missing.map(({ id }) => data.management.presets.find(preset => preset.id === id)?.name);
+				ui.setError('rules', 'Выбери сервер для следующих правил: ' + names.join(', ') + '.');
 				draw();
+				const first = panel.querySelector('.dx-preset-row [aria-invalid="true"]');
+				first?.focus({ preventScroll: true });
+				first?.scrollIntoView({ block: 'center' });
 			}
-			return !invalid;
+			return !missing.length;
+		};
+		const applyWizard = async config => {
+			const { defaultServer, ...prefs } = config;
+			const apply = current => {
+				const shared = current.shunt.shared;
+				const needsShared = !shared.ready && config.presets.some(preset => preset.enabled && preset.target === sharedRoute);
+				const choice = defaultServer ?? (needsShared ? wizardSharedChoice(current) : null);
+				if (choice && !(choice.mode === 'auto' ? shared.auto_fallbacks.includes(choice.target) :
+					current.nodes.some(node => node.id === choice.target)))
+					return { state: 'invalid', message: 'Выбранный сервер по умолчанию недоступен. Выбери другой вариант.' };
+				return applyRoutes(config.profile, [], choice ?? {}, shared.revision, { ...prefs, revision: shared.revision, wizard: true });
+			};
+			let reply = await apply(data);
+			if (reply.state === 'busy' || reply.state === 'conflict') {
+				if (reply.state === 'busy')
+					await new Promise(resolve => window.setTimeout(resolve, 2500));
+				const updated = await fetchOverview();
+				// Rebase only the shared server revision. Keep per-rule expectations to protect concurrent edits.
+				if (updated?.management?.setup && updated.management.subscription.managed &&
+					updated.shunt?.id === config.profile && updated.shunt.shared)
+					reply = await apply(updated);
+			}
+			const messages = {
+				busy: 'VPN ещё применяет настройки. Подожди несколько секунд и нажми снова.',
+				conflict: 'Настройки PassWall2 изменились или в LuCI есть несохранённые изменения. Проверь их и обнови страницу.',
+				invalid: 'Не удалось применить выбранные маршруты. Проверь, что серверы есть в подписке.',
+				shared_conflict: 'Сервер по умолчанию используется другими настройками PassWall2.'
+			};
+			return { ...reply, message: reply.message ?? messages[reply.state] };
 		};
 		ui.applyConfiguration = async wizard => {
 			if (ui.busy || !data.shunt?.shared)
@@ -2082,37 +2254,8 @@ return view.extend({
 				confirm: 'Сохранить'
 			}))
 				return;
-			if (wizard && config.presets.some(preset => preset.target === sharedRoute) &&
-				!data.shunt.shared.ready) {
-				const shared = data.shunt.shared;
-				const choice = shared.target ? { mode: shared.mode, target: shared.target } :
-					{ mode: 'manual', target: data.nodes[0]?.id };
-				if (!choice.target) {
-					ui.setError('rules', 'В подписке нужен хотя бы один сервер.');
-					draw();
-					return;
-				}
-				ui.busy = true;
-				pendingAction = 'rules';
-				ui.setError('rules');
-				draw();
-				try {
-					const reply = await applyRoutes(data.shunt.id, [], choice, shared.revision);
-					if (!['saved', 'saved_no_restart', 'applied'].includes(reply.state))
-						throw new Error('Shared route');
-					data = await fetchOverview() ?? data;
-					config.revision = data.shunt.shared.revision;
-				} catch {
-					ui.setError('rules', 'Не удалось настроить общий сервер.');
-					return;
-				} finally {
-					ui.busy = false;
-					pendingAction = null;
-					if (errors.has('rules'))
-						draw();
-				}
-			}
-			const reply = await ui.run('rules', { ...config, wizard }, wizard ? '' : 'Правила сохранены');
+			const reply = await ui.run('rules', config, wizard ? '' : 'Правила сохранены',
+				wizard ? { start: () => applyWizard(config) } : {});
 			if (reply?.state === 'done') {
 				ui.configDraft = null;
 				if (wizard) {
@@ -2216,8 +2359,17 @@ return view.extend({
 				ui.proxyEdit = null;
 			draw();
 		});
+		if (data?.management?.setup) {
+			try {
+				const saved = JSON.parse(sessionStorage.getItem(wizardStorageKey));
+				if (saved?.step === 2 && ui.wizardStep() === 2 && saved.revision === wizardRevision(data)) {
+					ui.configDraft = saved.config;
+					ui.wizardDraftRevision = saved.revision;
+				}
+			} catch { /* A missing or unreadable draft falls back to the current configuration. */ }
+		}
 		draw();
-		if (L.hasViewPermission() && data?.management?.check_due)
+		if (L.hasViewPermission() && data?.management?.check_due && !data.management.setup)
 			send('panel_cached', {}).then(async reply => {
 				if (reply.state === 'done') {
 					data = await fetchOverview() ?? data;

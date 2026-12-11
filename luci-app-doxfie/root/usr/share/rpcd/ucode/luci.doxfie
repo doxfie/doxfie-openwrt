@@ -320,7 +320,10 @@ function apply_routes(request) {
 	if (apply_prefs) {
 		if (prefs.profile != profile || prefs.revision != revision || shunt.type != 'Xray')
 			return { state: 'conflict' };
-		const result = settings.configured_routes(ctx, shunt, { ...prefs, wizard: false }, [...targets.nodes, ...targets.proxies], {
+		const wizard = prefs.wizard === true;
+		if (wizard && (shunt.doxfie_setup != 'pending' || !settings.subscription_info(ctx).managed))
+			return { state: 'conflict' };
+		const result = settings.configured_routes(ctx, shunt, { ...prefs, wizard }, [...targets.nodes, ...targets.proxies], {
 			...shared, stored_target: shared_target ?? shared.stored_target, next_links: linked
 		});
 		if (result.state != 'valid')

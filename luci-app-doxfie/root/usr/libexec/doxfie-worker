@@ -178,12 +178,13 @@ function lifecycle_subscription(ctx, id) {
 }
 
 function fetch(url) {
+	const failed = { state: 'subscription_failed' };
 	if (!writefile(job + '/subscribe.json', sprintf('%J', { action: 'preview', url })))
-		return null;
+		return failed;
 	try {
-		return json(run('/usr/bin/lua /usr/libexec/doxfie-subscribe 2>/dev/null'));
+		return json(run('/usr/bin/lua /usr/libexec/doxfie-subscribe 2>/dev/null')) ?? failed;
 	} catch {
-		return null;
+		return failed;
 	}
 }
 
@@ -195,8 +196,8 @@ function subscription(action, payload) {
 		unlink(preview + '/info');
 		unlink(preview + '/body');
 		const result = fetch(payload.url);
-		if (!result)
-			return { state: 'subscription_failed' };
+		if (result.state)
+			return result;
 		const current = read_json(preview + '/info');
 		const receipt = trim(readfile('/proc/sys/kernel/random/uuid') ?? '');
 		if (!current || !receipt || !writefile(preview + '/info', sprintf('%J', { ...current, receipt })))
@@ -206,8 +207,11 @@ function subscription(action, payload) {
 	if (length(ctx.changes(conf) ?? {}))
 		return { state: 'conflict' };
 	if (action == 'subscription_refresh') {
-		if (!owned?.url || !fetch(owned.url))
+		if (!owned?.url)
 			return { state: 'subscription_failed' };
+		const result = fetch(owned.url);
+		if (result.state)
+			return result;
 	}
 	const next = read_json(preview + '/info');
 	if (!next || time() - next.created > 1800 || !access(preview + '/body') ||
@@ -727,7 +731,12 @@ function track_update(action, data, tick) {
 		result = { state: 'failed' };
 	}
 	if (!updates.record(action, result.state, started, tick))
-		system("logger -t doxfie 'Could not save update status'");
+		system("logger -t doxfie -p daemon.err 'Не удалось сохранить статус обновления'");
+	if (tick != null) {
+		const status = result.state == 'done' ? 'info' : 'err';
+		const state = match(result.state, /^[a-z_]+$/) ? result.state : 'failed';
+		system(sprintf("logger -t doxfie -p daemon.%s 'Обновление по расписанию %s: %s'", status, action, state));
+	}
 	return result;
 }
 
@@ -758,6 +767,6 @@ if (data?.action) {
 		result = { state: 'failed' };
 	}
 }
-system('rm -f /tmp/doxfie-job/job /tmp/doxfie-job/subscribe.json /tmp/doxfie-job/subscription /tmp/doxfie-job/subscription.partial /tmp/doxfie-job/presets /tmp/doxfie-job/candidate /tmp/doxfie-job/export /tmp/doxfie-job/staging/passwall2 /tmp/doxfie-job/deltas/passwall2 /tmp/doxfie-job/curl.conf /tmp/doxfie-job/trace; rmdir /tmp/doxfie-job/staging /tmp/doxfie-job/deltas /tmp/doxfie-job 2>/dev/null');
+system('rm -f /tmp/doxfie-job/job /tmp/doxfie-job/subscribe.json /tmp/doxfie-job/subscription /tmp/doxfie-job/subscription.partial /tmp/doxfie-job/subscription.hwid /tmp/doxfie-job/presets /tmp/doxfie-job/candidate /tmp/doxfie-job/export /tmp/doxfie-job/staging/passwall2 /tmp/doxfie-job/deltas/passwall2 /tmp/doxfie-job/curl.conf /tmp/doxfie-job/trace; rmdir /tmp/doxfie-job/staging /tmp/doxfie-job/deltas /tmp/doxfie-job 2>/dev/null');
 if (result)
 	settings.finish({ ...result, action: data.action == 'apply' ? data.requested : data.action });

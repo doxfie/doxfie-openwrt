@@ -777,8 +777,6 @@ function configured_routes(ctx, shunt, data, nodes, shared) {
 			!!entry.expected_linked != !!linked[id] ||
 			!!entry.expected_strict != (shunt[id + '_dof_strict'] == '1'))
 			return { state: 'conflict' };
-		if (!entry.enabled && p.required && shunt[id])
-			return { state: 'invalid' };
 		if (entry.enabled) {
 			const same_direct = !entry.strict && index(['_direct', '_default'], entry.target) >= 0 &&
 				shunt[id] == entry.target;
@@ -798,6 +796,7 @@ function configured_routes(ctx, shunt, data, nodes, shared) {
 			}
 		} else {
 			mappings[id] = null;
+			mappings[id + '_fakedns'] = null;
 			delete linked[id];
 		}
 		mappings[id + '_dof_strict'] = entry.enabled && entry.strict ? '1' : null;
@@ -815,6 +814,16 @@ function configured_routes(ctx, shunt, data, nodes, shared) {
 		if (mappings[id] && (!update_preset_rule(ctx, id, p, shunt.shunt_group) ||
 			(mappings[id + '_dof_strict'] && !ctx.reorder(conf, id, 0))))
 			return { state: 'failed' };
+		if (p.id == 'github' && entries[p.id].enabled === false &&
+			ctx.get(conf, id, 'doxfie_owner') == '1') {
+			let used_elsewhere = false;
+			ctx.foreach(conf, 'nodes', node => {
+				if (node['.name'] != profile && node.protocol == '_shunt' && node[id])
+					used_elsewhere = true;
+			});
+			if (!used_elsewhere && !ctx.delete(conf, id))
+				return { state: 'failed' };
+		}
 	}
 
 	// Keep explicit membership in the same PassWall2 commit as the rule targets.

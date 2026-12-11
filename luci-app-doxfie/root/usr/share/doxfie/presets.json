@@ -1,7 +1,7 @@
 {
-  "version": 2,
+  "version": 3,
   "presets": [
-    {"id":"github","name":"GitHub и обновления роутера","icon":"Gh","default":true,"required":true,"domains":["domain:github.com","domain:githubusercontent.com","domain:githubassets.com","domain:openwrt.org","domain:sourceforge.net"]},
+    {"id":"github","name":"GitHub и обновления роутера","icon":"Gh","default":true,"domains":["domain:github.com","domain:githubusercontent.com","domain:githubassets.com","domain:openwrt.org","domain:sourceforge.net"]},
     {"id":"telegram","name":"Telegram","icon":"Tg","default":true,"domains":["geosite:telegram"],"ips":["geoip:telegram"]},
     {"id":"youtube","name":"YouTube","icon":"Yt","default":true,"domains":["geosite:youtube"]},
     {"id":"openai","name":"ChatGPT","icon":"Ch","default":true,"strict_default":true,"domains":["geosite:openai","domain:cdn.auth0.com"],"leak":{"domains":["chatgpt.com","openai.com","oaistatic.com","oaiusercontent.com","cdn.auth0.com"]}},
