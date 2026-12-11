@@ -514,7 +514,7 @@ function route_target(ctx, active, target) {
 	const node = ctx.get_all(conf, target);
 	if (!node)
 		return { kind: 'unknown' };
-	return { kind: node.protocol == '_balancing' ? 'auto' : 'node', name: node.remarks || target };
+	return { kind: node.protocol == '_balancing' ? 'auto' : 'node', name: node.remarks || target, target };
 }
 
 function route_preview(ctx, item, categories) {
@@ -595,6 +595,18 @@ function perform(action, data) {
 		const result = action == 'proxy_save' ? settings.save_proxy(ctx, data) : settings.configure_xray(ctx, data);
 		if (result.state != 'valid')
 			return result;
+		if (action == 'proxy_save') {
+			const xray = ctx.get_all(conf, '@global_xray[0]');
+			if (data.offer_override && data.override_destination == null && result.restart &&
+				ctx.get(conf, '@global[0]', 'enabled') == '1')
+				return { state: xray && xray.sniffing_override_dest != '1' ? 'proxy_override_choice' : 'conflict' };
+			if (data.override_destination == true) {
+				const override = settings.configure_xray(ctx, { enabled: true, expected: false }, true);
+				if (override.state != 'valid')
+					return override;
+				result.restart = true;
+			}
+		}
 		if (!ctx.commit(conf))
 			return { state: 'failed' };
 		const needs_restart = result.restart && ctx.get(conf, '@global[0]', 'enabled') == '1';

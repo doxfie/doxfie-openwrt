@@ -6,7 +6,8 @@ const config = 'passwall2';
 const section = 'doxfie_updates';
 const geo_rules = '@global_rules[0]';
 const status_file = '/etc/doxfie-updates-status.json';
-const actions = ['subscription_refresh', 'presets_sync', 'geo'];
+const default_times = { subscription_refresh: '05:15', presets_sync: '05:30', geo: '05:00' };
+const actions = keys(default_times);
 const clock_pattern = /^(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$/;
 
 function history() {
@@ -29,7 +30,7 @@ function entries(ctx, subscription) {
 		const native = !!(native_section && ctx.get(config, native_section, 'update_week_mode'));
 		const native_time = (native_section && ctx.get(config, native_section, 'update_time_mode')) || '';
 		const padded = length(native_time) == 4 ? '0' + native_time : native_time;
-		const fallback = native && match(padded, clock_pattern) ? padded : geo ? '05:00' : '05:15';
+		const fallback = native && match(padded, clock_pattern) ? padded : default_times[action];
 		const scheduled = options?.[action + '_time'] ?? fallback;
 		const enabled = options ? options[action + '_enabled'] == '1' : geo ? native : subscription.managed;
 		const outcome = last[action];

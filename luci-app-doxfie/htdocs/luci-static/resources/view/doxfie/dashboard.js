@@ -67,10 +67,10 @@ function actionButton(title, callback, disabled, kind = 'dx-retry') {
 }
 
 // Replaces window.confirm: resolves true on confirm, false on cancel, Escape or a click outside.
-function confirmDialog({ title, text, confirm, danger }) {
+function confirmDialog({ title, text, confirm, danger, cancel = 'Отмена' }) {
 	return new Promise(resolve => {
 		const previous = document.activeElement;
-		const cancelButton = E('button', { type: 'button', class: 'dx-modal-button' }, 'Отмена');
+		const cancelButton = E('button', { type: 'button', class: 'dx-modal-button' }, cancel);
 		const okButton = E('button', {
 			type: 'button', class: 'dx-modal-button ' + (danger ? 'dx-modal-danger' : 'dx-modal-primary')
 		}, confirm);
@@ -224,6 +224,11 @@ function subscriptionLinkRow(url, ui) {
 	return E('div', { class: 'dx-row dx-sub-link-row' }, [input, copy, status]);
 }
 
+function refreshSubscriptionButton(ui, disabled) {
+	return ui.action('subscription_refresh', 'Обновить сейчас',
+		() => ui.run('subscription_refresh', {}, 'Подписка обновлена'), disabled, 'Обновляем…');
+}
+
 function openSubscription(data, ui) {
 	const current = data.management.subscription;
 	const link = ui.subscriptionLink;
@@ -232,8 +237,7 @@ function openSubscription(data, ui) {
 		buttons.push(actionButton(data.has_subscription ? 'Изменить' : 'Добавить',
 			() => { ui.subscriptionEditing = !ui.subscriptionEditing; ui.draw(); }, ui.busy));
 		if (current.refreshable && data.has_subscription)
-			buttons.push(ui.action('subscription_refresh', 'Обновить сейчас',
-				() => ui.run('subscription_refresh', {}, 'Подписка обновлена'), ui.busy, 'Обновляем…'));
+			buttons.push(refreshSubscriptionButton(ui, ui.busy));
 	}
 	const rows = [
 		link?.row ?? row('Ссылка', link?.loading ? 'Загружаем…' : data.has_subscription ? '••••••••••••' : 'Не настроена'),
@@ -288,6 +292,16 @@ function presetProtectionAvailable(preset) {
 	return preset.protectable && (preset.id === 'claude' || preset.id === 'openai');
 }
 
+function proxyOverrideWarning(data, target, ui) {
+	if (data.xray?.override_destination !== false || !data.proxies?.some(proxy => proxy.id === target))
+		return [];
+	const link = E('a', { href: '#servers' }, 'Настройка в «Личных прокси»');
+	link.addEventListener('click', () => { ui.focusProxyOverride = true; });
+	return [E('p', { class: 'dx-row dx-proxy-override-warning' }, [
+		'Без замены адреса приложения, которые подключаются по IP, могут не работать через прокси. ', link
+	])];
+}
+
 function presetRows(data, ui, wizard) {
 	const view = ui.configDraft ?? ui.configuration(wizard);
 	const disabled = ui.busy || !L.hasViewPermission();
@@ -320,6 +334,8 @@ function presetRows(data, ui, wizard) {
 			controls.push(select);
 		}
 		rows.push(E('div', { class: 'dx-row dx-preset-row' }, controls));
+		if (preset.enabled && !wizard)
+			rows.push(...proxyOverrideWarning(data, preset.target, ui));
 		if (preset.enabled && presetProtectionAvailable(current))
 			rows.push(E('div', { class: 'dx-row dx-preset-protection' },
 				checkbox('Не пускать напрямую — ' + current.name, preset.strict, strict => ui.editConfig(config => {
@@ -455,6 +471,7 @@ function listCard(data, ui, list) {
 			E('div', {}, [E('label', { for: titleId }, 'Название списка'), title]),
 			E('div', {}, target)
 		]),
+		...proxyOverrideWarning(data, current.target, ui),
 		E('div', { class: 'dx-row dx-list-search' }, [count, ...(current.entries.length > 10 || view.search ? [search] : [])]),
 		entries,
 		E('div', { class: 'dx-row dx-list-add' }, [input, actionButton('Добавить', add, disabled)]),
@@ -541,11 +558,13 @@ function geoCheck(data, ui) {
 			rows.push(row('Совпадений нет', ''));
 	} else if (result?.route) {
 		const route = result.route;
-		const via = route.kind === 'node' || route.kind === 'auto' ? 'Через сервер «' + route.name + '»' :
+		const via = data.proxies?.some(proxy => proxy.id === route.target) ? 'Через прокси «' + route.name + '»' :
+			route.kind === 'node' || route.kind === 'auto' ? 'Через сервер «' + route.name + '»' :
 			route.kind === 'disabled' ? 'VPN выключен' : route.kind === 'unknown' ? 'Маршрут не определен' :
 			route.kind === 'blocked' ? 'Доступ закрыт' : route.rule ? 'Напрямую' : 'Напрямую по умолчанию';
 		const source = { list: 'Список', preset: 'Пресет', passwall: 'Правило PassWall2' }[route.source];
 		rows.push(row(result.value, via));
+		rows.push(...proxyOverrideWarning(data, route.target, ui));
 		if (route.rule)
 			rows.push(row(source + ' «' + route.rule + '»', route.entry?.replace(/^domain:/, '') ?? ''));
 		if (route.conditional)
@@ -606,7 +625,7 @@ function panelUpdate(management, ui, disabled) {
 	])];
 }
 
-function updateSchedule(sources, ui, disabled) {
+function updateSchedule({ auto_updates: sources, subscription }, ui, disabled) {
 	const items = ui.updateDraft ?? Object.fromEntries(Object.entries(sources).map(([id, source]) =>
 		[id, { enabled: source.enabled, scheduled: source.scheduled }]));
 	const labels = { subscription_refresh: 'Подписка', presets_sync: 'Пресеты', geo: 'Базы сайтов' };
@@ -631,14 +650,16 @@ function updateSchedule(sources, ui, disabled) {
 		});
 		const last = source.last;
 		const outcome = last?.state === 'done' ? 'успешно' : last?.state === 'conflict' ? 'есть несохранённые настройки' : 'ошибка';
-		const hint = !source.ready ? 'Сначала добавь подписку' :
+		const canImport = id === 'subscription_refresh' && !source.ready && subscription.refreshable;
+		const hint = !source.ready && !canImport ? 'Сначала добавь подписку' :
 			source.native ? 'Сейчас по расписанию PassWall2' : '';
 		return E('div', { class: 'dx-row dx-schedule-row' }, [
 			title, time, toggle,
 			E('span', { class: 'dx-help dx-schedule-history' }, [
 				last ? `${last.date} · ${last.automatic ? 'авто' : 'вручную'} · ${outcome}` : 'Попыток пока не было',
 				...(hint ? [E('span', {}, hint)] : [])
-			])
+			]),
+			...(canImport ? [E('div', { class: 'dx-schedule-import' }, refreshSubscriptionButton(ui, disabled))] : [])
 		]);
 	});
 	const save = ui.action('updates_save', 'Сохранить расписание', async () => {
@@ -657,7 +678,7 @@ function updateSchedule(sources, ui, disabled) {
 	}, disabled, 'Сохраняем…');
 	return section('Автоматические обновления', [
 		...rows,
-		...ui.errors('updates_save'),
+		...ui.errors('subscription_refresh', 'updates_save'),
 		E('div', { class: 'dx-row dx-schedule-actions' }, [
 			E('span', { class: 'dx-help' }, 'Ежедневно по времени роутера'),
 			save
@@ -719,15 +740,8 @@ function serviceTab(data, ui) {
 			...ui.errors('restart', 'geo', 'panel_check', 'presets_sync'),
 			...panelUpdate(data.management, ui, disabled)
 		]),
-		...(data.management.auto_updates ? [updateSchedule(data.management.auto_updates, ui, disabled)] : []),
+		...(data.management.auto_updates ? [updateSchedule(data.management, ui, disabled)] : []),
 		...(data.support ? [supportCard(data.support, ui)] : []),
-		...(data.xray ? [section('Настройки Xray', [
-			switchRow('Заменять целевой адрес соединения', data.xray.override_destination,
-				ui.setXrayDestination, disabled, 'dx-xray-destination', ui.pending('xray_settings')),
-			...ui.errors('xray_settings'),
-			E('p', { class: 'dx-note' },
-				'Xray подставляет домен из трафика вместо IP, когда может определить имя. Настройка действует на все маршруты Xray.')
-		])] : []),
 		section('Журнал', [
 			switchRow('Только ошибки', ui.onlyErrors, state => ui.showLogs(state), ui.busy, 'dx-log-errors'),
 			...ui.errors('logs'),
@@ -1242,6 +1256,13 @@ function personalProxies(data, busy, ui) {
 	else if (!proxies.length)
 		rows.push(row('Личных прокси пока нет', ''));
 	rows.push(...ui.errors('proxy_save:'));
+	if (data.xray) {
+		rows.push(switchRow('Заменять целевой адрес соединения', data.xray.override_destination,
+			ui.setXrayDestination, disabled, 'dx-xray-destination', ui.pending('xray_settings')));
+		rows.push(E('p', { class: 'dx-note' },
+			'Помогает приложениям, которые подключаются по IP, например Claude на ПК, работать через личный прокси. Настройка действует на все маршруты Xray.'));
+		rows.push(...ui.errors('xray_settings'));
+	}
 	return section('Личные прокси', rows, actionButton('Добавить', () => {
 		ui.proxyEdit = { id: '' };
 		ui.draw();
@@ -1489,6 +1510,7 @@ return view.extend({
 		};
 		const draw = () => {
 			const focusedAction = panel.contains(document.activeElement) ? document.activeElement?.dataset.dxAction : null;
+			const focusedOverride = document.activeElement?.id === 'dx-xray-destination';
 			const visibleTabs = data?.management ? tabs : tabs.slice(0, 3);
 			const id = visibleTabs.find(tab => tab.id === window.location.hash.slice(1))?.id ?? 'home';
 			navigation.hidden = !!data?.management?.setup || !!ui.wizardDone;
@@ -1551,6 +1573,13 @@ return view.extend({
 			}
 			bannerVersion = update?.version;
 			dom.content(tabsContent, [E('div', { class: animate ? 'dx-tab-content dx-tab-enter' : 'dx-tab-content' }, content)]);
+			if ((ui.focusProxyOverride || focusedOverride) && id === 'servers') {
+				const input = panel.querySelector('#dx-xray-destination');
+				if (ui.focusProxyOverride)
+					input?.scrollIntoView({ block: 'center' });
+				ui.focusProxyOverride = false;
+				input?.focus({ preventScroll: true });
+			}
 			if (focusedAction)
 				focusAction(focusedAction);
 			drawBar();
@@ -1868,7 +1897,7 @@ return view.extend({
 			if (reply.state === 'done' || reply.state === 'preview') {
 				if (success)
 					ui.notify(success);
-			} else if (reply.state !== 'list_overlap') {
+			} else if (reply.state !== 'list_overlap' && reply.state !== 'proxy_override_choice') {
 				ui.setError(key, reply.message || operationMessages[reply.state] || operationMessages.unknown);
 			}
 			draw();
@@ -1917,18 +1946,34 @@ return view.extend({
 			}
 		};
 		ui.saveProxy = async payload => {
-			if (payload.id && data.enabled && !await confirmDialog({
+			const offerOverride = data.xray?.override_destination === false;
+			if (payload.id && data.enabled && !offerOverride && !await confirmDialog({
 				title: 'Сохранить изменения прокси?',
 				text: 'При изменении настроек PassWall2 перезапустится. Соединения прервутся на несколько секунд.',
 				confirm: 'Сохранить'
 			}))
 				return;
 			const editor = ui.proxyEdit;
-			const reply = await ui.run('proxy_save', payload, 'Прокси сохранен', { key: 'proxy_save:' + payload.id });
+			const options = { key: 'proxy_save:' + payload.id };
+			const askOverride = restart => confirmDialog({
+				title: 'Включить замену адреса?',
+				text: 'Без неё приложения, которые подключаются по IP, могут не работать через прокси. ' +
+					(restart ? 'При применении PassWall2 перезапустится.' : ''),
+				confirm: 'Включить', cancel: 'Не сейчас'
+			});
+			let reply = await ui.run('proxy_save', { ...payload, offer_override: offerOverride }, 'Прокси сохранен', options);
+			const staged = reply?.state === 'proxy_override_choice';
+			if (staged) {
+				const enabled = await askOverride(true);
+				reply = await ui.run('proxy_save', { ...payload, override_destination: enabled }, 'Прокси сохранен', options);
+			}
 			if (reply?.state === 'done' || reply?.state === 'restart_failed') {
 				ui.proxyEdit = null;
 				ui.proxyResults.delete(payload.id);
 				draw();
+				if (!staged && reply.state === 'done' && data.xray?.override_destination === false &&
+					await askOverride(data.enabled))
+					await ui.run('xray_settings', { enabled: true, expected: false }, 'Настройка Xray сохранена');
 			} else if (reply && editor?.id && ui.proxyEdit === editor) {
 				ui.proxyEdit = data.proxies?.find(proxy => proxy.id === editor.id) ?? null;
 				draw();

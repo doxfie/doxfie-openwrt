@@ -136,11 +136,11 @@ function save_proxy(ctx, data) {
 	return { state: 'valid', id, restart: editing };
 }
 
-function configure_xray(ctx, data) {
+function configure_xray(ctx, data, staged_proxy) {
 	if (type(data.enabled) != 'bool' || type(data.expected) != 'bool')
 		return { state: 'invalid' };
 	const current = ctx.get_all(conf, '@global_xray[0]');
-	if (length(ctx.changes(conf) ?? {}) || !current || (current.sniffing_override_dest == '1') != data.expected)
+	if ((!staged_proxy && length(ctx.changes(conf) ?? {})) || !current || (current.sniffing_override_dest == '1') != data.expected)
 		return { state: 'conflict' };
 	if (data.enabled == data.expected)
 		return { state: 'done' };
@@ -913,11 +913,14 @@ function action(name, data, ctx, active, nodes, shared) {
 			type(data.revision) != 'string' || length(data.revision) > 1024 ||
 			index(['http', 'https', 'socks5'], data.kind ?? 'http') < 0 ||
 			(data.sni != null && (type(data.sni) != 'string' || length(data.sni) > 253)) ||
+			(data.offer_override != null && type(data.offer_override) != 'bool') ||
+			(data.override_destination != null && type(data.override_destination) != 'bool') ||
 			index(['keep', 'none', 'set'], data.auth) < 0 ||
 			(data.auth == 'set' && (!data.username || !valid_proxy_auth(data.username, data.password, data.kind))))
 			return { state: 'invalid' };
 		return launch(name, { id: data.id, revision: data.revision, name: data.name, host: data.host,
 			port: data.port, kind: data.kind, sni: data.sni, auth: data.auth,
+			offer_override: data.offer_override, override_destination: data.override_destination,
 			...(data.auth == 'set' ? { username: data.username, password: data.password } : {}) });
 	}
 	if (name == 'xray_settings')
