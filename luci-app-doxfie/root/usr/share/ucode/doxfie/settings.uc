@@ -638,6 +638,17 @@ function build_info() {
 	return result;
 }
 
+function compare_release_versions(left, right) {
+	const a = split(left, /[.-]r?/);
+	const b = split(right, /[.-]r?/);
+	for (let i = 0; i < length(a); i++) {
+		const difference = int(a[i]) - int(b[i]);
+		if (difference)
+			return difference;
+	}
+	return 0;
+}
+
 function release_info(installed) {
 	try {
 		const r = json(readfile('/tmp/doxfie-release/available', 32768));
@@ -649,8 +660,24 @@ function release_info(installed) {
 			return null;
 		const newer = trim(proc.read('all') ?? '') == '>';
 		proc.close();
-		if (newer)
-			return { version: r.version, changes: filter(r.changes, s => type(s) == 'string') };
+		if (!newer)
+			return null;
+		const history = [];
+		const seen = {};
+		for (let entry in type(r.history) == 'array' ? r.history : []) {
+			const candidate = entry?.version;
+			if (type(candidate) != 'string' || !match(candidate, version) || seen[candidate] ||
+				type(entry.changes) != 'array' || compare_release_versions(candidate, installed) <= 0 ||
+				compare_release_versions(candidate, r.version) >= 0)
+				continue;
+			const changes = filter(entry.changes, s => type(s) == 'string');
+			if (!length(changes))
+				continue;
+			seen[candidate] = true;
+			push(history, { version: candidate, changes });
+		}
+		return { version: r.version, changes: filter(r.changes, s => type(s) == 'string'),
+			history: sort(history, (a, b) => compare_release_versions(b.version, a.version)) };
 	} catch {}
 	return null;
 }

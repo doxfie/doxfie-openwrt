@@ -754,9 +754,14 @@ function panelUpdate(management, ui, disabled) {
 			...ui.errors('panel_update')
 		];
 
+	const history = update.history ?? [];
+	const releases = [update, ...history].filter(release => release.changes.length);
 	const details = E('details', {}, [
 		E('summary', {}, 'Что изменится'),
-		E('ul', {}, update.changes.map(change => E('li', {}, change)))
+		...releases.map(release => E('div', { class: 'dx-update-release' }, [
+			...(history.length ? [E('h3', {}, release.version)] : []),
+			E('ul', {}, release.changes.map(change => E('li', {}, change)))
+		]))
 	]);
 	details.open = ui.updateDetailsVersion === update.version;
 	details.addEventListener('toggle', () => {
@@ -768,7 +773,7 @@ function panelUpdate(management, ui, disabled) {
 			E('strong', {}, 'Доступна новая версия DoxfieVPN ' + update.version),
 			E('span', { class: 'dx-help' }, 'Установлена ' + management.versions.doxfie)
 		]),
-		...(update.changes.length ? [details] : []),
+		...(releases.length ? [details] : []),
 		E('div', {}, [ui.action('panel_update', 'Обновить', async () => {
 			const reply = await ui.run('panel_update', { version: update.version }, '');
 			if (reply?.state === 'done') {

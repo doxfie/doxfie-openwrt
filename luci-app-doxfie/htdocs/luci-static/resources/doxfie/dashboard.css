@@ -304,8 +304,7 @@
 .dx-sub-edit::before { content: ''; width: 16px; height: 16px; background: currentColor; mask: url('pencil.svg') center / contain no-repeat; }
 .dx .dx-sub-edit:hover:not(:disabled) { color: var(--text); }
 @media (hover: hover) {
-	.dx .dx-sub-edit { opacity: 0; }
-	.dx-sub-field:hover .dx-sub-edit, .dx-sub-field:focus-within .dx-sub-edit { opacity: 1; }
+	.dx .dx-sub-field:not(:hover, :focus-within) .dx-sub-edit { opacity: 0; }
 }
 @media (prefers-reduced-motion: no-preference) {
 	.dx .dx-sub-edit { transition: opacity 150ms ease, background-color 150ms ease, color 150ms ease; }
@@ -516,6 +515,8 @@
 .dx .dx-update-version strong, .dx .dx-update-version .dx-help { font: inherit; }
 .dx .dx-update-version strong { font-weight: 600; }
 .dx .dx-update summary { padding: 6px 0; color: inherit; font: inherit; cursor: pointer; }
+.dx .dx-update-release + .dx-update-release { margin-top: 12px; }
+.dx .dx-update-release h3 { margin: 0; padding: 0; color: var(--text); font: inherit; font-weight: 600; }
 .dx .dx-update ul { margin: 6px 0 0; padding-inline-start: 20px; color: inherit; font: inherit; list-style: disc outside; overflow-wrap: anywhere; }
 .dx .dx-update li { display: list-item; color: inherit; font: inherit; list-style: inherit; }
 .dx .dx-update li + li { margin-block-start: 6px; }
