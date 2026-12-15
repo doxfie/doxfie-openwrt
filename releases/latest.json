@@ -1,13 +1,10 @@
 {
-  "version": "1.1.18-r1",
-  "url": "https://github.com/doxfie/doxfie-openwrt/releases/download/v1.1.18-r1/luci-app-doxfie-1.1.18-r1.apk",
-  "sha256": "7c2be3b2853bd9273c62680fd74fd23718e2c57b7b4055a618ad00117ff53983",
+  "version": "1.1.18-r2",
+  "url": "https://github.com/doxfie/doxfie-openwrt/releases/download/v1.1.18-r2/luci-app-doxfie-1.1.18-r2.apk",
+  "sha256": "5bc389135fc1b80912549522d90fb9fc60ec18ff7766ea0e654b71f93624f682",
   "min_openwrt": "25.12",
   "changes": [
-    "На «Главной» подписка находится под статусом VPN. Ссылку можно редактировать прямо в поле и обновлять подписку из той же карточки.",
-    "Тумблер VPN использует акцентный цвет и плавно возвращается в положение «выключено», если VPN не запустился. Повторный запуск доступен через тумблер.",
-    "В проверку сервисов добавлен Поиск Google. Кнопка проверки и пояснение находятся внутри карточки над результатами.",
-    "Zapret перенесён в «Обслуживание». Во вкладке «Сайты» блок называется «Сайты и сервисы», а вкладки подсвечиваются при наведении."
+    "Исправлен перенос статуса VPN на вторую строку при включении, выключении и неудачном запуске. Надпись остаётся внутри карточки при плавной смене статусов."
   ],
-  "mirror": "https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/v1.1.18-r1/luci-app-doxfie-1.1.18-r1.apk"
+  "mirror": "https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/v1.1.18-r2/luci-app-doxfie-1.1.18-r2.apk"
 }
