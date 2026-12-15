@@ -672,10 +672,13 @@ function details(ctx, active, shunt, has_subscription) {
 		rules[rule.id] = rule;
 	const subscription = subscription_info(ctx);
 	const versions = build_info();
+	const setup_checking = subscription.managed && active?.doxfie_setup == 'checking';
+	const setup = !has_subscription || setup_checking || (subscription.managed && active?.doxfie_setup == 'pending');
 	return {
-		setup: !has_subscription || (subscription.managed && active?.doxfie_setup == 'pending'),
+		setup, setup_checking,
 		subscription,
 		auto_updates: updates.entries(ctx, subscription),
+		router_clock: updates.router_clock(ctx, setup && subscription.managed),
 		presets: preset_rows(ctx, active, rules),
 		lists: custom_lists(ctx, active, rules),
 		lists_revision: rules_revision(),
@@ -781,12 +784,15 @@ function configured_routes(ctx, shunt, data, nodes, shared) {
 			const same_direct = !entry.strict && index(['_direct', '_default'], entry.target) >= 0 &&
 				shunt[id] == entry.target;
 			const protectable = p.id == 'claude' || p.id == 'openai' || shunt[id + '_dof_strict'] == '1';
-			if (entry.strict && (!protectable || !p.leak || (!valid[entry.target] && entry.target != '_blackhole')))
+			if (entry.strict && (!protectable || !p.leak))
 				return { state: 'invalid' };
-			if (!entry.strict && entry.target == '@shared') {
-				if (!shared.stored_target)
+			if (entry.target == '@shared') {
+				if (entry.strict && index(['claude', 'openai'], p.id) < 0)
+					return { state: 'invalid' };
+				const blocked = entry.strict && linked[id] && shunt[id] == '_blackhole';
+				if (!shared.stored_target && !blocked)
 					return { state: 'choose_shared' };
-				mappings[id] = shared.stored_target;
+				mappings[id] = shared.stored_target ?? '_blackhole';
 				linked[id] = true;
 			} else {
 				if (!valid[entry.target] && !same_direct && !(entry.strict && entry.target == '_blackhole'))
@@ -800,11 +806,12 @@ function configured_routes(ctx, shunt, data, nodes, shared) {
 			delete linked[id];
 		}
 		mappings[id + '_dof_strict'] = entry.enabled && entry.strict ? '1' : null;
-		mappings[id + '_dof_name'] = entry.enabled && entry.strict ?
+		const pinned = entry.enabled && entry.strict && entry.target != '@shared';
+		mappings[id + '_dof_name'] = pinned ?
 			(valid[entry.target]?.remarks ?? shunt[id + '_dof_name']) : null;
-		mappings[id + '_dof_group'] = entry.enabled && entry.strict ?
+		mappings[id + '_dof_group'] = pinned ?
 			(valid[entry.target]?.group ?? shunt[id + '_dof_group']) : null;
-		mappings[id + '_dof_proxy'] = entry.enabled && entry.strict ?
+		mappings[id + '_dof_proxy'] = pinned ?
 			(entry.target == '_blackhole' ? shunt[id + '_dof_proxy'] :
 				is_personal_proxy(valid[entry.target]) ? entry.target : null) : null;
 	}
@@ -843,7 +850,7 @@ function configured_routes(ctx, shunt, data, nodes, shared) {
 	}
 	mappings.doxfie_shared_rules = keys(linked);
 	if (data.wizard)
-		mappings.doxfie_setup = '1';
+		mappings.doxfie_setup = 'checking';
 	if (!set_options(ctx, conf, profile, mappings) || !sync_rule_fakedns(ctx, profile))
 		return { state: 'failed' };
 	if (data.wizard && !set_options(ctx, conf, '@global[0]', { enabled: '1', client_proxy: '1', localhost_proxy: '1' }))
@@ -897,6 +904,7 @@ function action(name, data, ctx, active, nodes, shared) {
 			return { state: 'conflict' };
 		if (type(data.id) != 'string' || (data.id != '' && !match(data.id, /^dx_(custom|other|list_[a-z0-9_]{1,32})$/)) ||
 			type(data.remove) != 'bool' || (data.accept_overlap != null && type(data.accept_overlap) != 'bool') ||
+			(data.accept_restart != null && type(data.accept_restart) != 'bool') ||
 			type(data.name) != 'string' || length(data.name) > 160 ||
 			type(data.target) != 'string' || length(data.target) > 80 || type(data.strict) != 'bool' ||
 			type(data.entries) != 'array' || length(data.entries) > 500 ||
@@ -905,7 +913,7 @@ function action(name, data, ctx, active, nodes, shared) {
 		const allowed = data.target == '@shared' ? !!shared.stored_target :
 			!!length(filter(nodes, node => node['.name'] == data.target));
 		return launch(name, { id: data.id, profile: data.profile, revision: data.revision,
-			remove: data.remove, accept_overlap: data.accept_overlap == true,
+			remove: data.remove, accept_overlap: data.accept_overlap == true, accept_restart: data.accept_restart == true,
 			name: data.name, target: data.target, strict: data.strict, entries: data.entries,
 			allowed, shared_target: shared.stored_target });
 	}
@@ -948,6 +956,12 @@ function action(name, data, ctx, active, nodes, shared) {
 		(data.profile && data.profile != active['.name']) || state().state == 'running')
 		return { state: 'conflict' };
 
+	if (name == 'wizard_finish') {
+		if (active.doxfie_setup != 'checking' || !subscription_info(ctx).managed)
+			return { state: 'conflict' };
+		return { state: ctx.set(conf, active['.name'], 'doxfie_setup', '1') && ctx.commit(conf) ? 'done' : 'failed' };
+	}
+
 	let result;
 	if (name == 'vpn') {
 		if (type(data.enabled) != 'bool' || type(data.expected) != 'bool' ||
@@ -974,11 +988,18 @@ function action(name, data, ctx, active, nodes, shared) {
 	return job;
 }
 
+function plain_log(contents) {
+	return replace(contents, /\x1b\[[0-?]*[ -\/]*[@-~]/g, '');
+}
+
 function logs(only_errors) {
-	const proc = popen("tail -n 150 /tmp/log/passwall2.log 2>/dev/null; tail -n 50 /tmp/doxfie-maintenance.log 2>/dev/null; logread -e ' doxfie-support:' 2>/dev/null | tail -n 25", 'r');
+	const proc = popen("tail -n 150 /tmp/log/passwall2.log 2>/dev/null; " +
+		"tail -n 50 /tmp/doxfie-maintenance.log 2>/dev/null; " +
+		"tail -n 30 /tmp/zapret-manager-luci/install_zapret.log 2>/dev/null | sed '/^__DONE__ /d'; " +
+		"logread -e ' doxfie-support:' 2>/dev/null | tail -n 25", 'r');
 	if (!proc)
 		return [];
-	const lines = split(proc.read(65536) ?? '', '\n');
+	const lines = split(plain_log(proc.read(65536) ?? ''), '\n');
 	proc.close();
 	const secrets = [];
 	cursor().foreach(conf, 'nodes', node => {
@@ -993,7 +1014,7 @@ function logs(only_errors) {
 		});
 }
 
-export { hostname, catalog, presets, state, finish, route_apply_file, route_apply_state, subscription_info, subscription_link, details, update_preset_rule, action, logs, launch, configured_routes };
+export { hostname, catalog, presets, state, finish, route_apply_file, route_apply_state, subscription_info, subscription_link, details, update_preset_rule, action, logs, plain_log, launch, configured_routes };
 export { is_personal_proxy, proxy_public, proxy_host, proxy_kind, proxy_sni, proxy_node, proxy_references,
 	valid_proxy_auth, save_proxy, delete_proxy, configure_xray };
 

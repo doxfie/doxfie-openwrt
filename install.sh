@@ -15,6 +15,24 @@ SHUNT="rulenode"
 step() { echo; echo "[$1] $2"; }
 die()  { echo; echo "ОШИБКА: $*" >&2; exit 1; }
 
+# The installer also runs before the panel's download helper is installed.
+github_fetch() {
+  local attempt=1 code
+  while :; do
+    curl --disable -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 "$@" && return 0
+    code=$?
+    case "$code" in
+      5|6|7|16|18|28|35|52|55|56|92|95|96|97) ;;
+      *) break ;;
+    esac
+    [ "$attempt" -lt 3 ] || break
+    sleep 2
+    attempt=$((attempt + 1))
+  done
+  logger -t doxfie -p daemon.err "Скачивание с GitHub: curl $code" || true
+  return "$code"
+}
+
 case "${1:-}" in --doxfie|'') ;; *) die "неизвестный параметр" ;; esac
 cache=/etc/doxfie-packages
 panel_version() { apk list --installed luci-app-doxfie 2>/dev/null | sed -n 's/^luci-app-doxfie-\([^ ]*\) .*/\1/p'; }
@@ -121,8 +139,12 @@ oldmask=$(umask)
 umask 077
 tmp=$(mktemp -d /tmp/doxfie-install.XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
+if ! mkdir /tmp/doxfie-install.lock 2>/dev/null; then die "установка уже запущена"; fi
+trap 'rm -rf "$tmp"; rmdir /tmp/doxfie-install.lock' EXIT
+apk info >"$tmp/packages-before.txt"
+command -v curl >/dev/null 2>&1 || apk add curl || die "не удалось установить curl для загрузки пакета"
 manifest=https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/latest.json
-wget -T 15 -O "$tmp/latest" "$manifest" || die "не скачался манифест"
+github_fetch --max-time 15 --max-filesize 32768 -o "$tmp/latest" "$manifest" || die "не скачался манифест"
 get() { jsonfilter -i "$tmp/latest" -e "@.$1"; }
 version=$(get version)
 echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$' || die "неверная версия"
@@ -136,16 +158,15 @@ legacy_release="https://github.com/doxfie-guides/doxfievpn-openwrt/releases/down
 # Raw GitHub works on some connections where the Release endpoint times out.
 mirror_host=https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main
 mirror="$mirror_host/releases/v$version/${bundle##*/}"
-wget -T 15 -O "$bundle" "$mirror" || wget -T 30 -O "$bundle" "$release" || die "не скачался пакет"
+github_fetch --max-time 15 --max-filesize 2097152 -o "$bundle" "$mirror" ||
+  github_fetch --max-time 30 --max-filesize 2097152 -o "$bundle" "$release" || die "не скачался пакет"
 hash=$(get sha256)
 [ "$(sha256sum "$bundle" | cut -d' ' -f1)" = "$hash" ] || die "SHA256 не совпадает"
 old=$(panel_version)
 [ -z "$old" ] || [ "$(apk version -t "$old" "$version")" != '>' ] || die "уже установлена более новая панель"
-if ! mkdir /tmp/doxfie-install.lock 2>/dev/null; then die "установка уже запущена"; fi
-trap 'rm -rf "$tmp"; rmdir /tmp/doxfie-install.lock' EXIT
 backup=$(mktemp -d "/root/doxfie-preinstall-$(date +%Y%m%d-%H%M%S)-XXXXXX")
 echo "Копия конфигурации: $backup"
-apk info >"$backup/packages-before.txt"
+cp "$tmp/packages-before.txt" "$backup/packages-before.txt"
 if [ -x /etc/init.d/https-dns-proxy ] && /etc/init.d/https-dns-proxy enabled; then touch "$backup/doh-enabled"; fi
 for conf in passwall2 dhcp network system https-dns-proxy; do
   if [ -f "/etc/config/$conf" ]; then cp -p "/etc/config/$conf" "$backup/$conf"; fi

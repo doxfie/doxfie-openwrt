@@ -1,0 +1,21 @@
+#!/bin/sh
+
+# Retry only transport errors. HTTP and local file errors keep their curl status.
+attempt=1
+while :; do
+  # PassWall2 consumes headers from stdout. Return only the final attempt.
+  response=$(curl --disable "$@")
+  code=$?
+  case "$code" in
+    5|6|7|16|18|28|35|52|55|56|92|95|96|97) ;;
+    *) break ;;
+  esac
+  [ "$attempt" -lt 3 ] || break
+  sleep 2
+  attempt=$((attempt + 1))
+done
+[ -z "$response" ] || printf '%s\n' "$response"
+if [ "$code" -ne 0 ]; then
+  logger -t doxfie -p daemon.err "Скачивание с GitHub: curl $code" || true
+fi
+exit "$code"

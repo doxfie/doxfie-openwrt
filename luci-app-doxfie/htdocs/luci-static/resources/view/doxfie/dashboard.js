@@ -152,15 +152,76 @@ function switchRow(label, enabled, onChange, disabled, id, pending = false) {
 		checkbox(pending ? label + ' · Сохраняем…' : label, enabled, onChange, disabled, id));
 }
 
-function siteChoices(data, sharedAvailable) {
+function presetSwitch(label, checked, onChange, disabled, id, protectionFor) {
+	const button = E('button', {
+		id, type: 'button', role: 'switch', class: 'dx-switch dx-switch-small',
+		'aria-checked': String(!!checked),
+		'aria-label': protectionFor ? label + ' — ' + protectionFor : label
+	}, [E('span', { class: 'dx-switch-knob', 'aria-hidden': 'true' })]);
+	button.disabled = !!disabled;
+	button.addEventListener('click', async () => {
+		const motion = window.matchMedia('(prefers-reduced-motion: no-preference)').matches && button.animate;
+		const backgroundColor = motion && getComputedStyle(button).backgroundColor;
+		const transform = motion && getComputedStyle(button.firstElementChild).transform;
+		await onChange(!checked);
+		const updated = document.getElementById(id);
+		if (!updated || updated === button)
+			return;
+		updated.focus({ preventScroll: true });
+		if (motion) {
+			// The draft redraw replaces the button, so animate from the previous element's state.
+			const timing = { duration: 240, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' };
+			updated.animate([{ backgroundColor }, { backgroundColor: getComputedStyle(updated).backgroundColor }], timing);
+			const knob = updated.firstElementChild;
+			knob.animate([{ transform }, { transform: getComputedStyle(knob).transform }], timing);
+		}
+	});
+	const control = E('div', { class: 'dx-preset-toggle' + (protectionFor ? ' dx-preset-protection' : '') }, [
+		button, E('label', { class: 'dx-label', for: id }, label)
+	]);
+	if (!protectionFor)
+		return control;
+
+	const helpId = id + '-help';
+	const help = E('span', { id: helpId, role: 'tooltip', class: 'dx-preset-help' },
+		'Если VPN недоступен, сервис не сможет подключиться напрямую.');
+	button.setAttribute('aria-describedby', helpId);
+	control.append(help);
+	const show = visible => help.classList.toggle('dx-preset-help-visible', visible);
+	control.addEventListener('pointerenter', event => {
+		if (event.pointerType !== 'touch')
+			show(true);
+	});
+	control.addEventListener('pointerleave', () => {
+		if (!button.matches(':focus-visible'))
+			show(false);
+	});
+	button.addEventListener('focus', () => {
+		if (button.matches(':focus-visible'))
+			show(true);
+	});
+	button.addEventListener('blur', () => {
+		if (!control.matches(':hover'))
+			show(false);
+	});
+	control.addEventListener('keydown', event => {
+		if (event.key === 'Escape' && help.classList.contains('dx-preset-help-visible')) {
+			show(false);
+			event.stopPropagation();
+		}
+	});
+	return control;
+}
+
+function siteChoices(data, sharedAvailable, sharedLabel = defaultServerLabel) {
 	return [
-		...(sharedAvailable ? [[sharedRoute, defaultServerLabel]] : []),
+		...(sharedAvailable ? [[sharedRoute, sharedLabel]] : []),
 		...data.nodes.map(node => [node.id, bridgeName(node)]),
 		...(data.proxies ?? []).map(proxy => [proxy.id, proxy.name + ' · ' + proxyTypeName[proxy.kind]])
 	];
 }
 
-function checkedServices(result, enabled = true) {
+function checkedServices(result, { enabled = true, vpnState, placeholder = '—', renderStatus } = {}) {
 	const curlErrors = { 6: 'Ошибка DNS', 7: 'Нет соединения', 28: 'Таймаут', 35: 'Ошибка TLS' };
 	const labels = {
 		youtube: 'YouTube', telegram: 'Telegram', chatgpt: 'ChatGPT',
@@ -168,12 +229,14 @@ function checkedServices(result, enabled = true) {
 	};
 	return Object.entries(labels).map(([id, label]) => {
 		const check = result?.[id];
-		const off = !enabled || check?.state === 'vpn_off';
-		const status = off ? 'VPN выключен' : !check ? '—' :
+		const off = !enabled || vpnState === 'off' || check?.state === 'vpn_off';
+		const notReady = vpnState === 'not_ready';
+		const status = off ? 'VPN выключен' : notReady ? 'VPN не запущен' : !check ? placeholder :
 			check.ok && Number.isFinite(check.ms) ? Math.round(check.ms) + ' мс' :
 			check.exitcode ? curlErrors[check.exitcode] ?? 'Ошибка curl ' + check.exitcode :
 			check.code ? 'HTTP ' + check.code : 'Нет ответа';
-		return row(label, status, dot(off || !check ? 'neutral' : check.ok ? 'good' : 'bad'));
+		return row(label, renderStatus?.(id, status) ?? status,
+			dot(off || notReady || !check ? 'neutral' : check.ok ? 'good' : 'bad'));
 	});
 }
 
@@ -293,7 +356,12 @@ function subscriptionEditor(ui) {
 	];
 }
 
-function wizardSubscription(ui) {
+function wizardSubscription(ui, connected) {
+	if (connected)
+		return E('section', { class: 'dx-card dx-row dx-wizard-sub-connected' }, [
+			E('span', { class: 'dx-label' }, 'Подписка подключена'),
+			actionButton('Далее', () => ui.goToWizardStep(2), ui.busy, 'dx-apply')
+		]);
 	const input = subscriptionInput(ui);
 	input.setAttribute('aria-describedby', 'dx-wizard-sub-hint');
 	const next = ui.action('subscription_save', 'Далее', ui.connectSubscription, ui.busy, 'Подключаем…', 'dx-apply');
@@ -337,9 +405,9 @@ function presetRows(data, ui, wizard) {
 		const current = data.management.presets.find(entry => entry.id === preset.id);
 		const id = preset.id;
 		const presetDisabled = disabled || !current.owned;
-		const [label, toggle] = checkbox(current.name, preset.enabled, async enabled => {
+		const toggleId = 'dx-p-' + id;
+		const toggle = presetSwitch(current.name, preset.enabled, async enabled => {
 			if (id === 'github' && !enabled) {
-				toggle.checked = true;
 				if (!await confirmDialog({
 					title: 'Выключить GitHub и обновления роутера?',
 					text: 'Обновления админки и пакетов скачиваются с GitHub. Если у провайдера GitHub медленный или недоступен, обновления перестанут скачиваться. Выключить?',
@@ -351,17 +419,29 @@ function presetRows(data, ui, wizard) {
 				const entry = config.presets.find(row => row.id === id);
 				entry.enabled = enabled;
 				if (enabled && !entry.target)
-					entry.target = entry.strict ? (wizard ? (config.defaultServer ?? wizardSharedChoice(data)).target : '') :
-						(wizard || data.shunt?.shared?.ready ? sharedRoute : '');
+					entry.target = wizard || data.shunt?.shared?.ready ? sharedRoute : '';
 			}, wizard);
-		}, presetDisabled, 'dx-p-' + id);
+		}, presetDisabled, toggleId);
 		const invalid = ui.invalidPresets?.has(id);
-		const controls = [toggle, label];
+		const protectedRow = presetProtectionAvailable(current);
+		const controls = [toggle];
+		if (preset.enabled && protectedRow) {
+			const protectionId = 'dx-p-strict-' + id;
+			controls.push(presetSwitch('Kill switch', preset.strict, strict => {
+				ui.editConfig(config => {
+					const entry = config.presets.find(row => row.id === id);
+					entry.strict = strict;
+					if ((strict && ['_direct', '_default'].includes(entry.target)) || (!strict && entry.target === '_blackhole'))
+						entry.target = wizard || data.shunt?.shared?.ready ? sharedRoute : '';
+				}, wizard);
+			}, presetDisabled, protectionId, current.name));
+		}
 		if (preset.enabled) {
 			const blocked = preset.strict && preset.target === '_blackhole';
-			const values = siteChoices(data, !preset.strict && (wizard || !!data.shunt?.shared?.ready));
+			const values = siteChoices(data, wizard || !!data.shunt?.shared?.ready || preset.target === sharedRoute,
+				'По умолчанию');
 			if (preset.target === '_direct' || preset.target === '_default')
-				values.unshift([preset.target, preset.target === '_direct' ? 'Напрямую' : 'По умолчанию']);
+				values.unshift([preset.target, preset.target === '_direct' ? 'Напрямую' : 'Маршрут PassWall2']);
 			if (blocked)
 				values.unshift(['_blackhole', 'Доступ закрыт']);
 			const selected = values.some(([value]) => value === preset.target) ? preset.target : '';
@@ -376,19 +456,9 @@ function presetRows(data, ui, wizard) {
 				select.setAttribute('aria-invalid', 'true');
 			controls.push(select);
 		}
-		rows.push(E('div', { class: 'dx-row dx-preset-row' }, controls));
+		rows.push(E('div', { class: 'dx-row dx-preset-row' + (protectedRow ? ' dx-preset-row-protected' : '') }, controls));
 		if (preset.enabled && !wizard)
 			rows.push(...proxyOverrideWarning(data, preset.target, ui));
-		if (preset.enabled && presetProtectionAvailable(current))
-			rows.push(E('div', { class: 'dx-row dx-preset-protection' },
-				checkbox('Не пускать напрямую — ' + current.name, preset.strict, strict => ui.editConfig(config => {
-					const entry = config.presets.find(row => row.id === id);
-					entry.strict = strict;
-					if (strict && entry.target === sharedRoute)
-						entry.target = wizard ? (config.defaultServer ?? wizardSharedChoice(data)).target : '';
-					if (!strict && entry.target === '_blackhole')
-						entry.target = wizard || data.shunt?.shared?.ready ? sharedRoute : '';
-				}, wizard), presetDisabled, 'dx-p-strict-' + id)));
 	}
 	return rows;
 }
@@ -464,7 +534,7 @@ function listCard(data, ui, list) {
 	const title = E('input', { class: 'dx-input', value: current.name, placeholder: 'Название списка',
 		id: titleId, maxlength: 40 });
 	title.disabled = disabled;
-	title.addEventListener('change', () => edit(next => { next.name = title.value; }, false));
+	title.addEventListener('input', () => edit(next => { next.name = title.value; }, false));
 
 	const input = E('textarea', { class: 'dx-input dx-list-input', rows: 2,
 		placeholder: 'example.com, geosite:youtube, 192.0.2.0/24', 'aria-label': 'Записи списка' });
@@ -507,7 +577,8 @@ function listCard(data, ui, list) {
 		choices.push([current.target, 'Сервер недоступен']);
 	const target = control('Сервер', choices, current.target,
 		value => edit(next => { next.target = value; }), disabled, 'dx-list-target-' + key, 'Выбрать сервер');
-	const save = remove => ui.saveList({ ...current, id: list.id, name: title.value.trim(), remove,
+	const save = (remove, acceptRestart = false) => ui.saveList({ ...current, id: list.id, name: title.value.trim(),
+		remove, accept_restart: acceptRestart,
 		revision: current.revision ?? data.management.lists_revision }, action, key);
 	return section(original?.name || 'Новый список', [
 		E('div', { class: 'dx-row dx-list-head' }, [
@@ -532,9 +603,11 @@ function listCard(data, ui, list) {
 				ui.draw();
 			}, disabled)] : []),
 			...(list.id ? [actionButton('Удалить список', async () => {
-				if (await confirmDialog({ title: 'Удалить список?', text: original.name,
+				const restart = !!data.enabled;
+				if (await confirmDialog({ title: 'Удалить список?', text: restart ?
+					'VPN перезапустится, соединения прервутся на несколько секунд.' : original.name,
 					confirm: 'Удалить', danger: true }))
-					save(true);
+					save(true, restart);
 			}, disabled, 'dx-retry dx-danger dx-list-delete')] : [])
 		])
 	]);
@@ -668,7 +741,7 @@ function panelUpdate(management, ui, disabled) {
 	])];
 }
 
-function updateSchedule({ auto_updates: sources, subscription }, ui, disabled) {
+function updateSchedule({ auto_updates: sources, subscription, router_clock: clock }, ui, disabled) {
 	const items = ui.updateDraft ?? Object.fromEntries(Object.entries(sources).map(([id, source]) =>
 		[id, { enabled: source.enabled, scheduled: source.scheduled }]));
 	const labels = { subscription_refresh: 'Подписка', presets_sync: 'Пресеты', geo: 'Базы сайтов' };
@@ -723,7 +796,8 @@ function updateSchedule({ auto_updates: sources, subscription }, ui, disabled) {
 		...rows,
 		...ui.errors('subscription_refresh', 'updates_save'),
 		E('div', { class: 'dx-row dx-schedule-actions' }, [
-			E('span', { class: 'dx-help' }, 'Ежедневно по времени роутера'),
+			E('span', { class: 'dx-help' }, clock?.zone ?
+				'Ежедневно по времени роутера (' + clock.zone + ')' : 'Ежедневно по времени роутера'),
 			save
 		])
 	]);
@@ -982,7 +1056,6 @@ function supportCopy(code, ui, disabled) {
 	], async () => {
 		if (!await ui.copySupportKey() || !copy.isConnected)
 			return;
-		copy.focus({ preventScroll: true });
 		icon.src = `${assets}/check.svg`;
 		feedback.textContent = 'Публичный ключ скопирован';
 		window.clearTimeout(timer);
@@ -997,40 +1070,58 @@ function supportCopy(code, ui, disabled) {
 	return [copy, feedback];
 }
 
-function supportCard(support, ui) {
+function supportModes(support, ui, readOnly) {
+	const options = [['off', 'Выключен'], ['temporary', 'На 2 часа'], ['permanent', 'Постоянно']];
+	return E('div', { class: 'dx-support-modes', role: 'group', 'aria-label': 'Режим доступа для поддержки',
+		'aria-busy': String(!!ui.supportBusy) }, options.map(([value, label]) => {
+		const button = actionButton(label, () => {
+			if (value !== support.mode)
+				ui.setSupport(value);
+		}, readOnly || (!support.available && value !== 'off'), 'dx-support-segment');
+		button.dataset.dxAction = `support_mode_${value}`;
+		button.setAttribute('aria-pressed', String(value === support.mode));
+		if (ui.supportBusy)
+			button.setAttribute('aria-disabled', 'true');
+		return button;
+	}));
+}
+
+function statusTransition(previous, value) {
+	if (previous == null || previous === value || !window.matchMedia('(prefers-reduced-motion: no-preference)').matches)
+		return value;
+	const outgoing = E('span', { class: 'dx-check-outgoing', 'aria-hidden': 'true' }, previous);
+	outgoing.addEventListener('animationend', () => outgoing.remove(), { once: true });
+	return E('span', { class: 'dx-check-swap' }, [outgoing, E('span', { class: 'dx-check-incoming' }, value)]);
+}
+
+function supportCard(support, ui, previousStatus) {
 	const readOnly = !L.hasViewPermission();
-	const disabled = readOnly || !support.available || ui.supportBusy;
-	const [modeLabel, mode] = control('Режим', [
-		['off', 'Выключен'], ['temporary', 'На 2 часа'], ['permanent', 'Постоянно']
-	], support.mode, value => {
-		mode.value = support.mode;
-		ui.setSupport(value);
-	}, disabled, 'dx-support-mode');
 	const seconds = supportSeconds(support);
-	return section('Доступ для поддержки', [
+	const status = supportStatus(support, seconds);
+	const card = section('Доступ для поддержки', [
 		E('div', { class: 'dx-row dx-support-header' }, [
 			E('span', { class: 'dx-support-state' }, [
 				E('span', { class: `dx-dot${support.state === 'open' && seconds !== 0 ? ' dx-good' : ''}`,
 					'aria-hidden': 'true', 'data-dx-support-dot': '' }),
-				E('span', { 'data-dx-support-status': '', role: 'status' }, supportStatus(support, seconds))
+				E('span', { 'data-dx-support-status': status, role: 'status' }, statusTransition(previousStatus, status)),
+				E('span', { class: 'dx-value dx-support-timer', 'data-dx-support-timer': '' }, supportRemaining(seconds))
 			]),
-			E('span', { class: 'dx-support-actions' }, [
-				E('span', { class: 'dx-value dx-support-timer', 'data-dx-support-timer': '' }, supportRemaining(seconds)),
-				actionButton('Закрыть', () => ui.setSupport('off'),
-					readOnly || ui.supportBusy || support.mode === 'off', 'dx-retry dx-support-close')
+			supportModes(support, ui, readOnly)
+		]),
+		E('div', { class: 'dx-row dx-support-key-row' }, [
+			E('span', { class: 'dx-label' }, 'Код для поддержки'),
+			...(support.code ? supportCopy(support.code, ui, readOnly || ui.supportBusy) : [
+				E('span', { class: 'dx-value', 'aria-label': 'Код недоступен' }, '—')
 			])
 		]),
-		E('div', { class: 'dx-row' }, [modeLabel, mode]),
 		...(support.code ? [
-			E('div', { class: 'dx-row dx-support-key-row' }, [
-				E('span', { class: 'dx-label' }, 'Код для поддержки'),
-				...supportCopy(support.code, ui, readOnly || ui.supportBusy)
-			]),
-			E('p', { class: 'dx-note', 'data-dx-support-registration': '', hidden: support.state === 'pending' ? null : '' },
+			E('p', { class: 'dx-note' },
 				'Отправь публичный ключ в поддержку для регистрации роутера.')
 		] : []),
 		...ui.errors('support')
 	]);
+	card.dataset.dxSupportCard = '';
+	return card;
 }
 
 function home(data, ui) {
@@ -1050,7 +1141,9 @@ function home(data, ui) {
 				E('span', { class: 'dx-chevron', 'aria-hidden': 'true' })
 			])
 		]),
-		...(data.management ? [section('Проверка сервисов с роутера', [...checkedServices(ui.services, data.enabled), ...ui.errors('checks')],
+		...(data.management ? [section('Проверка сервисов с роутера', [
+			...checkedServices(ui.services, { enabled: data.enabled, vpnState: ui.serviceCheckState }), ...ui.errors('checks')
+		],
 			ui.action('checks', 'Проверить', () => ui.run('checks', {}, ''),
 				ui.busy || !L.hasViewPermission(), 'Проверяем…'))] : []),
 		section('Состояние', [
@@ -1415,13 +1508,38 @@ function wizardDefaultServer(data, ui) {
 	}, ui.busy || !options.length, 'dx-wizard-default-server', 'Выбрать сервер');
 	select.setAttribute('aria-describedby', 'dx-wizard-default-server-help');
 	return E('section', { class: 'dx-card' }, [
-		E('div', { class: 'dx-row' }, [label, select]),
-		E('p', { class: 'dx-note', id: 'dx-wizard-default-server-help' }, 'Через этот сервер подключаются сайты и сервисы с настройкой «Сервер по умолчанию».' +
-			(choice.mode === 'auto' ? ' В режиме «Авто» VPN выбирает доступный сервер с наименьшей задержкой.' : ''))
+		E('p', { class: 'dx-row dx-help dx-wizard-intro', id: 'dx-wizard-default-server-help' },
+			'Через этот сервер подключаются сайты и сервисы с настройкой «Сервер по умолчанию».' +
+			(choice.mode === 'auto' ? ' В режиме «Авто» VPN выбирает доступный сервер с наименьшей задержкой.' : '')),
+		E('div', { class: 'dx-row' }, [label, select])
 	]);
 }
 
 const wizardStorageKey = 'doxfie.setup.draft';
+
+function wizardZone(clock, selected) {
+	if (!clock?.zones?.length)
+		return '';
+	const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+	return selected ?? [browserZone, browserZone?.replace(/_/g, ' ')].find(zone => clock.zones.includes(zone)) ?? '';
+}
+
+function wizardClock(clock, ui) {
+	if (!clock)
+		return null;
+	const rows = [E('p', { class: 'dx-row dx-help dx-wizard-intro', id: 'dx-wizard-zone-help' },
+		'При обновлении подписки и геобаз VPN может перезапуститься на несколько секунд. Поэтому автообновления по умолчанию запланированы на раннее утро по местному времени.')];
+	if (clock.zones.length) {
+		const options = [['', 'Выбрать часовой пояс'], ...clock.zones.map(zone => [zone, zone])];
+		const [label, field] = control('Часовой пояс', options, wizardZone(clock, ui.configDraft?.zone), zone => {
+			ui.editConfig(config => { config.zone = zone; }, true);
+			document.getElementById('dx-wizard-zone')?.focus({ preventScroll: true });
+		}, ui.busy, 'dx-wizard-zone');
+		field.setAttribute('aria-describedby', 'dx-wizard-zone-help');
+		rows.push(E('div', { class: 'dx-row dx-wizard-zone-row' }, [label, field]));
+	}
+	return section('Часовой пояс роутера', rows);
+}
 
 function wizardRevision(data) {
 	return JSON.stringify([
@@ -1434,33 +1552,84 @@ function wizardRevision(data) {
 
 function setupScreen(data, ui) {
 	const step = ui.wizardStep();
+	const reached = ui.wizardReach();
+	const canEdit = L.hasViewPermission();
 	const heading = E('h1', { class: 'dx-wizard-title' }, ['Настройка DoxfieVPN']);
 	const progress = E('ol', { class: 'dx-steps', 'aria-label': 'Этапы настройки' },
-		['Подписка', 'Что через VPN', 'Проверка'].map((label, index) =>
-			E('li', { 'aria-current': step === index + 1 ? 'step' : 'false', class: step > index + 1 ? 'dx-step-complete' : '' },
-				[step > index + 1 ? E('span', { class: 'dx-step-check', 'aria-hidden': 'true' }) : '', label])));
+		['Подписка', 'Что через VPN', 'Проверка'].map((label, index) => {
+			const number = index + 1;
+			const complete = number < reached;
+			const current = step === number;
+			const title = [complete && !current ? E('span', { class: 'dx-step-check', 'aria-hidden': 'true' }) : '',
+				E('span', {}, label)];
+			return E('li', { 'aria-current': current ? 'step' : null, class: complete ? 'dx-step-complete' : '' },
+				canEdit && !current && number <= reached ?
+					actionButton(title, () => ui.goToWizardStep(number), ui.busy, 'dx-step-link') :
+					E('span', { class: 'dx-step-link' }, title));
+		}));
 	const header = E('div', { class: 'dx-wizard-header' }, [heading, progress]);
-	if (!L.hasViewPermission())
+	if (!canEdit)
 		return [header, section('Первая настройка', [row('Требуется доступ на изменение', '')])];
 	if (step === 1)
-		return [header, wizardSubscription(ui)];
+		return [header, E('div', { class: 'dx-wizard-subscription' }, [
+			wizardSubscription(ui, data.management.subscription.managed),
+			...(data.support ? [
+				E('div', { class: 'dx-wizard-divider', 'aria-hidden': 'true' }, 'или'),
+				supportCard(data.support, ui)
+			] : [])
+		])];
 	if (step === 2) {
 		const finish = ui.action('rules', 'Применить и проверить', () => ui.applyConfiguration(true),
 			ui.busy, 'Применяем…', 'dx-apply');
-		return [header, wizardDefaultServer(data, ui), section('Сайты и сервисы', [
-			E('p', { class: 'dx-row dx-help dx-wizard-sites-intro' }, 'Отметьте, что должно работать через VPN.'),
-			...presetRows(data, ui, true)
-		]),
-			E('div', { class: 'dx-inline-actions dx-wizard-next' }, [finish]),
-			...ui.errors('rules')];
+		return [header, wizardDefaultServer(data, ui), wizardClock(data.management.router_clock, ui),
+			E('div', { class: 'dx-wizard-services' }, [
+				section('Сайты и сервисы', [
+					E('p', { class: 'dx-row dx-help dx-wizard-intro' }, 'Отметьте, что должно работать через VPN.'),
+					...presetRows(data, ui, true)
+				]),
+				E('div', { class: 'dx-inline-actions dx-wizard-next' }, [
+					actionButton('Назад', () => ui.goToWizardStep(1), ui.busy, 'dx-retry dx-wizard-back'), finish
+				]),
+				...ui.errors('rules')
+			])];
 	}
-	return [header, section('Проверка сервисов с роутера', [
-		...checkedServices(ui.services), ...ui.errors('wizard_checks')
-	], ui.pending('wizard_checks') ? E('span', { role: 'status' }, 'Проверяем…') : null),
-		E('div', { class: 'dx-inline-actions dx-wizard-next' }, [actionButton('Готово', () => {
-			ui.wizardDone = false;
-			ui.draw();
-		}, ui.busy, 'dx-apply')])];
+	const checking = ui.pending('wizard_checks');
+	const off = !data.enabled || ui.serviceCheckState === 'off';
+	const notReady = ui.serviceCheckState === 'not_ready' || (!data.running && !ui.serviceCheckState);
+	const checked = !off && !notReady && !!ui.services;
+	const status = checking ? 'Проверяем доступность сервисов с роутера…' :
+		off ? 'VPN выключен. Включи его, чтобы проверить сервисы.' :
+		notReady ? 'VPN включён в настройках, но не запустился. Его можно перезапустить и повторить проверку.' :
+		checked ? 'Проверка завершена. Ниже результаты для каждого сервиса.' : 'Настройки применены. Запусти проверку доступности сервисов с роутера.';
+	const previousTexts = ui.wizardCheckTexts ?? {};
+	ui.wizardCheckTexts = {};
+	const renderStatus = (id, value) => {
+		const previous = previousTexts[id];
+		ui.wizardCheckTexts[id] = value;
+		return statusTransition(previous, value);
+	};
+	return [header, E('div', { class: 'dx-wizard-services' }, [
+		section('Проверка сервисов с роутера', [
+			E('div', { class: 'dx-row dx-wizard-intro dx-wizard-check-intro' }, [
+				E('span', { class: 'dx-help dx-wizard-check-summary', role: 'status' }, renderStatus('summary', status)),
+				ui.action('wizard_checks', checking || !ui.services ? 'Проверить' : 'Проверить снова',
+					() => ui.checkWizard(), ui.busy, 'Проверяем…')
+			]),
+			...checkedServices(checked && !checking ? ui.services : null, {
+				placeholder: checking ? 'Ожидает результата' : 'Не проверен', renderStatus
+			}),
+			...ui.errors('wizard_checks', 'wizard_restart')
+		]),
+		E('div', { class: 'dx-inline-actions dx-wizard-next' }, [
+			actionButton('Назад', () => ui.goToWizardStep(2), ui.busy, 'dx-retry dx-wizard-back'),
+			...(off || notReady ? [ui.action('wizard_restart', off ? 'Включить VPN' : 'Перезапустить VPN',
+				() => ui.restartWizardVpn(!data.enabled), ui.busy, 'Запускаем…')] : []),
+			ui.action('wizard_finish', 'Завершить настройку',
+				() => ui.run('wizard_finish', { profile: data.shunt?.id }, 'Первая настройка завершена'),
+				ui.busy, 'Завершаем…', 'dx-apply')
+		]),
+		...ui.errors('wizard_finish')
+	])];
 }
 
 const tabs = [
@@ -1500,14 +1669,27 @@ return view.extend({
 		const toast = E('div', { class: 'dx-toast', role: 'status', 'aria-atomic': 'true' });
 		const ui = { busy: false, subscriptionUrl: '', subscriptionEditing: false, proxyResults: new Map(), listDrafts: new Map(), listView: new Map(), listWarnings: new Map(),
 			geoInput: '', draw: () => draw() };
-		ui.wizardStep = () => ui.wizardDone ? 3 : data.management.subscription.managed ? 2 : 1;
+		let wizardPage;
+		ui.wizardReach = () => data.management.setup_checking && !ui.configDraft ? 3 :
+			data.management.subscription.managed ? 2 : 1;
+		ui.wizardStep = () => Math.min(wizardPage ?? ui.wizardReach(), ui.wizardReach());
+		ui.goToWizardStep = step => {
+			if (ui.busy || !data?.management?.setup || step > ui.wizardReach())
+				return;
+			wizardPage = step;
+			draw();
+			const current = panel.querySelector('.dx-steps [aria-current="step"]');
+			current?.setAttribute('tabindex', '-1');
+			current?.focus({ preventScroll: true });
+			current?.scrollIntoView({ block: 'nearest' });
+		};
 		const storeWizard = () => {
 			try {
-				if (!data?.management?.setup || ui.wizardDone)
+				if (!data?.management?.setup)
 					sessionStorage.removeItem(wizardStorageKey);
 				else
 					sessionStorage.setItem(wizardStorageKey, JSON.stringify({
-						step: ui.wizardStep(), revision: ui.configDraft ? ui.wizardDraftRevision : wizardRevision(data),
+						page: wizardPage, revision: ui.configDraft ? ui.wizardDraftRevision : wizardRevision(data),
 						config: ui.configDraft ?? null
 					}));
 			} catch { /* The wizard also works when sessionStorage is unavailable. */ }
@@ -1576,7 +1758,7 @@ return view.extend({
 			const valid = validSharedSelection();
 			const error = applyMessage || errors.get('rules');
 			const saving = applying || ui.pending('rules');
-			bar.hidden = (!!data?.management?.setup || ui.wizardDone) || (!hasDrafts() && !saving && !error);
+			bar.hidden = !!data?.management?.setup || (!hasDrafts() && !saving && !error);
 			applyNote.textContent = error ||
 				(valid ? 'Есть несохраненные изменения' : 'Выбери страну на вкладке «Серверы»');
 			applyButton.textContent = saving ? 'Применяем…' : 'Применить';
@@ -1615,14 +1797,42 @@ return view.extend({
 				}
 			}
 		};
+		let closingPicker;
+		let pickerDeadline = 0;
+		let pickerFrame = null;
+		panel.addEventListener('change', event => {
+			if (!event.target.matches('.dx-route-select'))
+				return;
+			const picker = getComputedStyle(event.target, '::picker(select)');
+			if (picker.overlay === 'auto') {
+				closingPicker = event.target;
+				pickerDeadline = picker.transitionProperty.includes('overlay') ? performance.now() + 250 : 0;
+			}
+		}, true);
 		const draw = () => {
 			if (data?.management)
 				storeWizard();
+			// A selection changes the draft immediately. Leave its picker mounted for the fade-out.
+			if (closingPicker?.isConnected && performance.now() < pickerDeadline &&
+				getComputedStyle(closingPicker, '::picker(select)').overlay === 'auto') {
+				pickerFrame ??= requestAnimationFrame(() => {
+					pickerFrame = null;
+					if (panel.isConnected)
+						draw();
+				});
+				return;
+			}
+			if (pickerFrame != null) {
+				cancelAnimationFrame(pickerFrame);
+				pickerFrame = null;
+			}
+			const focusedPicker = closingPicker?.contains(document.activeElement) ? closingPicker.id : null;
+			closingPicker = null;
 			const focusedAction = panel.contains(document.activeElement) ? document.activeElement?.dataset.dxAction : null;
 			const focusedOverride = document.activeElement?.id === 'dx-xray-destination';
 			const visibleTabs = data?.management ? tabs : tabs.slice(0, 3);
 			const id = visibleTabs.find(tab => tab.id === window.location.hash.slice(1))?.id ?? 'home';
-			navigation.hidden = !!data?.management?.setup || !!ui.wizardDone;
+			navigation.hidden = !!data?.management?.setup;
 			heading.hidden = navigation.hidden;
 			links.forEach((link, i) => { link.hidden = i >= visibleTabs.length; });
 			const animate = activeTab != null && activeTab !== id;
@@ -1642,7 +1852,7 @@ return view.extend({
 				if (!data)
 					rows.push(E('div', { class: 'dx-row' }, retry));
 				content = [section('Состояние', rows)];
-			} else if (data.management?.setup || ui.wizardDone) {
+			} else if (data.management?.setup) {
 				content = setupScreen(data, ui);
 			} else if (id === 'servers') {
 				content = servers(data, pingButton, results, checking, currentShared(), applying || ui.busy, onSharedChange, ui);
@@ -1691,6 +1901,8 @@ return view.extend({
 			}
 			if (focusedAction)
 				focusAction(focusedAction);
+			else if (focusedPicker)
+				document.getElementById(focusedPicker)?.focus({ preventScroll: true });
 			drawBar();
 			syncLogTimer();
 		};
@@ -1843,6 +2055,18 @@ return view.extend({
 			toast.textContent = message;
 			toastTimer = window.setTimeout(() => { toast.textContent = ''; }, 6000);
 		};
+		const drawSupport = () => {
+			const card = panel.querySelector('[data-dx-support-card]');
+			if (!card) {
+				draw();
+				return;
+			}
+			const focusedAction = card.contains(document.activeElement) && document.activeElement.dataset.dxAction;
+			const previous = card.querySelector('[data-dx-support-status]').dataset.dxSupportStatus;
+			card.replaceWith(supportCard(data.support, ui, previous));
+			if (focusedAction)
+				focusAction(focusedAction);
+		};
 		ui.setSupport = async mode => {
 			if (ui.supportBusy)
 				return;
@@ -1854,7 +2078,7 @@ return view.extend({
 				return;
 			ui.supportBusy = true;
 			ui.setError('support');
-			draw();
+			drawSupport();
 			try {
 				const result = await manage('support_mode', { mode, confirm: mode === 'permanent' });
 				if (result.support)
@@ -1865,7 +2089,7 @@ return view.extend({
 				ui.setError('support', 'Не удалось изменить доступ для поддержки');
 			} finally {
 				ui.supportBusy = false;
-				draw();
+				drawSupport();
 			}
 		};
 		ui.copySupportKey = async () => {
@@ -1875,6 +2099,7 @@ return view.extend({
 					throw new Error();
 				const copied = await navigator.clipboard?.writeText(key).then(() => true, () => false);
 				if (!copied) {
+					const previous = document.activeElement;
 					const field = E('textarea', { class: 'dx-sub-copy-status', readonly: '', tabindex: '-1' });
 					field.value = key;
 					panel.appendChild(field);
@@ -1885,6 +2110,7 @@ return view.extend({
 							throw new Error();
 					} finally {
 						field.remove();
+						previous?.focus({ preventScroll: true });
 					}
 				}
 				return true;
@@ -1901,8 +2127,12 @@ return view.extend({
 			const seconds = supportSeconds(support);
 			const status = supportStatus(support, seconds);
 			const remaining = supportRemaining(seconds);
+			const readout = panel.querySelector('[data-dx-support-status]');
+			if (readout && readout.dataset.dxSupportStatus !== status) {
+				dom.content(readout, statusTransition(readout.dataset.dxSupportStatus, status));
+				readout.dataset.dxSupportStatus = status;
+			}
 			for (const [selector, text] of [
-				['[data-dx-support-status]', status],
 				['[data-dx-support-timer]', remaining],
 				['[data-dx-support-home-status]', remaining || status]
 			]) {
@@ -1911,9 +2141,6 @@ return view.extend({
 					value.textContent = text;
 			}
 			panel.querySelector('[data-dx-support-dot]')?.classList.toggle('dx-good', support.state === 'open' && seconds !== 0);
-			const registration = panel.querySelector('[data-dx-support-registration]');
-			if (registration)
-				registration.hidden = support.state !== 'pending';
 			const homeRow = panel.querySelector('[data-dx-support-home]');
 			if (homeRow)
 				homeRow.hidden = support.mode === 'off';
@@ -1923,9 +2150,10 @@ return view.extend({
 				updateSupportReadout();
 		}, 1000);
 		let readingSupport = false;
+		const showingWizardSupport = () => data?.management?.setup && ui.wizardStep() === 1;
 		window.setInterval(async () => {
 			if (!panel.isConnected || document.hidden || !data?.support || ui.supportBusy || readingSupport ||
-				(activeTab !== 'service' && activeTab !== 'home'))
+				(activeTab !== 'service' && activeTab !== 'home' && !showingWizardSupport()))
 				return;
 			readingSupport = true;
 			const before = data.support;
@@ -1934,9 +2162,9 @@ return view.extend({
 				if (!support || ui.supportBusy || data?.support !== before)
 					return;
 				data.support = support;
-				if (activeTab === 'service' && (support.mode !== before.mode || support.code !== before.code ||
+				if ((activeTab === 'service' || showingWizardSupport()) && (support.mode !== before.mode || support.code !== before.code ||
 					support.available !== before.available)) {
-					draw();
+					drawSupport();
 					return;
 				}
 				updateSupportReadout();
@@ -1977,8 +2205,12 @@ return view.extend({
 			let reply = await send(action, payload, start);
 			if (reply.services)
 				ui.services = reply.services;
-			if (action === 'vpn' && reply.state === 'done')
+			if (action === 'checks' && reply.state === 'done')
+				ui.serviceCheckState = reply.vpn_state;
+			if ((action === 'vpn' || action === 'restart') && reply.state === 'done') {
 				ui.services = null;
+				ui.serviceCheckState = null;
+			}
 			if (reply.dns)
 				ui.dns = reply.dns;
 			if (reply.geo)
@@ -1995,6 +2227,8 @@ return view.extend({
 				ui.subscriptionLink = null;
 				ui.setError('subscription_link');
 			}
+			if (action === 'subscription_save' && reply.state === 'done')
+				wizardPage = undefined;
 			if (action === 'panel_check' && reply.state === 'done') {
 				if (updated?.management)
 					ui.panelChecked = true;
@@ -2006,7 +2240,7 @@ return view.extend({
 			if (reply.state === 'done' || reply.state === 'preview') {
 				if (success)
 					ui.notify(success);
-			} else if (reply.state !== 'list_overlap' && reply.state !== 'proxy_override_choice') {
+			} else if (!['list_overlap', 'list_restart_confirmation', 'proxy_override_choice'].includes(reply.state)) {
 				const addingSubscription = action === 'subscription_preview' || action === 'subscription_save';
 				const message = reply.state === 'subscription_failed' && addingSubscription ?
 					'Не удалось добавить подписку. Попробуйте ещё раз. Если ошибка повторится, обратитесь в поддержку DoxfieVPN.' :
@@ -2046,7 +2280,18 @@ return view.extend({
 					confirm: 'Сохранить список'
 				}))
 					return;
-				reply = await ui.run('list_save', { ...payload, accept_overlap: true }, success, { key });
+				payload.accept_overlap = true;
+				reply = await ui.run('list_save', payload, success, { key });
+			}
+			if (reply?.state === 'list_restart_confirmation') {
+				if (!await confirmDialog({
+					title: list.remove ? 'Удалить список?' : 'Сохранить список?',
+					text: 'VPN перезапустится, соединения прервутся на несколько секунд.',
+					confirm: list.remove ? 'Удалить' : 'Сохранить',
+					danger: list.remove
+				}))
+					return;
+				reply = await ui.run('list_save', { ...payload, accept_restart: true }, success, { key });
 			}
 			if (reply?.state === 'done') {
 				ui.listDrafts.delete(draftId);
@@ -2171,16 +2416,15 @@ return view.extend({
 			ui.run('vpn', { enabled, expected: data.enabled }, enabled ? 'VPN включен' : 'VPN выключен');
 		};
 		ui.configuration = wizard => {
-			const strictTarget = wizard ? wizardSharedChoice(data).target : '';
+			const defaults = wizard && !data.management.setup_checking;
 			return {
 				profile: data.shunt?.id,
 				revision: data.shunt?.shared?.revision,
 				presets: data.management.presets.map(preset => {
-					const enabled = preset.enabled || (wizard && preset.default && preset.owned);
+					const enabled = preset.enabled || (defaults && preset.default && preset.owned);
 					const strict = preset.enabled ? preset.strict :
-						!!(wizard && preset.strict_default && presetProtectionAvailable(preset));
-					const target = preset.target || (wizard && enabled ?
-						(strict ? strictTarget : sharedRoute) : '');
+						!!(defaults && preset.id === 'claude' && presetProtectionAvailable(preset));
+					const target = preset.target || (wizard && enabled ? sharedRoute : '');
 					return { id: preset.id, enabled, strict, target, expected: preset.raw,
 						expected_linked: preset.linked, expected_strict: preset.strict };
 				})
@@ -2201,8 +2445,8 @@ return view.extend({
 			const available = new Set(siteChoices(data, false).map(([id]) => id));
 			const owned = new Set(data.management.presets.filter(preset => preset.owned).map(preset => preset.id));
 			const missing = config.presets.filter(preset => preset.enabled && owned.has(preset.id) &&
-				!available.has(preset.target) && !(preset.strict ?
-					preset.target === '_blackhole' : [sharedRoute, '_direct', '_default'].includes(preset.target)));
+				!available.has(preset.target) && preset.target !== sharedRoute && !(preset.strict ?
+					preset.target === '_blackhole' : ['_direct', '_default'].includes(preset.target)));
 			ui.invalidPresets = new Set(missing.map(preset => preset.id));
 			if (missing.length) {
 				const names = missing.map(({ id }) => data.management.presets.find(preset => preset.id === id)?.name);
@@ -2215,7 +2459,11 @@ return view.extend({
 			return !missing.length;
 		};
 		const applyWizard = async config => {
-			const { defaultServer, ...prefs } = config;
+			const { defaultServer, zone: draftZone, ...prefs } = config;
+			const clock = data.management.router_clock;
+			const zone = wizardZone(clock, draftZone);
+			if (zone)
+				prefs.clock = { zone, expected: { zone: clock.zone, timezone: clock.timezone } };
 			const apply = current => {
 				const shared = current.shunt.shared;
 				const needsShared = !shared.ready && config.presets.some(preset => preset.enabled && preset.target === sharedRoute);
@@ -2243,6 +2491,13 @@ return view.extend({
 			};
 			return { ...reply, message: reply.message ?? messages[reply.state] };
 		};
+		ui.checkWizard = () => ui.run('checks', {}, '', { key: 'wizard_checks' });
+		ui.restartWizardVpn = async enable => {
+			const reply = await ui.run(enable ? 'vpn' : 'restart', enable ? { enabled: true, expected: false } : {}, '',
+				{ key: 'wizard_restart' });
+			if (reply?.state === 'done')
+				await ui.checkWizard();
+		};
 		ui.applyConfiguration = async wizard => {
 			if (ui.busy || !data.shunt?.shared)
 				return;
@@ -2259,8 +2514,10 @@ return view.extend({
 			if (reply?.state === 'done') {
 				ui.configDraft = null;
 				if (wizard) {
-					ui.wizardDone = true;
-					await ui.run('checks', {}, 'Первая настройка завершена', { refresh: false, key: 'wizard_checks' });
+					wizardPage = undefined;
+					ui.services = null;
+					ui.serviceCheckState = null;
+					await ui.checkWizard();
 				}
 				draw();
 			}
@@ -2300,7 +2557,7 @@ return view.extend({
 		// The log refreshes itself every 5 s while the Service tab is open and the page is visible.
 		let logTimer = null;
 		const syncLogTimer = () => {
-			const open = activeTab === 'service' && !!data?.management && !data.management.setup && !ui.wizardDone;
+			const open = activeTab === 'service' && !!data?.management && !data.management.setup;
 			if (open && !logTimer) {
 				ui.showLogs(ui.onlyErrors, true);
 				logTimer = window.setInterval(() => {
@@ -2321,14 +2578,22 @@ return view.extend({
 				} catch {}
 			}
 			const log = panel.querySelector('.dx-log');
-			if (!log)
-				return;
+			const selection = window.getSelection();
+			if (!log || !selection)
+				return ui.notify('Не удалось скопировать журнал');
 			const range = document.createRange();
 			range.selectNodeContents(log);
-			const selection = window.getSelection();
 			selection.removeAllRanges();
 			selection.addRange(range);
-			ui.notify('Журнал выделен. Нажми Ctrl+C.');
+			try {
+				if (document.execCommand('copy')) {
+					selection.removeAllRanges();
+					return ui.notify('Журнал скопирован');
+				}
+			} catch {}
+			ui.notify(window.matchMedia('(pointer: coarse)').matches ?
+				'Журнал выделен. Нажми и удерживай текст, затем выбери «Скопировать».' :
+				'Журнал выделен. Нажми Ctrl+C.');
 		};
 		ui.downloadBackup = async () => {
 			if (!await confirmDialog({
@@ -2362,9 +2627,12 @@ return view.extend({
 		if (data?.management?.setup) {
 			try {
 				const saved = JSON.parse(sessionStorage.getItem(wizardStorageKey));
-				if (saved?.step === 2 && ui.wizardStep() === 2 && saved.revision === wizardRevision(data)) {
-					ui.configDraft = saved.config;
+				if (saved?.revision === wizardRevision(data)) {
+					if (ui.wizardReach() >= 2)
+						ui.configDraft = saved.config;
 					ui.wizardDraftRevision = saved.revision;
+					if ([1, 2, 3].includes(saved.page) && saved.page <= ui.wizardReach())
+						wizardPage = saved.page;
 				}
 			} catch { /* A missing or unreadable draft falls back to the current configuration. */ }
 		}

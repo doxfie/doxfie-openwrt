@@ -1,6 +1,7 @@
 'use strict';
 
 import { popen, readfile, rename, writefile } from 'fs';
+import timezones from 'luci.zoneinfo';
 
 const config = 'passwall2';
 const section = 'doxfie_updates';
@@ -9,6 +10,65 @@ const status_file = '/etc/doxfie-updates-status.json';
 const default_times = { subscription_refresh: '05:15', presets_sync: '05:30', geo: '05:00' };
 const actions = keys(default_times);
 const clock_pattern = /^(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$/;
+const system_section = '@system[0]';
+
+function router_clock(ctx, offer_selection) {
+	const zone = ctx.get('system', system_section, 'zonename') ?? '';
+	const timezone = ctx.get('system', system_section, 'timezone') ?? '';
+	const clock = localtime(time());
+	const needs_selection = !zone || zone == 'UTC' || zone == 'Etc/UTC';
+	return {
+		zone, timezone,
+		date: sprintf('%02d.%02d.%04d, %02d:%02d', clock.mday, clock.mon, clock.year, clock.hour, clock.min),
+		zones: offer_selection && needs_selection ? sort(uniq(['UTC', ...keys(timezones)])) : []
+	};
+}
+
+function apply_clock() {
+	return system('/etc/init.d/system reload >/dev/null 2>&1 && ' +
+		'if pidof crond >/dev/null; then /etc/init.d/cron restart >/dev/null 2>&1; fi') == 0;
+}
+
+function check_clock(ctx, data) {
+	const zone = data?.zone;
+	const expected = data?.expected;
+	if (type(zone) != 'string' || (zone != 'UTC' && index(keys(timezones), zone) < 0))
+		return { state: 'invalid', message: 'Выбери часовой пояс из списка.' };
+	const timezone = zone == 'UTC' ? 'GMT0' : timezones[zone];
+	const previous_zone = ctx.get('system', system_section, 'zonename');
+	const previous_tz = ctx.get('system', system_section, 'timezone');
+	if (length(ctx.changes('system') ?? {}) || (previous_zone ?? '') != expected?.zone ||
+		(previous_tz ?? '') != expected?.timezone)
+		return { state: 'conflict', message: 'Системные настройки роутера изменились или в LuCI есть несохранённые изменения. Проверь их и попробуй снова.' };
+	return { state: 'valid', timezone, previous_zone, previous_tz };
+}
+
+function save_clock(ctx, data) {
+	const check = check_clock(ctx, data);
+	if (check.state != 'valid')
+		return check;
+	const timezone = check.timezone;
+	const previous_zone = check.previous_zone;
+	const previous_tz = check.previous_tz;
+	const zone = data.zone;
+	if (previous_zone == zone && previous_tz == timezone)
+		return { state: 'done' };
+	if (!ctx.set('system', system_section, 'zonename', zone) ||
+		!ctx.set('system', system_section, 'timezone', timezone) || !ctx.commit('system')) {
+		ctx.revert('system');
+		return { state: 'failed' };
+	}
+	if (apply_clock())
+		return { state: 'done' };
+
+	const restored = (previous_zone == null ? ctx.delete('system', system_section, 'zonename') :
+		ctx.set('system', system_section, 'zonename', previous_zone)) &&
+		(previous_tz == null ? ctx.delete('system', system_section, 'timezone') :
+			ctx.set('system', system_section, 'timezone', previous_tz)) &&
+		ctx.commit('system') && apply_clock();
+	return { state: 'failed', message: restored ? 'Не удалось применить часовой пояс. Прежние настройки восстановлены.' :
+		'Не удалось применить часовой пояс. Проверь системные настройки роутера.' };
+}
 
 function history() {
 	try {
@@ -109,4 +169,4 @@ function save(ctx, items, subscription) {
 	return { state: 'done' };
 }
 
-export { actions, entries, due, record, save };
+export { actions, entries, due, record, save, router_clock, check_clock, save_clock };

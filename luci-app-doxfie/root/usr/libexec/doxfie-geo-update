@@ -3,6 +3,32 @@
 local api = require("luci.passwall2.api")
 local found = {}
 local success_messages = {}
+
+-- Keep PassWall2's proxy selection, timeouts, response headers and checksums.
+local function github_download(run, command, ...)
+    if command:match("^curl ") and
+        (command:match("https://github%.com/[^\"]+\"$") or
+         command:match("https://raw%.githubusercontent%.com/[^\"]+\"$")) then
+        command = command:gsub("%s%-%-retry%s+%d+", "")
+        command = command:gsub("^curl ", "/bin/sh /usr/libexec/doxfie-download --fail ")
+        local code, output = run(command, ...)
+        -- PassWall2 reads the HTTP code from curl's output, including 404.
+        if code == 22 then return 0, output end
+        return code, code == 0 and output or nil
+    end
+    return run(command, ...)
+end
+
+local run, run_as_gid = api.exec_call, api.exec_call_as_gid
+api.exec_call = function(command, ...)
+    return github_download(run, command, ...)
+end
+if run_as_gid then
+    api.exec_call_as_gid = function(command, ...)
+        return github_download(run_as_gid, command, ...)
+    end
+end
+
 for _, name in ipairs({ "geoip", "geosite" }) do
     success_messages[api.i18n.translatef("%s update success.", name)] = name
     success_messages[api.i18n.translatef("%s version is the same and does not need to be updated.", name)] = name

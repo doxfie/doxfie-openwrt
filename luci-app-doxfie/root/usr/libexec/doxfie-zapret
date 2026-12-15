@@ -7,7 +7,7 @@ space=/overlay
 if [ ! -x /opt/zapret-manager-luci/backend.sh ]; then
   installer=/tmp/doxfie-job/zapret-manager.sh
   trap 'rm -f "$installer"' EXIT
-  curl --disable -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 60 --max-filesize 10000000 -o "$installer" https://raw.githubusercontent.com/StressOzz/Zapret-Manager/3b1291badd849ae5ecae535f83a67ec8446b634c/ZapretManager_LuCI.sh
+  /bin/sh /usr/libexec/doxfie-download -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 60 --max-filesize 10000000 -o "$installer" https://raw.githubusercontent.com/StressOzz/Zapret-Manager/3b1291badd849ae5ecae535f83a67ec8446b634c/ZapretManager_LuCI.sh
   echo "8a65a79c7f9a252eb2b5c6843e048c5469c9fc28186e9cc58ffb017cd3daf8d3  $installer" | sha256sum -c -
   (umask 022; sh "$installer" flash </dev/null)
 fi

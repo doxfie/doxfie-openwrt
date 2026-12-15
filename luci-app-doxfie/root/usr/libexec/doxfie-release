@@ -8,7 +8,7 @@ base=https://github.com/doxfie/doxfie-openwrt/releases/download
 mkdir -p "$dir"
 get() { jsonfilter -i "$dir/next" -e "@.$1"; }
 installed() { apk list --installed luci-app-doxfie 2>/dev/null | sed -n 's/^luci-app-doxfie-\([^ ]*\) .*/\1/p'; }
-fetch() { curl --disable -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 4 --max-time "$1" --max-filesize "$2" -o "$3" "$4"; }
+fetch() { /bin/sh /usr/libexec/doxfie-download -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 4 --max-time "$1" --max-filesize "$2" -o "$3" "$4"; }
 fail() { echo "$1"; exit 1; }
 valid_version() { printf '%s\n' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$'; }
 verify_cached() {
@@ -40,7 +40,7 @@ luci_ready() {
 health() {
   /etc/init.d/rpcd reload || return 1
   for i in 1 2 3 4 5 6 7 8; do
-    if ubus -t 2 list luci.doxfie | grep -qx luci.doxfie &&
+    if ubus -t 2 list luci.doxfie 2>/dev/null | grep -qx luci.doxfie &&
        [ -s /www/luci-static/resources/view/doxfie/dashboard.js ] &&
        [ -s /usr/share/luci/menu.d/luci-app-doxfie.json ] &&
        ubus -t 4 call luci.doxfie overview >/dev/null 2>&1 && luci_ready; then return 0; fi

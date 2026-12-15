@@ -84,6 +84,7 @@ if data.action == "preview" then
 elseif data.action == "import" then
 	if not data.id:match("^[A-Za-z0-9_]+$") or not fs.access(preview .. "/body") then os.exit(1) end
 	local get = api.uci_get_c
+	local remark = get(data.id, "remark")
 	api.uci_get_c = function(id, option)
 		local result = get(id, option)
 		if id == data.id and option == nil and type(result) == "table" then
@@ -99,13 +100,20 @@ elseif data.action == "import" then
 	end
 	local set = api.uci_set_c
 	local parsed = false
+	local unchanged = false
+	local unchanged_message = api.i18n.translatef("Subscription: [%s] No changes, no update required.", remark)
+	local log = api.log
+	api.log = function(level, message, ...)
+		if message == unchanged_message then unchanged = true end
+		return log(level, message, ...)
+	end
 	api.uci_set_c = function(id, key, value)
 		if id == data.id and key == "md5" and value and value ~= "" then parsed = true end
 		return set(id, key, value)
 	end
-	arg = {"start", data.id, "manual"}
+	arg = {"start", data.id, data.force and "manual" or nil}
 	dofile("/usr/share/passwall2/subscribe.lua")
-	if not parsed then os.exit(1) end
+	if not parsed and not unchanged then os.exit(1) end
 else
 	os.exit(1)
 end

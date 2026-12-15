@@ -122,6 +122,34 @@ function restore_passwall(contents) {
 		system('chmod 600 /etc/config/passwall2.doxfie-next && mv -f /etc/config/passwall2.doxfie-next /etc/config/passwall2') == 0;
 }
 
+function strict_shared_target(ctx, profile) {
+	const id = profile.doxfie_shared_target;
+	const node = id && ctx.get_all(conf, id);
+	if (profile.doxfie_shared_mode == 'auto') {
+		if (node?.doxfie_owner != profile['.name'] || node.type != 'Xray' || node.protocol != '_balancing' ||
+			node.node_add_mode != 'manual')
+			return '_blackhole';
+		const peers = type(node.balancing_node) == 'array' ? node.balancing_node :
+			node.balancing_node ? [node.balancing_node] : [];
+		const targets = node.fallback_node ? [...peers, node.fallback_node] : peers;
+		return length(peers) && !length(filter(targets, target => {
+			const peer = ctx.get_all(conf, target);
+			return !peer?.address || peer.type != 'Xray' || !peer.protocol || match(peer.protocol, /^_/);
+		})) ? id : '_blackhole';
+	}
+	if (profile.doxfie_shared_mode != 'manual')
+		return '_blackhole';
+	if (node?.address && !settings.is_personal_proxy(node))
+		return id;
+	const matching = [];
+	ctx.foreach(conf, 'nodes', candidate => {
+		if (profile.doxfie_shared_name && candidate.address && !settings.is_personal_proxy(candidate) &&
+			candidate.remarks == profile.doxfie_shared_name && (candidate.group || 'default') == profile.doxfie_shared_group)
+			push(matching, candidate['.name']);
+	});
+	return length(matching) == 1 ? matching[0] : '_blackhole';
+}
+
 function strict_routes(ctx, current, previous) {
 	if (!current)
 		return true;
@@ -130,9 +158,16 @@ function strict_routes(ctx, current, previous) {
 		if (settings.list_rule(rule) && rule.group == current.shunt_group)
 			push(ids, rule['.name']);
 	});
+	const shared = type(current.doxfie_shared_rules) == 'array' ? current.doxfie_shared_rules : [];
 	for (let id in ids) {
 		if (current[id + '_dof_strict'] != '1')
 			continue;
+		if (index(['dx_claude', 'dx_openai'], id) >= 0 && index(shared, id) >= 0) {
+			const target = strict_shared_target(ctx, current);
+			if (current[id] != target && !ctx.set(conf, current['.name'], id, target))
+				return false;
+			continue;
+		}
 		const live = current[id] ? ctx.get_all(conf, current[id]) : null;
 		if (!previous && live?.['.type'] == 'nodes' && live.address)
 			continue;
@@ -229,8 +264,17 @@ function subscription(action, payload) {
 		!ctx.commit(conf))
 		return { state: 'failed' };
 
-	if (!writefile(job + '/subscribe.json', sprintf('%J', { action: 'import', id: section })))
+	const current_nodes = {};
+	ctx.foreach(conf, 'nodes', node => {
+		if (node.group == remark && node.add_mode == '2' && node.address)
+			current_nodes[node.remarks] = true;
+	});
+	const force = action != 'subscription_refresh' || !owned?.md5 ||
+		length(filter(next.nodes, name => !current_nodes[name])) > 0;
+	if (!writefile(job + '/subscribe.json', sprintf('%J', { action: 'import', id: section, force }))) {
+		restore_passwall(old);
 		return { state: 'failed' };
+	}
 	const ok = system('/usr/bin/lua /usr/libexec/doxfie-subscribe >/dev/null 2>&1') == 0;
 	const fresh = cursor();
 	const imported = [];
@@ -333,18 +377,26 @@ function check_services() {
 		gosuslugi: 'https://www.gosuslugi.ru/'
 	};
 	const services = {};
+	let socks = service_socks();
+	// PassWall2 can return from restart while Xray is still opening its SOCKS port.
+	for (let attempt = 0; !socks && attempt < 5; attempt++) {
+		if (cursor().get(conf, '@global[0]', 'enabled') != '1')
+			return { state: 'done', vpn_state: 'off', services };
+		system('sleep 1');
+		socks = service_socks();
+	}
 	for (let id in keys(urls)) {
-		const socks = service_socks();
 		if (!socks) {
-			services[id] = { state: 'vpn_off', ok: false };
-			continue;
+			const enabled = cursor().get(conf, '@global[0]', 'enabled') == '1';
+			return { state: 'done', vpn_state: enabled ? 'not_ready' : 'off', services };
 		}
 		const first = test_service(urls[id], socks);
 		services[id] = first.ok ? first : test_service(urls[id], socks);
-		if (!services[id].ok && !service_socks())
-			services[id] = { state: 'vpn_off', ok: false };
+		if (!services[id].ok)
+			socks = service_socks();
 	}
-	return { state: 'done', services };
+	const enabled = cursor().get(conf, '@global[0]', 'enabled') == '1';
+	return { state: 'done', vpn_state: !enabled ? 'off' : socks ? 'ready' : 'not_ready', services };
 }
 
 function curl_address(host) {
@@ -480,7 +532,7 @@ function sync_presets() {
 	const local = apply_catalog(curated, false);
 	if (local.state != 'done')
 		return local;
-	const cmd = 'curl --disable -fsS --proto "=https" --connect-timeout 5 --max-time 15 --max-filesize 65536 ' +
+	const cmd = '/bin/sh /usr/libexec/doxfie-download -fsS --proto "=https" --connect-timeout 5 --max-time 15 --max-filesize 65536 ' +
 		'https://raw.githubusercontent.com/doxfie/doxfie-openwrt/main/luci-app-doxfie/root/usr/share/doxfie/presets.json ' +
 		'-o /tmp/doxfie-job/presets';
 	if (system(cmd) != 0)
@@ -499,9 +551,14 @@ function list_save(data) {
 	const result = settings.list_change(ctx, profile(ctx), data, data.allowed, data.shared_target);
 	if (result.state != 'valid')
 		return result;
+	if (!length(ctx.changes(conf) ?? {}))
+		return { ...result, state: 'done' };
+	const needs_restart = ctx.get(conf, '@global[0]', 'enabled') == '1';
+	if (needs_restart && data.accept_restart !== true)
+		return { state: 'list_restart_confirmation' };
 	if (!previous || !ctx.commit(conf))
 		return { state: 'failed' };
-	if (ctx.get(conf, '@global[0]', 'enabled') == '1' && !restart()) {
+	if (needs_restart && !restart()) {
 		const restored = restore_passwall(previous) && restart();
 		return { state: restored ? 'list_restored' : 'restart_failed' };
 	}
@@ -629,7 +686,7 @@ function perform(action, data) {
 			cmd = '/usr/libexec/doxfie-zapret';
 		const log = action == 'panel_cached' ? '/tmp/doxfie-check.log' : '/tmp/doxfie-maintenance.log';
 		const ok = system(cmd + ' >' + log + ' 2>&1') == 0;
-		const lines = split(trim(readfile(log, 65536) ?? ''), '\n');
+		const lines = split(trim(settings.plain_log(readfile(log, 65536) ?? '')), '\n');
 		return { state: ok ? 'done' : 'failed', message: ok ? null : lines[-1] };
 	}
 	if (action == 'server_ping') {
@@ -709,7 +766,15 @@ function perform(action, data) {
 				restore_passwall(data.previous);
 			return { state: 'protection_failed' };
 		}
-		return { state: restart() ? 'done' : 'restart_failed' };
+		const started = restart();
+		if (data.clock == null)
+			return { state: started ? 'done' : 'restart_failed' };
+		const result = started ? updates.save_clock(cursor(), data.clock) : { state: 'restart_failed' };
+		if (result.state == 'done')
+			return result;
+		if (!restore_passwall(data.previous) || !protection(cursor()) || !restart())
+			return { state: 'failed', message: 'Не удалось восстановить настройки VPN. Проверь настройки PassWall2.' };
+		return result;
 	}
 	if (action == 'backup') {
 		const raw = readfile('/etc/config/passwall2', 1048576);

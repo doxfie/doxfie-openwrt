@@ -3,6 +3,7 @@
 import { access, readfile, writefile, glob, stat, unlink, popen } from 'fs';
 import { cursor } from 'uci';
 import * as settings from 'doxfie.settings';
+import * as updates from 'doxfie.updates';
 
 const config_name = 'passwall2';
 const apply_file = settings.route_apply_file;
@@ -126,8 +127,13 @@ function shared_state(ctx, shunt, nodes) {
 		ctx.foreach(config_name, 'shunt_rules', rule => {
 			const id = rule['.name'];
 			const current = shunt[id];
-			if (index(saved_rules, id) >= 0 && (current == saved_target || (renewed_target && current == renewed_target)) &&
-				simple_route(ctx, shunt, rule, true))
+			const matches = current == saved_target || (renewed_target && current == renewed_target);
+			// Protected presets can follow the shared route but remain editable only in Sites.
+			const strict = shunt[id + '_dof_strict'] == '1' && shunt.type == 'Xray' &&
+				rule.group == shunt.shunt_group && rule.doxfie_owner == '1' && !settings.list_rule(rule) &&
+				index(['dx_claude', 'dx_openai'], id) >= 0 && !shunt[id + '_proxy_tag'];
+			if (index(saved_rules, id) >= 0 && ((matches && simple_route(ctx, shunt, rule, true)) ||
+				(strict && (matches || current == '_blackhole'))))
 				push(linked, id);
 		});
 	}
@@ -323,15 +329,22 @@ function apply_routes(request) {
 		const wizard = prefs.wizard === true;
 		if (wizard && (shunt.doxfie_setup != 'pending' || !settings.subscription_info(ctx).managed))
 			return { state: 'conflict' };
+		if (prefs.clock != null) {
+			if (!wizard || type(prefs.clock) != 'object')
+				return { state: 'invalid' };
+			const clock = updates.check_clock(ctx, prefs.clock);
+			if (clock.state != 'valid')
+				return { state: clock.state, message: clock.message };
+		}
 		const result = settings.configured_routes(ctx, shunt, { ...prefs, wizard }, [...targets.nodes, ...targets.proxies], {
 			...shared, stored_target: shared_target ?? shared.stored_target, next_links: linked
 		});
 		if (result.state != 'valid')
 			return result;
 		const previous = readfile('/etc/config/passwall2', 1048576);
-		if (!ctx.commit(config_name))
+		if ((prefs.clock != null && !previous) || !ctx.commit(config_name))
 			return { state: 'failed' };
-		const job = settings.launch('apply', { requested: 'rules', previous });
+		const job = settings.launch('apply', { requested: 'rules', previous, clock: prefs.clock });
 		if (job.state != 'running' && previous)
 			writefile('/etc/config/passwall2', previous);
 		return job;

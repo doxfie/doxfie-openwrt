@@ -66,6 +66,10 @@ write_access() {
 }
 
 status() {
+	if [ ! -e "$config/router.key" ] && validate_assets; then
+		# Prepare the registration key without granting access or starting the service.
+		(flock -x 9 && ensure_key) || :
+	fi
 	read_access
 	key_info || code=
 	state=$(grant_state)
@@ -101,7 +105,7 @@ configure() {
 			;;
 		temporary|permanent)
 			validate_assets || return 2
-			[ -e "$config/router.key" ] || generate_key || return 1
+			ensure_key || return 1
 			key_info || return 1
 			"$service" enable || return 1
 			now=$(date +%s)
@@ -116,6 +120,11 @@ configure() {
 			;;
 		*) return 1 ;;
 	esac
+}
+
+ensure_key() {
+	[ -e "$config/router.key" ] ||
+		{ mkdir -p "$config" && chmod 700 "$config" && generate_key; }
 }
 
 generate_key() {
