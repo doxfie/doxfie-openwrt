@@ -374,6 +374,7 @@ function check_services() {
 		telegram: 'https://telegram.org/',
 		chatgpt: 'https://chatgpt.com/',
 		instagram: 'https://www.instagram.com/',
+		google: 'https://www.google.com/',
 		gosuslugi: 'https://www.gosuslugi.ru/'
 	};
 	const services = {};
