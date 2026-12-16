@@ -1665,14 +1665,6 @@ function sites(data, shared, ui) {
 	])];
 	if (shunt && data.management && shared) {
 		sections.push(section(sitesAndServicesLabel, presetRows(data, ui, false)));
-		if (data.management.presets.some(preset => preset.strict && preset.enabled)) {
-			const labels = { routes: 'Маршруты', fake: 'FakeDNS', firewall: 'Правила firewall4', dns: 'Списки DNS' };
-			const checks = Object.entries(labels).map(([key, label]) =>
-				row(label, ui.protection ? ui.protection[key] ? 'На месте' : 'Проверь настройки' : '—'));
-			sections.push(section('Защита от прямого доступа', [...checks, ...ui.errors('leak_check')],
-				ui.action('leak_check', 'Проверить защиту', () => ui.run('leak_check', {}, ''),
-					ui.busy || !L.hasViewPermission(), 'Проверяем…')));
-		}
 		sections.push(geoCheck(data, ui), ...listsSection(data, ui));
 	}
 	return sections;
@@ -2408,8 +2400,6 @@ return view.extend({
 				ui.geoResult = reply.geo;
 			if (reply.state === 'done' && ['rules', 'vpn', 'subscription_refresh', 'restore', 'reset'].includes(action))
 				ui.geoResult = null;
-			if (reply.protection)
-				ui.protection = reply.protection;
 			let updated = refresh && await fetchOverview();
 			if (key === 'vpn' && reply.state === 'done') {
 				const matches = info => info && info.enabled === ui.vpnTarget && info.running === ui.vpnTarget;
