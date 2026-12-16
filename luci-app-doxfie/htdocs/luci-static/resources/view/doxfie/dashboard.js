@@ -605,10 +605,6 @@ function listCard(data, ui, list) {
 			...current, entries: [...current.entries], revision: data.management.lists_revision
 		};
 		change(next);
-		// Editing the last match must not hide the card before the draft can be saved.
-		const query = ui.listQuery?.trim().toLowerCase();
-		if (query && !matchesList(next, query))
-			ui.listQuery = '';
 		if (original && next.name === original.name && next.target === original.target &&
 			next.entries.length === original.entries.length && next.entries.every((entry, i) => entry === original.entries[i]))
 			ui.listDrafts.delete(key);
@@ -845,37 +841,18 @@ function geoCheck(data, ui) {
 	return section('Проверка маршрута и geo', rows);
 }
 
-function matchesList(list, query) {
-	return list.name.toLowerCase().includes(query) || list.entries.some(entry => entry.toLowerCase().includes(query));
-}
-
 function listsSection(data, ui) {
 	const lists = data.management.lists;
 	const create = ui.listDrafts.get('new');
-	const cards = lists.map(list => listCard(data, ui, list));
-	const search = E('input', { class: 'dx-input', type: 'search', placeholder: window.matchMedia('(max-width: 440px)').matches ? 'Поиск' : 'Поиск по спискам',
-		'aria-label': 'Поиск по названиям и записям всех списков' });
-	search.value = ui.listQuery ?? '';
-	const empty = E('p', { class: 'dx-note', role: 'status' }, 'Совпадений нет');
-	const filter = () => {
-		ui.listQuery = search.value;
-		const query = search.value.trim().toLowerCase();
-		cards.forEach((card, i) => {
-			const list = ui.listDrafts.get(lists[i].id) ?? lists[i];
-			card.hidden = !!query && !matchesList(list, query);
-		});
-		empty.hidden = !query || cards.some(card => !card.hidden);
-	};
-	search.addEventListener('input', filter);
-	filter();
 	return [section('Свои списки', [
 		E('div', { class: 'dx-row dx-search-tools' }, [
-			...(lists.length ? [search] : [E('span', { class: 'dx-help dx-check-summary' }, 'Списков пока нет')]),
+			E('span', { class: 'dx-help dx-check-summary' }, lists.length ?
+				'Действует первое совпадение в порядке PassWall2. При сохранении строгие пресеты поднимаются выше.' :
+				'Списков пока нет'),
 			actionButton('Новый список', () => ui.addEntryToList('new', null), ui.busy || !!create || !L.hasViewPermission(), 'dx-retry dx-list-new')
 		]),
-		...(lists.length ? [E('p', { class: 'dx-note' }, 'Действует первое совпадение в порядке PassWall2. При сохранении строгие пресеты поднимаются выше.')] : []),
 		...(create ? [listCard(data, ui, create)] : []),
-		empty, ...cards
+		...lists.map(list => listCard(data, ui, list))
 	])];
 }
 
@@ -2457,7 +2434,6 @@ return view.extend({
 				}
 			}
 			ui.listDrafts.set(key, draft);
-			ui.listQuery = '';
 			ui.listView.set(key, { input: '', ...ui.listView.get(key), search: '', open: true });
 			draw();
 			if (key === 'new')
@@ -2495,7 +2471,6 @@ return view.extend({
 				ui.listView.delete(draftId);
 				ui.listWarnings.delete(draftId);
 				if (reply.warnings?.length || reply.warnings_partial) {
-					ui.listQuery = '';
 					ui.listView.set(reply.id, { input: '', search: '', open: true });
 					ui.listWarnings.set(reply.id, { items: reply.warnings ?? [], partial: reply.warnings_partial });
 				}
