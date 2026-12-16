@@ -552,6 +552,35 @@ function listTag(entry, remove, disabled) {
 	]);
 }
 
+// Keep the document tall enough to avoid scroll clamping at the bottom of the page.
+// Release the temporary space as the user scrolls back up.
+function holdListPosition(card) {
+	const section = card.closest('.dx-section');
+	const root = document.scrollingElement;
+	const slack = root.scrollHeight - root.clientHeight - root.scrollTop;
+	if (slack >= card.offsetHeight)
+		return;
+	section.releaseListSpace?.();
+	const top = section.getBoundingClientRect().top + root.scrollTop;
+	let height = Math.max(0, root.scrollTop + root.clientHeight - top);
+	const reserve = () => {
+		const next = root.scrollTop + root.clientHeight - top;
+		if (!section.isConnected || next <= section.lastElementChild.offsetHeight) {
+			section.releaseListSpace();
+		} else if (next < height) {
+			height = next;
+			section.style.minHeight = height + 'px';
+		}
+	};
+	section.releaseListSpace = () => {
+		section.style.minHeight = '';
+		window.removeEventListener('scroll', reserve);
+		delete section.releaseListSpace;
+	};
+	section.style.minHeight = height + 'px';
+	window.addEventListener('scroll', reserve, { passive: true });
+}
+
 function listCard(data, ui, list) {
 	const original = data.management.lists.find(item => item.id === list.id);
 	const key = list.id || 'new';
@@ -568,25 +597,9 @@ function listCard(data, ui, list) {
 		choices.unshift([current.target, current.target === '_direct' ? 'Напрямую' : 'По умолчанию']);
 	if (current.target && !choices.some(([id]) => id === current.target))
 		choices.push([current.target, 'Сервер недоступен']);
-	const server = choices.find(([id]) => id === current.target)?.[1] || 'Выбрать сервер';
-	const name = E('span', { class: 'dx-list-name' }, current.name || 'Новый список');
 	const unsaved = E('span', { class: 'dx-list-draft' }, 'Не сохранено');
-	unsaved.hidden = !draft;
-	const toggle = actionButton('', () => {
-		view.open = !view.open;
-		ui.draw();
-	}, false, 'dx-row dx-list-toggle');
-	toggle.dataset.dxAction = 'toggle-' + key;
-	toggle.setAttribute('aria-expanded', String(view.open));
-	toggle.append(E('span', { class: 'dx-list-caption' }, [
-		name, E('span', { class: 'dx-help' }, 'Записей: ' + current.entries.length), unsaved
-	]), E('span', { class: 'dx-list-server' }, server), E('span', { class: 'dx-chevron', 'aria-hidden': 'true' }));
-	const card = E('div', { class: 'dx-list-card' }, [toggle]);
-	if (!view.open) {
-		card.append(...ui.errors(action));
-		return card;
-	}
-
+	const count = E('span', { class: 'dx-help dx-list-count' }, 'Записей: ' + current.entries.length);
+	const card = E('div', { class: 'dx-list-card' });
 	const edit = (change, redraw = true) => {
 		const next = ui.listDrafts.get(key) ?? {
 			...current, entries: [...current.entries], revision: data.management.lists_revision
@@ -604,51 +617,46 @@ function listCard(data, ui, list) {
 		if (redraw)
 			ui.draw();
 	};
+	const field = E('div', { class: 'dx-sub-field dx-list-name' });
 	const titleId = 'dx-list-name-' + key;
-	const field = E('div', { class: 'dx-sub-field' });
-	const editing = view.editing || (!current.name && L.hasViewPermission());
-	if (editing) {
-		field.classList.add('dx-sub-editing');
-		const title = E('input', { class: 'dx-input dx-sub-link', placeholder: 'Название списка',
-			id: titleId, maxlength: 40, 'aria-label': 'Название списка', autocomplete: 'off', spellcheck: 'false' });
-		title.value = current.name;
+	const display = E('span', { class: 'dx-sub-display' });
+	const pencil = actionButton('', () => startEdit(true), disabled, 'dx-retry dx-sub-edit');
+	pencil.title = 'Редактировать название списка';
+	pencil.setAttribute('aria-label', pencil.title);
+	const showName = () => {
+		display.textContent = (ui.listDrafts.get(key) ?? list).name || 'Новый список';
+		field.replaceChildren(display, ...(L.hasViewPermission() ? [pencil] : []));
+		target.setAttribute('aria-label', 'Сервер для списка «' + display.textContent + '»');
+		toggle.setAttribute('aria-label', 'Записи списка «' + display.textContent + '»');
+	};
+	const startEdit = focus => {
+		const previous = (ui.listDrafts.get(key) ?? list).name;
+		const title = E('input', { class: 'dx-input', placeholder: 'Название списка', id: titleId,
+			maxlength: 40, 'aria-label': 'Название списка', autocomplete: 'off', spellcheck: 'false' });
+		title.value = previous;
 		title.disabled = disabled;
 		title.addEventListener('input', () => {
 			edit(next => { next.name = title.value; }, false);
-			name.textContent = title.value.trim() || 'Новый список';
-			unsaved.hidden = saveButton.hidden = cancelButton.hidden = !ui.listDrafts.has(key);
+			syncTools();
 		});
+		title.addEventListener('blur', showName, { once: true });
 		title.addEventListener('keydown', event => {
 			if (event.isComposing || !['Enter', 'Escape'].includes(event.key))
 				return;
 			event.preventDefault();
-			if (event.key === 'Escape')
-				edit(next => { next.name = view.previousName ?? ''; }, false);
-			else if (!title.value.trim())
-				return;
-			view.editing = false;
-			ui.draw();
-			document.getElementById(titleId)?.focus({ preventScroll: true });
+			if (event.key === 'Escape') {
+				edit(next => { next.name = previous; }, false);
+				syncTools();
+			}
+			title.blur();
+			pencil.focus({ preventScroll: true });
 		});
-		field.append(title);
-	} else {
-		field.append(E('div', { class: 'dx-input dx-sub-link dx-sub-display' }, current.name));
-		if (L.hasViewPermission()) {
-			field.classList.add('dx-sub-editable');
-			const pencil = actionButton('', () => {
-				view.previousName = current.name;
-				view.editing = true;
-				ui.draw();
-				const input = document.getElementById(titleId);
-				input.focus({ preventScroll: true });
-				input.setSelectionRange(input.value.length, input.value.length);
-			}, disabled, 'dx-retry dx-sub-edit');
-			pencil.id = titleId;
-			pencil.title = 'Редактировать название списка';
-			pencil.setAttribute('aria-label', pencil.title);
-			field.append(pencil);
+		field.replaceChildren(title);
+		if (focus) {
+			title.focus({ preventScroll: true });
+			title.setSelectionRange(title.value.length, title.value.length);
 		}
-	}
+	};
 
 	const input = E('textarea', { class: 'dx-input dx-list-input', rows: 2,
 		placeholder: 'example.com, geosite:youtube, 192.0.2.0/24', 'aria-label': 'Записи списка' });
@@ -669,7 +677,6 @@ function listCard(data, ui, list) {
 	};
 	const search = E('input', { class: 'dx-input', type: 'search', placeholder: 'Поиск',
 		'aria-label': 'Поиск по списку', value: view.search });
-	const count = E('span', { class: 'dx-help dx-list-count' });
 	const entries = E('div', { class: 'dx-list-entries' });
 	const drawEntries = () => {
 		const query = view.search.trim().toLowerCase();
@@ -682,8 +689,9 @@ function listCard(data, ui, list) {
 		]);
 	};
 	search.addEventListener('input', () => { view.search = search.value; drawEntries(); });
-	drawEntries();
-	const target = control('Сервер', choices, current.target,
+	if (view.open)
+		drawEntries();
+	const [, target] = control('Сервер', choices, current.target,
 		value => edit(next => { next.target = value; }), disabled, 'dx-list-target-' + key, 'Выбрать сервер');
 	const save = (remove, acceptRestart = false) => {
 		const next = ui.listDrafts.get(key) ?? current;
@@ -697,33 +705,60 @@ function listCard(data, ui, list) {
 		ui.setError(action);
 		ui.draw();
 	}, disabled);
-	saveButton.hidden = cancelButton.hidden = !draft;
-	card.append(
-		E('div', { class: 'dx-row dx-list-head' }, [
-			E('div', {}, [E('span', { class: 'dx-list-label' }, 'Название списка'), field]),
-			E('div', {}, target)
-		]),
-		...proxyOverrideWarning(data, current.target, ui),
-		E('div', { class: 'dx-row dx-list-search' }, [count, ...(current.entries.length > 10 || view.search ? [search] : [])]),
+	const tools = E('div', { class: 'dx-row dx-list-tools' }, [
+		saveButton, cancelButton,
+		...(list.id ? [actionButton('Удалить список', async () => {
+			const restart = !!data.enabled;
+			if (await confirmDialog({ title: 'Удалить список?', text: restart ?
+				'VPN перезапустится, соединения прервутся на несколько секунд.' : original.name,
+				confirm: 'Удалить', danger: true }))
+				save(true, restart);
+		}, disabled, 'dx-retry dx-danger dx-list-delete')] : [])
+	]);
+	const syncTools = () => {
+		const dirty = ui.listDrafts.has(key);
+		unsaved.hidden = saveButton.hidden = cancelButton.hidden = !dirty;
+		const parent = dirty ? card : content;
+		if (tools.parentElement !== parent)
+			parent.append(tools);
+		saveButton.disabled = disabled || !(ui.listDrafts.get(key)?.name.trim());
+	};
+	const content = E('div', { class: 'dx-list-content' }, [
+		...(current.entries.length > 10 || view.search ? [E('div', { class: 'dx-row dx-list-search' }, [search])] : []),
 		entries,
 		E('div', { class: 'dx-row dx-list-add' }, [input, actionButton('Добавить', add, disabled)]),
 		...(current.strict ? [E('p', { class: 'dx-note' }, 'Пока VPN включен, недоступный сервер закрывает доступ по этому списку.')] : []),
-		...ui.errors(action),
 		...(ui.listWarnings.get(key)?.items ?? []).map(warning => E('p', { class: 'dx-note', role: 'status' },
 			warning.value.replace(/^domain:/, '') + ' уже входит в правило «' + warning.name + '».')),
 		...(ui.listWarnings.get(key)?.partial ? [E('p', { class: 'dx-note', role: 'status' },
-			'Часть категорий не удалось сверить. Отдельный адрес можно проверить выше.')] : []),
-		E('div', { class: 'dx-row dx-list-tools' }, [
-			saveButton, cancelButton,
-			...(list.id ? [actionButton('Удалить список', async () => {
-				const restart = !!data.enabled;
-				if (await confirmDialog({ title: 'Удалить список?', text: restart ?
-					'VPN перезапустится, соединения прервутся на несколько секунд.' : original.name,
-					confirm: 'Удалить', danger: true }))
-					save(true, restart);
-			}, disabled, 'dx-retry dx-danger dx-list-delete')] : [])
-		])
-	);
+			'Часть категорий не удалось сверить. Отдельный адрес можно проверить выше.')] : [])
+	]);
+	const body = E('div', { class: 'dx-list-body', id: 'dx-list-body-' + key }, [content]);
+	const toggle = actionButton('', () => {
+		if (view.open)
+			holdListPosition(card);
+		view.open = !view.open;
+		if (view.open && !entries.childElementCount)
+			drawEntries();
+		syncOpen();
+	}, false, 'dx-list-toggle');
+	toggle.setAttribute('aria-controls', body.id);
+	toggle.append(E('span', { class: 'dx-chevron', 'aria-hidden': 'true' }));
+	const syncOpen = () => {
+		toggle.setAttribute('aria-expanded', String(view.open));
+		body.inert = !view.open;
+		count.textContent = view.open && view.search.trim()
+			? entries.querySelectorAll('.dx-list-tag').length + ' из ' + current.entries.length
+			: 'Записей: ' + current.entries.length;
+		syncTools();
+	};
+	card.append(E('div', { class: 'dx-row dx-list-head' }, [
+		E('div', { class: 'dx-list-caption' }, [field, count, unsaved]), target, toggle
+	]), ...proxyOverrideWarning(data, current.target, ui), body, ...ui.errors(action));
+	showName();
+	if (!list.id && !current.name && L.hasViewPermission())
+		startEdit(false);
+	syncOpen();
 	return card;
 }
 
@@ -750,7 +785,9 @@ function geoCheck(data, ui) {
 			lookup(input.value);
 		}
 	});
-	const rows = [E('div', { class: 'dx-row' }, [input]), ...ui.errors('geo_lookup')];
+	const rows = [E('div', { class: 'dx-row dx-search-tools' }, [
+		input, ui.action('geo_lookup', 'Проверить', () => lookup(input.value), disabled, 'Проверяем…')
+	]), ...ui.errors('geo_lookup')];
 	const selectList = value => {
 		const lists = data.management.lists;
 		const options = [['new', 'Новый список'], ...lists.map(list => [list.id, list.name])];
@@ -805,8 +842,7 @@ function geoCheck(data, ui) {
 		if (!route.rule)
 			rows.push(selectList(listEntry(result.value)));
 	}
-	return section('Проверка маршрута и geo', rows, ui.action('geo_lookup', 'Проверить', () => lookup(input.value),
-		disabled, 'Проверяем…'));
+	return section('Проверка маршрута и geo', rows);
 }
 
 function matchesList(list, query) {
@@ -833,9 +869,9 @@ function listsSection(data, ui) {
 	search.addEventListener('input', filter);
 	filter();
 	return [section('Свои списки', [
-		E('div', { class: 'dx-row dx-check-intro' }, [
+		E('div', { class: 'dx-row dx-search-tools' }, [
 			...(lists.length ? [search] : [E('span', { class: 'dx-help dx-check-summary' }, 'Списков пока нет')]),
-			actionButton('Новый список', () => ui.addEntryToList('new', null), ui.busy || !!create || !L.hasViewPermission())
+			actionButton('Новый список', () => ui.addEntryToList('new', null), ui.busy || !!create || !L.hasViewPermission(), 'dx-retry dx-list-new')
 		]),
 		...(lists.length ? [E('p', { class: 'dx-note' }, 'Действует первое совпадение в порядке PassWall2. При сохранении строгие пресеты поднимаются выше.')] : []),
 		...(create ? [listCard(data, ui, create)] : []),
