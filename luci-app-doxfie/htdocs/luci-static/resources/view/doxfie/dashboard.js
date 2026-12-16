@@ -846,9 +846,8 @@ function listsSection(data, ui) {
 	const create = ui.listDrafts.get('new');
 	return [section('Свои списки', [
 		E('div', { class: 'dx-row dx-search-tools' }, [
-			E('span', { class: 'dx-help dx-check-summary' }, lists.length ?
-				'Действует первое совпадение в порядке PassWall2. При сохранении строгие пресеты поднимаются выше.' :
-				'Списков пока нет'),
+			E('span', { class: 'dx-help dx-check-summary' },
+				'Создавайте свои списки сайтов и выбирайте, через какой сервер они будут открываться.'),
 			actionButton('Новый список', () => ui.addEntryToList('new', null), ui.busy || !!create || !L.hasViewPermission(), 'dx-retry dx-list-new')
 		]),
 		...(create ? [listCard(data, ui, create)] : []),
