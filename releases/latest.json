@@ -1,13 +1,22 @@
 {
-  "version": "1.1.18-r2",
-  "url": "https://github.com/doxfie/doxfie-openwrt/releases/download/v1.1.18-r2/luci-app-doxfie-1.1.18-r2.apk",
-  "sha256": "5bc389135fc1b80912549522d90fb9fc60ec18ff7766ea0e654b71f93624f682",
+  "version": "1.1.19-r1",
+  "url": "https://github.com/doxfie/doxfie-openwrt/releases/download/v1.1.19-r1/luci-app-doxfie-1.1.19-r1.apk",
+  "sha256": "0f599977aeffb8899b22129ca70f0a332abf7d6310c4e14ca1ab5846f0dcb9d6",
   "min_openwrt": "25.12",
   "changes": [
-    "Исправлен перенос статуса VPN на вторую строку при включении, выключении и неудачном запуске. Надпись остаётся внутри карточки при плавной смене статусов."
+    "После успешного обновления геобаз роутер освобождает память, которую занимали старые копии. При ошибке копии сохраняются для отката.",
+    "В разделе «Сайты» свои списки можно сворачивать и переименовывать на месте. В каждом списке есть поиск по доменам.",
+    "Если вы пропустили несколько обновлений, в разделе «Что изменится» будут показаны изменения за все пропущенные версии.",
+    "Исправлено отображение кнопки редактирования подписки во время проверки сервисов."
   ],
-  "mirror": "https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/v1.1.18-r2/luci-app-doxfie-1.1.18-r2.apk",
+  "mirror": "https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/v1.1.19-r1/luci-app-doxfie-1.1.19-r1.apk",
   "history": [
+    {
+      "version": "1.1.18-r2",
+      "changes": [
+        "Исправлен перенос статуса VPN на вторую строку при включении, выключении и неудачном запуске. Надпись остаётся внутри карточки при плавной смене статусов."
+      ]
+    },
     {
       "version": "1.1.18-r1",
       "changes": [
