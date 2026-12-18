@@ -284,9 +284,7 @@
 	.dx .dx-sub-link { padding-block-end: 1px; }
 }
 .dx .dx-sub-editable .dx-sub-link { padding-inline-end: 40px; }
-.dx-sub-editing { flex-wrap: wrap; }
 .dx .dx-sub-editing .dx-sub-link { color: var(--text); }
-.dx-sub-edit-actions { display: flex; flex: none; gap: 8px; margin-inline-start: auto; }
 .dx .dx-sub-edit {
 	position: absolute;
 	inset-block: 0;
@@ -302,9 +300,11 @@
 	color: var(--muted);
 }
 .dx-sub-edit::before { content: ''; width: 16px; height: 16px; background: currentColor; mask: url('pencil.svg') center / contain no-repeat; }
+.dx-sub-save::before { mask-image: url('check.svg'); }
+.dx .dx-sub-save:not(:disabled) { color: var(--accent); }
 .dx .dx-sub-edit:hover:not(:disabled) { color: var(--text); }
 @media (hover: hover) {
-	.dx .dx-sub-field:not(:hover, :focus-within) .dx-sub-edit { opacity: 0; }
+	.dx .dx-sub-field:not(:hover, :focus-within) .dx-sub-edit:not(.dx-sub-save) { opacity: 0; }
 }
 @media (prefers-reduced-motion: no-preference) {
 	.dx .dx-sub-edit { transition: opacity 150ms ease, background-color 150ms ease, color 150ms ease; }

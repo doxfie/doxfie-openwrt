@@ -276,7 +276,7 @@ function subscriptionCopy(url, ui) {
 	const status = E('span', { class: 'dx-sub-copy-status', role: 'status' });
 	let timer;
 	const copy = actionButton('', async () => {
-		const copied = await copyText(url, copy.parentElement);
+		const copied = await copyText(ui.subscriptionEditing ? ui.subscriptionUrl : url, copy.parentElement);
 		if (!copy.isConnected)
 			return;
 		if (!copied) {
@@ -303,6 +303,8 @@ function subscriptionLinkRow(data, ui, canEdit, saveError) {
 	const link = ui.subscriptionLink;
 	const url = link?.url ?? '';
 	const field = E('div', { class: 'dx-sub-field' });
+	if (canEdit)
+		field.classList.add('dx-sub-editable');
 	if (canEdit && ui.subscriptionEditing) {
 		const input = E('input', {
 			id: 'dx-sub-edit-input', type: 'text', inputmode: 'url', class: 'dx-input dx-sub-link',
@@ -311,25 +313,33 @@ function subscriptionLinkRow(data, ui, canEdit, saveError) {
 		input.value = ui.subscriptionUrl;
 		input.readOnly = ui.busy;
 		field.append(input);
-		const changed = () => input.value.trim() && input.value.trim() !== url;
-		const save = ui.action('subscription_save', 'Сохранить', ui.saveSubscription,
-			ui.busy || !changed(), 'Сохраняем…', 'dx-apply');
-		const cancel = actionButton('Отмена', ui.cancelSubscriptionEdit, ui.busy);
+		const save = actionButton('', () => {
+			if (ui.busy || !input.value.trim())
+				return;
+			if (input.value.trim() === url)
+				return ui.cancelSubscriptionEdit();
+			ui.subscriptionUrl = input.value;
+			ui.connectSubscription();
+		}, ui.busy || !input.value.trim(), 'dx-retry dx-sub-edit dx-sub-save');
+		save.dataset.dxAction = 'subscription_save';
+		save.title = ui.pending('subscription_save') ? 'Обновляем подписку…' : 'Сохранить и обновить подписку';
+		save.setAttribute('aria-label', save.title);
+		field.append(save);
 		if (saveError)
 			input.setAttribute('aria-describedby', saveError.id);
 		input.addEventListener('input', () => {
 			ui.subscriptionUrl = input.value;
-			save.disabled = !changed();
+			save.disabled = ui.busy || !input.value.trim();
 			if (saveError) {
 				ui.setError('subscription_save');
 				saveError.remove();
 				input.removeAttribute('aria-describedby');
 			}
 		});
-		input.addEventListener('keydown', event => {
+		field.addEventListener('keydown', event => {
 			if (event.isComposing || ui.busy)
 				return;
-			if (event.key === 'Enter' && changed()) {
+			if (event.key === 'Enter' && event.target === input) {
 				event.preventDefault();
 				save.click();
 			} else if (event.key === 'Escape') {
@@ -337,21 +347,18 @@ function subscriptionLinkRow(data, ui, canEdit, saveError) {
 				ui.cancelSubscriptionEdit();
 			}
 		});
-		return E('div', { class: 'dx-row dx-sub-link-row dx-sub-editing' }, [
-			field, E('div', { class: 'dx-sub-edit-actions' }, [cancel, save]), ...(saveError ? [saveError] : [])
-		]);
+	} else {
+		const display = url || (link?.loading ? 'Загружаем…' : data.has_subscription ? '••••••••••••' : 'Не настроена');
+		field.append(E('div', { class: 'dx-input dx-sub-link dx-sub-display' }, display));
 	}
-	const display = url || (link?.loading ? 'Загружаем…' : data.has_subscription ? '••••••••••••' : 'Не настроена');
-	field.append(E('div', { class: 'dx-input dx-sub-link dx-sub-display' }, display));
-	if (canEdit) {
-		field.classList.add('dx-sub-editable');
+	if (canEdit && !ui.subscriptionEditing) {
 		const edit = actionButton('', () => ui.startSubscriptionEdit(url), ui.busy || link?.loading, 'dx-retry dx-sub-edit');
 		edit.dataset.dxAction = 'subscription_edit';
 		edit.setAttribute('aria-label', 'Редактировать ссылку подписки');
 		edit.title = 'Редактировать ссылку';
 		field.append(edit);
 	}
-	return E('div', { class: 'dx-row dx-sub-link-row' }, [
+	return E('div', { class: 'dx-row dx-sub-link-row' + (ui.subscriptionEditing ? ' dx-sub-editing' : '') }, [
 		field, ...(url ? subscriptionCopy(url, ui) : []), ...(saveError ? [saveError] : [])
 	]);
 }
@@ -2544,19 +2551,26 @@ return view.extend({
 				return;
 			await ui.run('xray_settings', { enabled, expected }, 'Настройка Xray сохранена');
 		};
+		const cancelOutsideSubscription = event => {
+			if (!ui.busy && !event.target.closest('.dx-sub-link-row'))
+				ui.cancelSubscriptionEdit(false);
+		};
 		ui.startSubscriptionEdit = url => {
 			ui.subscriptionUrl = url;
 			ui.subscriptionEditing = true;
+			document.addEventListener('click', cancelOutsideSubscription);
 			ui.setError('subscription_save');
 			draw();
 			panel.querySelector('#dx-sub-edit-input')?.focus({ preventScroll: true });
 		};
-		ui.cancelSubscriptionEdit = () => {
+		ui.cancelSubscriptionEdit = (restoreFocus = true) => {
+			document.removeEventListener('click', cancelOutsideSubscription);
 			ui.subscriptionEditing = false;
 			ui.subscriptionUrl = '';
 			ui.setError('subscription_save');
 			draw();
-			focusAction('subscription_edit');
+			if (restoreFocus)
+				focusAction('subscription_edit');
 		};
 		ui.connectSubscription = async () => {
 			const url = ui.subscriptionUrl.trim();
@@ -2571,19 +2585,13 @@ return view.extend({
 			});
 			if (['done', 'restart_failed'].includes(reply?.state)) {
 				const wasEditing = ui.subscriptionEditing;
+				document.removeEventListener('click', cancelOutsideSubscription);
 				ui.subscriptionEditing = false;
 				ui.subscriptionUrl = '';
 				draw();
 				if (wasEditing)
 					focusAction('subscription_edit');
 			}
-		};
-		ui.saveSubscription = async () => {
-			if (!await confirmDialog({
-				title: 'Сохранить подписку?', text: 'Если список серверов изменится, VPN перезапустится.', confirm: 'Сохранить'
-			}))
-				return;
-			await ui.connectSubscription();
 		};
 		ui.toggleVpn = async enabled => {
 			if (ui.busy || applying)
