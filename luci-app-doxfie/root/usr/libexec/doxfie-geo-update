@@ -1,6 +1,48 @@
 #!/usr/bin/lua
 
 local api = require("luci.passwall2.api")
+local fs, nixio = api.fs, api.nixio
+local files = { "geoip.dat", "geosite.dat" }
+local backup = "/tmp/bak_v2ray"
+local pending = "/tmp/doxfie-geo-pending"
+
+local function assets_ready()
+    local dir = api.uci_get_c("@global_rules[0]", "v2ray_location_asset") or "/usr/share/v2ray"
+    for _, file in ipairs(files) do
+        local st = fs.stat(dir .. "/" .. file)
+        if not st or st.type ~= "reg" or st.size == 0 then return false end
+    end
+    return true
+end
+
+local function cleanup()
+    if fs.lstat(backup, "type") ~= "dir" then return end
+    -- rule_update.lua releases this lock before returning. Never wait for another update.
+    local lock = nixio.open(api.LOCK_PREFIX .. "_sub_rule.lock", nixio.open_flags("rdwr", "creat"))
+    if not lock then return end
+    if lock:lock("tlock") and not fs.access(pending) and assets_ready() then
+        local blocks = 0
+        for _, file in ipairs(files) do
+            local path = backup .. "/" .. file
+            local st = fs.lstat(path)
+            if st and st.type == "reg" and os.remove(path) then
+                blocks = blocks + st.blocks
+            end
+        end
+        fs.rmdir(backup)
+        if blocks > 0 then
+            nixio.openlog("doxfie")
+            nixio.syslog("info", string.format("Удалены копии geo-баз, освобождено %.1f МиБ", blocks / 2048))
+        end
+    end
+    lock:close()
+end
+
+if arg[1] == "--cleanup" then
+    cleanup()
+    os.exit(0)
+end
+
 local found = {}
 local success_messages = {}
 
@@ -44,6 +86,20 @@ function api.log(level, ...)
     return log(level, ...)
 end
 
+-- PassWall2 reports success even if moving a downloaded file to flash failed.
+local call, move_failed = api.sys.call, false
+api.sys.call = function(command, ...)
+    local status = call(command, ...)
+    if status ~= 0 and command:find("mv -f /tmp/geo", 1, true) then
+        move_failed = true
+    end
+    return status
+end
+
+-- Protect rollback files across a timeout, failed update or package upgrade.
+fs.mkdir(pending)
 arg = { "log", "geoip,geosite" }
 dofile("/usr/share/passwall2/rule_update.lua")
-os.exit(found.geoip and found.geosite and 0 or 1)
+if move_failed or not (found.geoip and found.geosite and assets_ready()) then os.exit(1) end
+fs.rmdir(pending)
+cleanup()
