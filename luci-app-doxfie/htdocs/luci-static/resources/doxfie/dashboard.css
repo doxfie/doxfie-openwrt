@@ -281,7 +281,7 @@
 .dx .dx-sub-link { width: 100%; height: 38px; box-sizing: border-box; padding-block: 0 3px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font: 13px/20px ui-monospace, Consolas, monospace; }
 .dx .dx-sub-display { align-content: center; -webkit-user-select: none; user-select: none; }
 @media (pointer: fine) {
-	.dx .dx-sub-display { padding-block-end: 1px; }
+	.dx .dx-sub-link { padding-block-end: 1px; }
 }
 .dx .dx-sub-editable .dx-sub-link { padding-inline-end: 40px; }
 .dx-sub-editing { flex-wrap: wrap; }
