@@ -368,6 +368,7 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx-sub-save, .dx-copied { --check-opacity: 1; }
 .dx .dx-sub-save:not(:disabled) { color: var(--accent); }
 .dx .dx-sub-edit:hover:not(:disabled) { color: var(--text); }
+.dx .dx-sub-link-row .dx-sub-save:not(:disabled) { color: var(--ok); }
 @media (hover: hover) {
 	.dx .dx-sub-field:not(:hover, :focus-within) .dx-sub-edit:not(.dx-sub-save) { opacity: 0; }
 }

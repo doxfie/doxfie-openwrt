@@ -214,7 +214,11 @@ return view.extend({
 				content = home(data, ui);
 			}
 			const animateLink = id === 'home' ? subscriptionMotion(tabsContent) : null;
-			dom.content(tabsContent, [E('div', { class: animate ? 'dx-tab-content dx-tab-enter' : 'dx-tab-content' }, content)]);
+			// Keep the entry animation running when a background request redraws this tab.
+			if (animate || !tabsContent.firstElementChild)
+				dom.content(tabsContent, [E('div', { class: animate ? 'dx-tab-content dx-tab-enter' : 'dx-tab-content' }, content)]);
+			else
+				dom.content(tabsContent.firstElementChild, content);
 			animateLink?.();
 			ui.animateVpnSwitch?.(ui.vpnSwitch);
 			ui.animateVpnSwitch = null;
