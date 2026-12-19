@@ -209,6 +209,8 @@
 }
 .dx .dx-input::placeholder { color: var(--muted); opacity: 1; font-size: inherit; }
 @media (hover: hover) {
+	/* Keep the hover border when the pencil swaps the display for a new input. */
+	.dx .dx-sub-editing input.dx-sub-link:not(:focus, :disabled),
 	.dx :is(.dx-input, .dx-route-select):hover:not(:focus, :disabled),
 	.dx .dx-sub-editable:hover > .dx-sub-link:not(:focus, :disabled) {
 		border-color: color-mix(in srgb, var(--field-focus) 24%, var(--line));
