@@ -16,7 +16,7 @@ function waitForMotion(element) {
 }
 
 // Replaces window.confirm: resolves true on confirm, false on cancel, Escape or a click outside.
-function confirmDialog({ title, text, confirm, danger, cancel = 'Отмена' }) {
+function confirmDialog({ title, text, confirm, danger, cancel = 'Отмена', content, onConfirm, onCancelButton, pending }) {
 	return new Promise(resolve => {
 		const previous = document.activeElement;
 		const cancelButton = E('button', { type: 'button', class: 'dx-modal-button' }, cancel);
@@ -24,15 +24,16 @@ function confirmDialog({ title, text, confirm, danger, cancel = 'Отмена' }
 			type: 'button', class: 'dx-modal-button ' + (danger ? 'dx-modal-danger' : 'dx-modal-primary')
 		}, confirm);
 		const box = E('div', {
-			class: 'dx-modal-box', role: 'alertdialog', 'aria-modal': 'true',
+			class: 'dx-modal-box', role: content ? 'dialog' : 'alertdialog', 'aria-modal': 'true',
 			'aria-labelledby': 'dx-modal-title', ...(text ? { 'aria-describedby': 'dx-modal-text' } : {})
 		}, [
 			E('h2', { id: 'dx-modal-title', class: 'dx-modal-title' }, title),
 			...(text ? [E('p', { id: 'dx-modal-text', class: 'dx-modal-text' }, text)] : []),
+			...(content ? [content] : []),
 			E('div', { class: 'dx-modal-actions' }, [cancelButton, okButton])
 		]);
 		const overlay = E('div', { class: 'dx-modal' }, [box]);
-		let closed = false;
+		let closed = false, running = false;
 		const onKey = event => {
 			if (event.key === 'Escape') {
 				event.preventDefault();
@@ -40,28 +41,63 @@ function confirmDialog({ title, text, confirm, danger, cancel = 'Отмена' }
 			} else if (event.key === 'Tab') {
 				// Keep keyboard focus inside the dialog.
 				event.preventDefault();
-				(document.activeElement === okButton ? cancelButton : okButton).focus();
+				const stops = [...box.querySelectorAll('button:not(:disabled)')];
+				if (content && content.scrollHeight > content.clientHeight)
+					stops.unshift(content);
+				const at = stops.indexOf(document.activeElement);
+				const next = at < 0 ? (event.shiftKey ? stops.length - 1 : 0) :
+					(at + (event.shiftKey ? -1 : 1) + stops.length) % stops.length;
+				stops[next]?.focus();
 			}
 		};
 		const close = async result => {
-			if (closed)
+			if (closed || running)
 				return;
 			closed = true;
 			document.removeEventListener('keydown', onKey, true);
 			overlay.classList.remove('dx-modal-open');
 			await waitForMotion(overlay);
 			overlay.remove();
-			previous?.focus?.();
+			previous?.focus?.({ preventScroll: true });
 			resolve(result);
 		};
-		cancelButton.addEventListener('click', () => close(false));
-		okButton.addEventListener('click', () => close(true));
+		cancelButton.addEventListener('click', () => {
+			if (!closed && !running)
+				onCancelButton?.();
+			close(false);
+		});
+		okButton.addEventListener('click', async () => {
+			if (running || closed)
+				return;
+			if (onConfirm) {
+				running = true;
+				cancelButton.disabled = true;
+				okButton.setAttribute('aria-disabled', 'true');
+				okButton.textContent = pending;
+				try {
+					if (!await onConfirm())
+						return;
+				} finally {
+					running = false;
+					cancelButton.disabled = false;
+					okButton.removeAttribute('aria-disabled');
+					okButton.textContent = confirm;
+				}
+			}
+			close(true);
+		});
 		overlay.addEventListener('click', event => { if (event.target === overlay) close(false); });
 		document.addEventListener('keydown', onKey, true);
 		document.body.appendChild(overlay);
 		void overlay.offsetWidth;
 		overlay.classList.add('dx-modal-open');
-		(danger ? cancelButton : okButton).focus();
+		if (content) {
+			const titleEl = box.querySelector('h2');
+			titleEl.tabIndex = -1;
+			titleEl.focus({ preventScroll: true });
+		} else {
+			(danger ? cancelButton : okButton).focus();
+		}
 	});
 }
 

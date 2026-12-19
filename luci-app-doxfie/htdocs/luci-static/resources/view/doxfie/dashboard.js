@@ -21,7 +21,7 @@ const { validServer, assets } = dxRouting;
 const { setupScreen, bindWizard } = dxWizard;
 const { sites, bindLists } = dxSites;
 const { dnsTab, devicesTab } = dxNetwork;
-const { serviceTab, panelUpdate, bindService } = dxService;
+const { serviceTab, offerPanelUpdate, bindService } = dxService;
 const { home, bindHome } = dxHome;
 const { subscriptionMotion, bindSubscription } = dxSubscription;
 const { bindPresets } = dxPresets;
@@ -51,13 +51,13 @@ return view.extend({
 		let toastTimer;
 		const errors = new Map();
 		const tabsContent = E('div');
-		const updateCard = E('div', { class: 'dx-card dx-update-banner', role: 'region', 'aria-label': 'Обновление DoxfieVPN' });
-		const updateSlot = E('div', { class: 'dx-update-slot', inert: '' }, [
-			E('div', { class: 'dx-update-clip' }, updateCard)
-		]);
-		const panel = E('div', { class: 'dx-panel' }, [updateSlot, tabsContent]);
-		let bannerVersion;
-		let bannerRendered = false;
+		const panel = E('div', { class: 'dx-panel' }, [tabsContent]);
+		let stylesReady = false;
+		const offerUpdate = () => {
+			if (stylesReady && panel.isConnected && data?.configured && !navigation.hidden &&
+				activeTab !== 'service' && !applying && !ui.busy && L.hasViewPermission())
+				offerPanelUpdate(ui);
+		};
 		const links = tabs.map(tab => E('a', { 'aria-label': tab.label, href: `#${tab.id}`, class: `dx-tab dx-tab-${tab.icon}` }, tab.label));
 		const heading = E('h1', { class: 'dx-page-title' }, 'DoxfieVPN');
 		const navigation = E('nav', { class: 'dx-nav', 'aria-label': 'DoxfieVPN' }, links);
@@ -213,30 +213,6 @@ return view.extend({
 			} else {
 				content = home(data, ui);
 			}
-			const management = data?.management;
-			const update = data?.configured && !navigation.hidden ? management?.update : null;
-			updateSlot.hidden = id === 'service' || navigation.hidden;
-			if (update) {
-				dom.content(updateCard, panelUpdate(management, ui, applying || ui.busy || !L.hasViewPermission()));
-				updateSlot.inert = false;
-				if (!bannerVersion) {
-					const reveal = !bannerRendered &&
-						(initial?.management?.update == null) && !updateSlot.hidden;
-					if (reveal) {
-						updateSlot.classList.add('dx-update-motion');
-						updateSlot.getBoundingClientRect();
-					} else {
-						updateSlot.classList.remove('dx-update-motion');
-					}
-					updateSlot.classList.add('dx-update-open');
-					bannerRendered = true;
-				}
-			} else if (bannerVersion) {
-				updateSlot.inert = true;
-				updateSlot.classList.add('dx-update-motion');
-				updateSlot.classList.remove('dx-update-open');
-			}
-			bannerVersion = update?.version;
 			const animateLink = id === 'home' ? subscriptionMotion(tabsContent) : null;
 			dom.content(tabsContent, [E('div', { class: animate ? 'dx-tab-content dx-tab-enter' : 'dx-tab-content' }, content)]);
 			animateLink?.();
@@ -255,6 +231,7 @@ return view.extend({
 				document.getElementById(focusedPicker)?.focus({ preventScroll: true });
 			drawBar();
 			syncLogTimer();
+			offerUpdate();
 		};
 		discardButton.addEventListener('click', () => {
 			sharedDraft = null;
@@ -440,7 +417,10 @@ return view.extend({
 		const version = initial?.management?.versions?.doxfie;
 		const stylesheet = `${assets}/dashboard.css${version ? `?v=${encodeURIComponent(version)}` : ''}`;
 		return E('div', { class: 'dx' }, [
-			E('link', { rel: 'stylesheet', href: stylesheet }),
+			E('link', { rel: 'stylesheet', href: stylesheet, load: () => {
+				stylesReady = true;
+				offerUpdate();
+			} }),
 			E('div', { class: 'dx-shell' }, [
 				heading, navigation, panel, bar, toast
 			])

@@ -8,7 +8,7 @@
 
 const {
 	confirmDialog, section, connectionWarning, row, dot, linkRow, switchRow, actionButton,
-	waitForMotion, copyText
+	copyText
 } = dxComponents;
 const { supportCard } = dxSupport;
 const { passwall } = dxRouting;
@@ -116,6 +116,81 @@ function serviceTab(data, ui) {
 	];
 }
 
+function releaseNotes(update) {
+	const history = update.history ?? [];
+	return [update, ...history].filter(release => release.changes.length).map(release =>
+		E('div', { class: 'dx-update-release' }, [
+			...(history.length ? [E('h3', {}, release.version)] : []),
+			E('ul', {}, release.changes.map(change => E('li', {}, change)))
+		]));
+}
+
+function updateDetails(update, ui) {
+	const notes = releaseNotes(update);
+	if (!notes.length)
+		return [];
+	const details = E('details', {}, [E('summary', {}, 'Что изменится'), ...notes]);
+	details.open = ui.updateDetailsVersion === update.version;
+	details.addEventListener('toggle', () => {
+		if (details.isConnected)
+			ui.updateDetailsVersion = details.open ? update.version : null;
+	});
+	return [details];
+}
+
+async function installPanelUpdate(ui, version) {
+	const reply = await ui.run('panel_update', { version }, '');
+	return reply?.state === 'done';
+}
+
+const reminderKey = 'doxfie.panelUpdateReminder';
+const reminderDelay = 24 * 60 * 60 * 1000;
+
+function updateDeferred(version) {
+	try {
+		const reminder = JSON.parse(localStorage.getItem(reminderKey));
+		const remaining = reminder?.until - Date.now();
+		return reminder?.version === version && remaining > 0 && remaining <= reminderDelay;
+	} catch {
+		return false;
+	}
+}
+
+function remindLater(ui, version) {
+	try {
+		localStorage.setItem(reminderKey, JSON.stringify({ version, until: Date.now() + reminderDelay }));
+		// Allow another prompt on a later redraw once the reminder expires.
+		ui.offeredVersion = null;
+	} catch {
+		// Without storage the current view still remembers the dismissal.
+	}
+}
+
+async function offerPanelUpdate(ui) {
+	const { update, versions } = ui.data.management ?? {};
+	if (!update || ui.offeredVersion === update.version || document.querySelector('.dx-modal') ||
+		updateDeferred(update.version))
+		return;
+	ui.offeredVersion = update.version;
+	const error = E('div', { class: 'dx-update-error', role: 'alert' });
+	const installed = await confirmDialog({
+		title: 'Доступно обновление DoxfieVPN',
+		text: 'Версия ' + versions.doxfie + ' → ' + update.version,
+		content: E('div', { class: 'dx-update', tabindex: '-1', role: 'region', 'aria-label': 'Изменения' }, [...releaseNotes(update), error]),
+		cancel: 'Позже', confirm: 'Обновить', pending: 'Обновляем…',
+		onCancelButton: () => remindLater(ui, update.version),
+		onConfirm: async () => {
+			error.textContent = '';
+			if (await installPanelUpdate(ui, update.version))
+				return true;
+			error.textContent = ui.errorMessage('panel_update') || 'Не удалось обновить панель';
+			return false;
+		}
+	});
+	if (installed)
+		window.location.reload();
+}
+
 function panelUpdate(management, ui, disabled) {
 	const update = management.update;
 	if (!update)
@@ -124,33 +199,15 @@ function panelUpdate(management, ui, disabled) {
 			...ui.errors('panel_update')
 		];
 
-	const history = update.history ?? [];
-	const releases = [update, ...history].filter(release => release.changes.length);
-	const details = E('details', {}, [
-		E('summary', {}, 'Что изменится'),
-		...releases.map(release => E('div', { class: 'dx-update-release' }, [
-			...(history.length ? [E('h3', {}, release.version)] : []),
-			E('ul', {}, release.changes.map(change => E('li', {}, change)))
-		]))
-	]);
-	details.open = ui.updateDetailsVersion === update.version;
-	details.addEventListener('toggle', () => {
-		if (details.isConnected)
-			ui.updateDetailsVersion = details.open ? update.version : null;
-	});
 	return [E('div', { class: 'dx-update' }, [
 		E('p', { class: 'dx-update-version', role: 'status' }, [
 			E('strong', {}, 'Доступна новая версия DoxfieVPN ' + update.version),
 			E('span', { class: 'dx-help' }, 'Установлена ' + management.versions.doxfie)
 		]),
-		...(releases.length ? [details] : []),
+		...updateDetails(update, ui),
 		E('div', {}, [ui.action('panel_update', 'Обновить', async () => {
-			const reply = await ui.run('panel_update', { version: update.version }, '');
-			if (reply?.state === 'done') {
-				const slot = document.querySelector('.dx-update-slot:not([hidden])');
-				await waitForMotion(slot);
+			if (await installPanelUpdate(ui, update.version))
 				window.location.reload();
-			}
 		}, disabled, 'Обновляем…')]),
 		...ui.errors('panel_update')
 	])];
@@ -320,4 +377,4 @@ function bindService(ui) {
 	return syncLogTimer;
 }
 
-return baseclass.extend({ serviceTab, panelUpdate, bindService });
+return baseclass.extend({ serviceTab, offerPanelUpdate, bindService });
