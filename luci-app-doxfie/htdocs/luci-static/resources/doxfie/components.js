@@ -1,0 +1,266 @@
+'use strict';
+'require baseclass';
+
+function actionButton(title, callback, disabled, kind = 'dx-retry') {
+	const button = E('button', { type: 'button', class: kind }, title);
+	button.disabled = !!disabled;
+	button.addEventListener('click', callback);
+	return button;
+}
+
+const motionAllowed = window.matchMedia('(prefers-reduced-motion: no-preference)');
+
+function waitForMotion(element) {
+	const animations = element?.getAnimations?.({ subtree: true }) ?? [];
+	return Promise.allSettled(animations.map(animation => animation.finished));
+}
+
+// Replaces window.confirm: resolves true on confirm, false on cancel, Escape or a click outside.
+function confirmDialog({ title, text, confirm, danger, cancel = 'Отмена' }) {
+	return new Promise(resolve => {
+		const previous = document.activeElement;
+		const cancelButton = E('button', { type: 'button', class: 'dx-modal-button' }, cancel);
+		const okButton = E('button', {
+			type: 'button', class: 'dx-modal-button ' + (danger ? 'dx-modal-danger' : 'dx-modal-primary')
+		}, confirm);
+		const box = E('div', {
+			class: 'dx-modal-box', role: 'alertdialog', 'aria-modal': 'true',
+			'aria-labelledby': 'dx-modal-title', ...(text ? { 'aria-describedby': 'dx-modal-text' } : {})
+		}, [
+			E('h2', { id: 'dx-modal-title', class: 'dx-modal-title' }, title),
+			...(text ? [E('p', { id: 'dx-modal-text', class: 'dx-modal-text' }, text)] : []),
+			E('div', { class: 'dx-modal-actions' }, [cancelButton, okButton])
+		]);
+		const overlay = E('div', { class: 'dx-modal' }, [box]);
+		let closed = false;
+		const onKey = event => {
+			if (event.key === 'Escape') {
+				event.preventDefault();
+				close(false);
+			} else if (event.key === 'Tab') {
+				// Keep keyboard focus inside the dialog.
+				event.preventDefault();
+				(document.activeElement === okButton ? cancelButton : okButton).focus();
+			}
+		};
+		const close = async result => {
+			if (closed)
+				return;
+			closed = true;
+			document.removeEventListener('keydown', onKey, true);
+			overlay.classList.remove('dx-modal-open');
+			await waitForMotion(overlay);
+			overlay.remove();
+			previous?.focus?.();
+			resolve(result);
+		};
+		cancelButton.addEventListener('click', () => close(false));
+		okButton.addEventListener('click', () => close(true));
+		overlay.addEventListener('click', event => { if (event.target === overlay) close(false); });
+		document.addEventListener('keydown', onKey, true);
+		document.body.appendChild(overlay);
+		void overlay.offsetWidth;
+		overlay.classList.add('dx-modal-open');
+		(danger ? cancelButton : okButton).focus();
+	});
+}
+
+const connectionWarning = 'Соединения прервутся на несколько секунд';
+const restartWarning = 'VPN перезапустится, соединения прервутся на несколько секунд';
+
+function confirmRestart(title, confirm = 'Сохранить') {
+	return confirmDialog({ title, confirm, text: restartWarning });
+}
+
+function confirmDeleteList(text = restartWarning) {
+	return confirmDialog({ title: 'Удалить список?', text, confirm: 'Удалить', danger: true });
+}
+
+function labeled(label, input) {
+	return [E('label', { class: 'dx-label', for: input.id }, [label]), input];
+}
+
+function control(label, values, selected, onChange, disabled, id, placeholder) {
+	const options = values.map(([value, text]) => E('option', { value }, [text]));
+	if (placeholder && !values.some(([value]) => value === selected))
+		options.unshift(E('option', { value: '', disabled: '' }, [placeholder]));
+	const select = E('select', { id, class: 'dx-route-select' }, options);
+	select.value = selected;
+	select.disabled = !!disabled;
+	select.addEventListener('change', () => onChange(select.value));
+	return labeled(label, select);
+}
+
+function checkbox(label, enabled, onChange, disabled, id) {
+	const input = E('input', { type: 'checkbox', id, class: 'dx-checkbox' });
+	input.checked = !!enabled;
+	input.disabled = !!disabled;
+	input.addEventListener('change', () => onChange(input.checked, input));
+	return labeled(label, input);
+}
+
+function switchRow(label, enabled, onChange, disabled, id, pending = false) {
+	return E('div', { class: 'dx-row', 'aria-busy': String(pending) },
+		checkbox(pending ? label + ' · Сохраняем…' : label, enabled, onChange, disabled, id));
+}
+
+function switchButton(label, attributes, small = false) {
+	return E('button', {
+		type: 'button', role: 'switch', class: small ? 'dx-switch dx-switch-small' : 'dx-switch',
+		'aria-label': label, ...attributes
+	}, [E('span', { class: 'dx-switch-knob', 'aria-hidden': 'true' })]);
+}
+
+function switchMotion(button) {
+	if (!button?.animate || !motionAllowed.matches)
+		return null;
+	const style = getComputedStyle(button);
+	const backgroundColor = style.backgroundColor;
+	const duration = parseFloat(style.getPropertyValue('--duration-normal'));
+	const easing = style.getPropertyValue('--ease-smooth').trim();
+	if (!duration || !easing)
+		return null;
+	const transform = getComputedStyle(button.firstElementChild).transform;
+	return updated => {
+		const timing = { duration, easing };
+		const knob = updated.firstElementChild;
+		for (const animation of [...updated.getAnimations(), ...knob.getAnimations()])
+			animation.cancel();
+		updated.animate([{ backgroundColor }, { backgroundColor: getComputedStyle(updated).backgroundColor }], timing);
+		knob.animate([{ transform }, { transform: getComputedStyle(knob).transform }], timing);
+	};
+}
+
+function section(title, rows, action) {
+	return E('section', { class: 'dx-section' }, [
+		E('div', { class: 'dx-section-head' }, [E('h2', {}, title), ...(action ? [action] : [])]),
+		E('div', { class: 'dx-card' }, rows)
+	]);
+}
+
+function dot(color) {
+	return E('span', { class: `dx-dot dx-${color}`, 'aria-hidden': 'true' });
+}
+
+function row(label, value, leading) {
+	return E('div', { class: 'dx-row' }, [
+		...(leading ? [leading] : []), E('span', { class: 'dx-label' }, [label]),
+		E('span', { class: 'dx-value' }, [value])
+	]);
+}
+
+function linkRow(label, href) {
+	return E('a', { class: 'dx-row dx-link-row', href }, [
+		E('span', { class: 'dx-label' }, label),
+		E('span', { class: 'dx-chevron', 'aria-hidden': 'true' })
+	]);
+}
+
+function statusTransition(previous, value) {
+	if (previous == null || previous === value || !motionAllowed.matches)
+		return value;
+	const outgoing = E('span', { class: 'dx-check-outgoing', 'aria-hidden': 'true' }, previous);
+	outgoing.addEventListener('animationend', () => outgoing.remove(), { once: true });
+	return E('span', { class: 'dx-check-swap' }, [outgoing, E('span', { class: 'dx-check-incoming' }, value)]);
+}
+
+function checkedServices(catalog, result, { enabled = true, vpnState, placeholder = '—', renderStatus } = {}) {
+	const curlErrors = { 6: 'Ошибка DNS', 7: 'Нет соединения', 28: 'Таймаут', 35: 'Ошибка TLS' };
+	return (catalog ?? []).map(({ id, label }) => {
+		const check = result?.[id];
+		const off = !enabled || vpnState === 'off' || check?.state === 'vpn_off';
+		const notReady = vpnState === 'not_ready';
+		const status = off ? 'VPN выключен' : notReady ? 'VPN не запущен' : !check ? placeholder :
+			check.ok && Number.isFinite(check.ms) ? Math.round(check.ms) + ' мс' :
+			check.exitcode ? curlErrors[check.exitcode] ?? 'Ошибка curl ' + check.exitcode :
+			check.code ? 'HTTP ' + check.code : 'Нет ответа';
+		return row(label, renderStatus?.(id, status) ?? status,
+			dot(off || notReady || !check ? 'neutral' : check.ok ? 'good' : 'bad'));
+	});
+}
+
+async function copyText(text, container) {
+	try {
+		if (navigator.clipboard?.writeText) {
+			await navigator.clipboard.writeText(text);
+			return true;
+		}
+	} catch {}
+	if (!container.isConnected)
+		return false;
+	const previous = document.activeElement;
+	const field = E('textarea', { class: 'dx-copy-status', readonly: '', tabindex: '-1' });
+	field.value = text;
+	container.append(field);
+	try {
+		field.focus({ preventScroll: true });
+		field.select();
+		return document.execCommand('copy');
+	} catch {
+		return false;
+	} finally {
+		field.remove();
+		previous?.focus({ preventScroll: true });
+	}
+}
+
+function copyButton({ action, label, success, copy, disabled, code, feedbackMs }) {
+	const status = E('span', { class: 'dx-copy-status', role: 'status' });
+	const icon = 'dx-swap-icon dx-copy-icon';
+	const content = code ? [
+		E('code', {}, code),
+		E('span', { class: 'dx-support-copy-icon ' + icon, 'aria-hidden': 'true' })
+	] : '';
+	let timer;
+	const button = actionButton(content, async () => {
+		if (!await copy(button) || !button.isConnected)
+			return;
+		window.clearTimeout(timer);
+		button.classList.add('dx-copied');
+		status.textContent = button.title = success;
+		timer = window.setTimeout(() => {
+			button.classList.remove('dx-copied');
+			button.title = label;
+			status.textContent = '';
+		}, feedbackMs);
+	}, disabled, 'dx-retry dx-copy ' + (code ? 'dx-support-copy' : 'dx-sub-copy ' + icon));
+	button.dataset.dxAction = action;
+	button.setAttribute('aria-label', label);
+	button.title = label;
+	return [button, status];
+}
+
+function editButton(label, callback, disabled, extraClass = '') {
+	const button = actionButton('', callback, disabled, 'dx-retry dx-sub-edit' + extraClass);
+	button.title = label;
+	button.setAttribute('aria-label', label);
+	return button;
+}
+
+function editInput(id, label, value, options) {
+	const input = E('input', { id, class: 'dx-input', 'aria-label': label,
+		autocomplete: 'off', spellcheck: 'false', ...options });
+	input.value = value;
+	return input;
+}
+
+function editKeys(field, input, accept, cancel) {
+	field.addEventListener('keydown', event => {
+		if (event.isComposing || input.readOnly || input.disabled)
+			return;
+		if (event.key === 'Enter' && event.target === input) {
+			event.preventDefault();
+			accept();
+		} else if (event.key === 'Escape') {
+			event.preventDefault();
+			cancel();
+		}
+	});
+}
+
+return baseclass.extend({
+	switchButton, switchMotion, confirmDialog, control, copyButton, copyText, motionAllowed,
+	actionButton, editKeys, editButton, section, editInput, statusTransition, row, dot, linkRow,
+	checkedServices, confirmDeleteList, restartWarning, confirmRestart, labeled, switchRow,
+	connectionWarning, waitForMotion
+});

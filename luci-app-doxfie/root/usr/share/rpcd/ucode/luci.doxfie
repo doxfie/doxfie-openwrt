@@ -9,28 +9,6 @@ const config_name = 'passwall2';
 const apply_file = settings.route_apply_file;
 const shared_route = '@shared';
 
-// Regional-indicator pairs are eight UTF-8 bytes, followed by a single country name.
-function country_label(name) {
-	for (let offset in [0, 4]) {
-		if (substr(name, offset, 3) != '\xf0\x9f\x87' || ord(name, offset + 3) < 166 || ord(name, offset + 3) > 191)
-			return false;
-	}
-	if (substr(name, 8, 1) != ' ' || length(name) < 11 || (length(name) - 9) % 2)
-		return false;
-	for (let pos = 9; pos < length(name); pos += 2) {
-		const lead = ord(name, pos);
-		const tail = ord(name, pos + 1);
-		if ((lead != 208 && lead != 209) || tail < 128 || tail > 191)
-			return false;
-	}
-	return true;
-}
-
-function is_server(node) {
-	return node?.['.type'] == 'nodes' && !settings.is_personal_proxy(node) && type(node.address) == 'string' &&
-		length(node.address) > 0 && type(node.remarks) == 'string' && (index(node.remarks, '[RU-bridge]') >= 0 || node.doxfie_country == '1' || country_label(node.remarks));
-}
-
 function runtime_status() {
 	let passwall_running = false;
 	let zapret_running = false;
@@ -82,27 +60,10 @@ function simple_route(ctx, shunt, rule, linked) {
 		!shunt[id + '_proxy_tag'] && shunt[id + '_dof_strict'] != '1';
 }
 
-function route_nodes(ctx) {
-	const nodes = [];
-	const proxies = [];
-	ctx.foreach(config_name, 'nodes', node => {
-		if (settings.is_personal_proxy(node))
-			push(proxies, node);
-		else if (is_server(node))
-			push(nodes, node);
-	});
-	return { nodes, proxies };
-}
-
-function auto_group(node) {
-	return node.group || 'default';
-}
-
 function auto_fallbacks(nodes) {
-	const candidates = filter(nodes, node => node.type == 'Xray' && node.protocol && node.port &&
-		!match(node.protocol, /^_/) && !node.chain_proxy);
+	const candidates = filter(nodes, node => settings.auto_peer(node) && node.port);
 	return filter(candidates, fallback => !match(fallback.remarks, /(&&|\|\||\s$|[\r\n])/) &&
-		length(filter(candidates, node => lc(auto_group(node)) == lc(auto_group(fallback)) &&
+		length(filter(candidates, node => lc(settings.auto_group(node)) == lc(settings.auto_group(fallback)) &&
 			node['.name'] != fallback['.name'])));
 }
 
@@ -115,13 +76,8 @@ function shared_state(ctx, shunt, nodes) {
 	const saved_mode = shunt.doxfie_shared_mode;
 	const saved_target = shunt.doxfie_shared_target;
 	const saved_rules = shunt.doxfie_shared_rules ?? [];
-	let renewed_target;
-	if (saved_mode == 'manual' && saved_target && !ctx.get_all(config_name, saved_target)) {
-		const matching = filter(nodes, node => node.remarks == shunt.doxfie_shared_name &&
-			auto_group(node) == shunt.doxfie_shared_group);
-		if (length(matching) == 1)
-			renewed_target = matching[0]['.name'];
-	}
+	const renewed_target = saved_mode == 'manual' && saved_target && !ctx.get_all(config_name, saved_target) ?
+		settings.renewed_server(nodes, shunt.doxfie_shared_name, shunt.doxfie_shared_group) : null;
 	const linked = [];
 	if (saved_target && type(saved_rules) == 'array') {
 		ctx.foreach(config_name, 'shunt_rules', rule => {
@@ -131,7 +87,7 @@ function shared_state(ctx, shunt, nodes) {
 			// Protected presets can follow the shared route but remain editable only in Sites.
 			const strict = shunt[id + '_dof_strict'] == '1' && shunt.type == 'Xray' &&
 				rule.group == shunt.shunt_group && rule.doxfie_owner == '1' && !settings.list_rule(rule) &&
-				index(['dx_claude', 'dx_openai'], id) >= 0 && !shunt[id + '_proxy_tag'];
+				settings.supports_strict_shared(id) && !shunt[id + '_proxy_tag'];
 			if (index(saved_rules, id) >= 0 && ((matches && simple_route(ctx, shunt, rule, true)) ||
 				(strict && (matches || current == '_blackhole'))))
 				push(linked, id);
@@ -152,8 +108,8 @@ function shared_state(ctx, shunt, nodes) {
 }
 
 function set_auto(ctx, profile, id, fallback) {
-	const peers = filter(route_nodes(ctx).nodes, node => node['.name'] != fallback['.name'] &&
-		auto_group(node) == auto_group(fallback) && node.type == 'Xray' && node.protocol && !match(node.protocol, /^_/) && !node.chain_proxy);
+	const peers = filter(settings.route_nodes(ctx).nodes, node => node['.name'] != fallback['.name'] &&
+		settings.auto_group(node) == settings.auto_group(fallback) && settings.auto_peer(node));
 	const options = {
 		type: 'Xray',
 		protocol: '_balancing',
@@ -213,13 +169,11 @@ function apply_routes(request) {
 	const ctx = cursor();
 	if (length(ctx.changes(config_name) ?? {}))
 		return { state: 'conflict' };
-	if (ctx.get(config_name, '@global[0]', 'node') != profile)
-		return { state: 'conflict' };
-	const shunt = ctx.get_all(config_name, profile);
-	if (shunt?.protocol != '_shunt')
+	const shunt = settings.active_profile(ctx);
+	if (shunt?.['.name'] != profile || shunt.protocol != '_shunt')
 		return { state: 'conflict' };
 
-	const targets = route_nodes(ctx);
+	const targets = settings.route_nodes(ctx);
 	const shared = shared_state(ctx, shunt, targets.nodes);
 	if ((revision && revision != shared.revision) || ((update_shared || apply_prefs) && !revision))
 		return { state: 'conflict' };
@@ -242,7 +196,7 @@ function apply_routes(request) {
 		const use_shared = change.target == shared_route;
 		const target_node = use_shared ? null : ctx.get_all(config_name, change.target);
 		if ((!revision && (was_linked || use_shared)) ||
-			(!use_shared && !is_server(target_node) && !settings.is_personal_proxy(target_node)) ||
+			(!use_shared && !settings.is_server(target_node) && !settings.is_personal_proxy(target_node)) ||
 			!rule || !simple_route(ctx, shunt, rule, was_linked) ||
 			shunt[change.rule] != change.expected)
 			return { state: 'conflict' };
@@ -321,7 +275,7 @@ function apply_routes(request) {
 		!ctx.set(config_name, profile, 'doxfie_shared_target', shared_target)))
 		return { state: 'failed' };
 	if (manual_node && (!ctx.set(config_name, profile, 'doxfie_shared_name', manual_node.remarks) ||
-		!ctx.set(config_name, profile, 'doxfie_shared_group', auto_group(manual_node))))
+		!ctx.set(config_name, profile, 'doxfie_shared_group', settings.auto_group(manual_node))))
 		return { state: 'failed' };
 	if (apply_prefs) {
 		if (prefs.profile != profile || prefs.revision != revision || shunt.type != 'Xray')
@@ -341,13 +295,7 @@ function apply_routes(request) {
 		});
 		if (result.state != 'valid')
 			return result;
-		const previous = readfile('/etc/config/passwall2', 1048576);
-		if ((prefs.clock != null && !previous) || !ctx.commit(config_name))
-			return { state: 'failed' };
-		const job = settings.launch('apply', { requested: 'rules', previous, clock: prefs.clock });
-		if (job.state != 'running' && previous)
-			writefile('/etc/config/passwall2', previous);
-		return job;
+		return settings.commit_apply(ctx, 'rules', prefs.clock);
 	}
 	if (links_changed && (length(linked_ids) ? !ctx.set(config_name, profile, 'doxfie_shared_rules', linked_ids) :
 		!ctx.delete(config_name, profile, 'doxfie_shared_rules')))
@@ -430,13 +378,13 @@ function overview(request) {
 	if (!config)
 		return { configured: false, support: support_status() };
 
-	const targets = route_nodes(ctx);
+	const targets = settings.route_nodes(ctx);
 	let has_subscription = false;
 	ctx.foreach('passwall2', 'subscribe_list', subscription => {
 		if (subscription.url)
 			has_subscription = true;
 	});
-	const active = config.node ? ctx.get_all('passwall2', config.node) : null;
+	const active = settings.active_profile(ctx);
 	const runtime = runtime_status();
 	const shunt = shunt_routes(ctx, active, targets.nodes);
 	const xray = ctx.get_all(config_name, '@global_xray[0]');
@@ -463,7 +411,7 @@ function overview(request) {
 function ping(request) {
 	if (apply_state() == 'running')
 		return { state: 'busy' };
-	const nodes = route_nodes(cursor()).nodes;
+	const nodes = settings.route_nodes(cursor()).nodes;
 	const id = request.args.id;
 	const ids = map(nodes, node => node['.name']);
 	const selected = id ? filter(ids, candidate => candidate == id) : ids;
@@ -501,9 +449,8 @@ return {
 			if (apply_state() == 'running')
 				return { state: 'busy' };
 			const ctx = cursor();
-			const active_id = ctx.get(config_name, '@global[0]', 'node');
-			const active = active_id ? ctx.get_all(config_name, active_id) : null;
-			const targets = route_nodes(ctx);
+			const active = settings.active_profile(ctx);
+			const targets = settings.route_nodes(ctx);
 			const shared = active?.protocol == '_shunt' ? shared_state(ctx, active, targets.nodes) : null;
 			return settings.action(action, data, ctx, active, [...targets.nodes, ...targets.proxies], shared);
 		} },

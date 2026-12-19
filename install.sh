@@ -51,16 +51,30 @@ finish_panel() {
     'Откройте панель в браузере' "$url" \
     'Войдите в LuCI. Если откроется мастер, вставьте ссылку подписки.' "$divider"
 }
+# Standalone copy from doxfie-zapret. Sync with tests/zapret-sync.sh --write.
+ensure_zapret_exclusions() {
+  local file=/opt/zapret/ipset/zapret-hosts-user-exclude.txt domain changed=0
+  [ -f "$file" ] || cp "$file.default" "$file"
+  chmod 644 "$file"
+  set -- doxfie.net doxfie.top
+  for domain in "$@"; do
+    if ! grep -qxF "$domain" "$file"; then
+      # Keep the last user entry separate even when its newline is missing.
+      if [ "$changed" = 0 ] && [ -n "$(tail -c 1 "$file")" ]; then
+        printf '\n' >> "$file"
+      fi
+      printf '%s\n' "$domain" >> "$file"
+      changed=1
+    fi
+  done
+  [ "$changed" = 0 ] || /etc/init.d/zapret restart || return 1
+  for domain in "$@"; do
+    grep -qxF "$domain" "$file" || return 1
+  done
+}
 exclude_vpn_domains() {
-  ZEX=/opt/zapret/ipset/zapret-hosts-user-exclude.txt
   if [ -x /etc/init.d/zapret ] && [ -d /opt/zapret/ipset ]; then
-    [ -f "$ZEX" ] || cp "$ZEX.default" "$ZEX"
-    chmod 644 "$ZEX"
-    changed=0
-    for d in doxfie.top doxfie.net; do
-      grep -qxF "$d" "$ZEX" || { echo "$d" >> "$ZEX"; changed=1; }
-    done
-    [ "$changed" = 0 ] || /etc/init.d/zapret restart
+    ensure_zapret_exclusions
     echo "  zapret найден: домены doxfie в исключениях"
   fi
 }

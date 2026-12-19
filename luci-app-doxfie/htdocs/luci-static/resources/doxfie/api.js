@@ -1,0 +1,79 @@
+'use strict';
+'require baseclass';
+'require rpc';
+
+function declareRpc(method, params) {
+	return rpc.declare({ object: 'luci.doxfie', method, params, reject: true });
+}
+
+const overview = declareRpc('overview', ['support_only']);
+const pingNode = declareRpc('ping', ['id']);
+const applyRoutes = declareRpc('apply_routes', ['profile', 'changes', 'shared', 'expected_shared', 'preferences']);
+const applyState = declareRpc('apply_state');
+const manage = declareRpc('manage', ['action', 'data']);
+const operation = declareRpc('operation');
+const readLogs = declareRpc('logs', ['only_errors']);
+
+// The initial reply comes from the caller. Only subsequent operation replies carry an action to check.
+async function pollOperation(reply, limit, { read = operation, action, progress, reconnect = false } = {}) {
+	progress?.(reply);
+	for (let attempt = 0; reply.state === 'running' && attempt < limit; attempt++) {
+		await new Promise(resolve => window.setTimeout(resolve, 1000));
+		try {
+			reply = await read();
+		} catch (error) {
+			if (reconnect)
+				continue;
+			throw error;
+		}
+		if (action !== undefined && reply.action !== action)
+			return { state: 'unknown' };
+		progress?.(reply);
+	}
+	return reply;
+}
+
+const operationMessages = {
+	busy: 'На роутере уже выполняется операция',
+	failed: 'Операция не завершилась',
+	conflict: 'Настройки изменились. Обнови страницу перед повторной попыткой',
+	invalid: 'Проверь выбранные параметры',
+	geo_unavailable: 'Не удалось прочитать базы geo. Проверь геоданные и geoview в PassWall2.',
+	geo_invalid_code: 'Код не найден в установленной базе geo или не удалось прочитать категорию.',
+	list_restored: 'PassWall2 не запустился. Предыдущий список восстановлен.',
+	invalid_url: 'Нужна ссылка подписки https://sub.doxfie.top/…',
+	subscription_failed: 'Подписка не открылась или в ней нет серверов DoxfieVPN',
+	subscription_device_limit: 'Достигнут лимит устройств. Освободите одно место в подписке и попробуйте снова',
+	preview_expired: 'Срок проверки ссылки истек. Проверь ее еще раз',
+	choose_shared: 'Сначала выбери и сохрани сервер по умолчанию на вкладке «Серверы»',
+	protection_failed: 'Защиту не удалось применить. Проверь firewall4 и dnsmasq-full',
+	restart_failed: 'Настройки сохранены. Проверь перезапуск PassWall2',
+	invalid_backup: 'Файл не похож на резервную копию PassWall2',
+	preset_unavailable: 'Файл пресетов в репозитории недоступен',
+	preset_invalid: 'Формат файла пресетов не поддерживается',
+	proxy_in_use: 'Прокси используется. Сначала убери его из указанных маршрутов',
+	proxy_dns_failed: 'Не удалось разрешить адрес прокси',
+	unknown: 'Не удалось подтвердить результат операции'
+};
+
+function fetchOverview() {
+	return overview().then(data => typeof data?.configured === 'boolean' ? data : null, () => null);
+}
+
+async function send(action, payload, start) {
+	try {
+		const initial = start ? await start() : await manage(action, payload);
+		const reply = await pollOperation(initial, action === 'zapret_install' ? 840 : 190, {
+			action,
+			reconnect: ['panel_update', 'panel_rollback', 'zapret_install'].includes(action)
+		});
+		return reply.state === 'running' ? { state: 'unknown' } : reply;
+	} catch {
+		return { state: 'unknown' };
+	}
+}
+
+return baseclass.extend({
+	manage, send, overview, pollOperation, pingNode, operationMessages, readLogs, applyRoutes,
+	fetchOverview, applyState
+});

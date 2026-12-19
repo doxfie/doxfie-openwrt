@@ -1,0 +1,178 @@
+
+if (!access('/.doxfie-route-test'))
+	die('Only run via run.sh');
+function expect(ok, name) {
+	if (!ok)
+		die('FAIL ' + name + '\n');
+	print('ok ', name, '\n');
+}
+
+// Validate the RPC inputs independently of LuCI.
+const original = readfile('/etc/config/passwall2');
+const listid = 'dx_list_1';
+const listdata = {
+	id: listid, name: 'Changed', strict: true, target: 'proxy1', entries: ['domain:private.example.org', '127.0.0.2/32'],
+	profile: 'profile', revision: trim(run('sha256sum /etc/config/passwall2') ?? ''), allowed: true, shared_target: 'srv'
+};
+listdata.revision = substr(listdata.revision, 0, 64);
+function listtest(args, want) {
+	const c = cursor();
+	const result = settings.list_change(c, settings.active_profile(c), {...listdata, ...args}, args.allowed ?? true, 'srv');
+	expect(result.state == want, 'list ' + (args.target ?? 'proxy') + ' ' + result.state + ' expected ' + want);
+	return settings.active_profile(c);
+}
+let current = listtest({}, 'valid');
+expect(current.dx_list_1_dof_proxy == 'proxy1', 'proxy pinned');
+current = listtest({target: 'srv'}, 'valid');
+expect(!current.dx_list_1_dof_proxy && current.dx_list_1_dof_group == 'sub', 'unpin proxy');
+listtest({target: '@shared'}, 'invalid');
+listtest({target: '@shared', strict: false}, 'valid');
+listtest({target: '_blackhole', allowed: false}, 'invalid');
+listtest({target: '_direct', allowed: false}, 'invalid');
+listtest({revision: 'stale'}, 'conflict');
+listtest({entries: []}, 'invalid');
+
+function preset_entries(pid, target, strict) {
+	return map(settings.presets().presets, p => ({
+		id: p.id, enabled: p.id == pid, strict: p.id == pid && strict, target,
+		expected: '', expected_linked: false, expected_strict: false
+	}));
+}
+
+function preset(pid, target, strict, want, stored) {
+	const c = cursor(), active = settings.active_profile(c);
+	const entries = preset_entries(pid, target, strict);
+	const nodes = settings.route_nodes(c);
+	const result = settings.configured_routes(c, active, {presets: entries},
+		[...nodes.nodes, ...nodes.proxies], {linked: [], stored_target: stored});
+	expect(result.state == want, pid + ' ' + target + ' ' + result.state + ' expected ' + want);
+	return settings.active_profile(c);
+}
+current = preset('claude', '@shared', true, 'valid', 'srv');
+expect(current.dx_claude == 'srv' &&
+	!current.dx_claude_dof_name && current.doxfie_shared_rules[0] == 'dx_claude', 'shared membership');
+preset('openai', '@shared', true, 'choose_shared', null);
+preset('gemini', '@shared', true, 'invalid', 'srv');
+preset('openai', '_direct', true, 'invalid', null);
+preset('openai', '_blackhole', true, 'valid', null);
+current = preset('openai', 'proxy1', true, 'valid', null);
+expect(current.dx_openai_dof_proxy == 'proxy1', 'preset proxy');
+
+// A linked rule must follow the shared target even when the previous id is live.
+let c = cursor();
+c.set(conf, 'profile', 'dx_claude', 'srv');
+c.set(conf, 'profile', 'dx_claude_dof_strict', '1');
+c.set(conf, 'profile', 'doxfie_shared_rules', ['dx_claude']);
+expect(c.commit(conf) && perform('leak_check', {}).protection.routes, 'shared diagnostic live');
+c.set(conf, 'profile', 'doxfie_shared_target', 'missing');
+c.delete(conf, 'profile', 'doxfie_shared_name');
+expect(c.commit(conf) && !perform('leak_check', {}).protection.routes, 'shared diagnostic stale');
+expect(settings.restore_passwall(original), 'restore diagnostic fixture');
+
+c = cursor();
+let a = settings.active_profile(c);
+expect(length(settings.route_nodes(c).nodes) == 1 &&
+	length(settings.route_nodes(c).proxies) == 1, 'separate targets');
+c.set(conf, 'profile', listid, 'srv');
+expect(strict_routes(c, settings.active_profile(c), null) &&
+	c.get(conf, 'profile', listid) == 'proxy1', 'pinned proxy over stale live target');
+c.delete(conf, 'proxy1');
+expect(strict_routes(c, settings.active_profile(c), null) &&
+	c.get(conf, 'profile', listid) == '_blackhole', 'lost proxy blocks');
+let shared = {...a, dx_claude: 'srv', dx_claude_dof_strict: '1', doxfie_shared_rules: ['dx_claude']};
+expect(strict_shared_target(c, shared) == 'srv', 'shared live');
+c.delete(conf, 'srv');
+expect(strict_shared_target(c, shared) == '_blackhole', 'shared lost');
+expect(strict_routes(c, shared, null) &&
+	c.get(conf, 'profile', 'dx_claude') == '_blackhole', 'protected shared preset blocked');
+c = cursor();
+c.set(conf, 'profile', listid, '_blackhole');
+current = settings.active_profile(c);
+expect(settings.list_change(c, current, {...listdata, target: '_blackhole'}, false, 'srv').state == 'conflict', 'uncommitted changes');
+c = cursor();
+
+// Exercise the launch failure and the simulated restart failure separately.
+c.set(conf, 'profile', 'remarks', 'rollback');
+writefile(settings.route_apply_file, 'running');
+expect(settings.commit_apply(c, 'rules').state == 'busy' &&
+	original == readfile('/etc/config/passwall2'), 'failed launch restored');
+unlink(settings.route_apply_file);
+expect(list_save(listdata).state == 'list_restart_confirmation', 'restart confirmation');
+expect(list_save({...listdata, accept_restart: true}).state == 'list_restored' &&
+	original == readfile('/etc/config/passwall2'), 'list rollback');
+c = cursor();
+let entries = preset_entries('claude', 'proxy1', true);
+let nodes = settings.route_nodes(c);
+expect(settings.configured_routes(c, settings.active_profile(c), {presets: entries},
+		[...nodes.nodes, ...nodes.proxies], {linked: []}).state == 'valid', 'save protected preset');
+c.delete(conf, 'proxy1');
+expect(c.commit(conf) && restart(), 'restart missing proxy');
+c = cursor();
+a = settings.active_profile(c);
+expect(a.dx_list_1 == '_blackhole' &&
+	!a.dx_list_1_fakedns && a.dx_list_1_dof_proxy == 'proxy1', 'blocked without fake');
+listdata.revision = substr(run('sha256sum /etc/config/passwall2'), 0, 64);
+current = listtest({target: '_blackhole', allowed: false}, 'valid');
+expect(current.dx_list_1_dof_proxy == 'proxy1', 'blocked pin preserved');
+expect(a.dx_claude == '_blackhole' && !a.dx_claude_fakedns && a.dx_claude_dof_proxy == 'proxy1', 'preset blocked');
+expect(perform('leak_check', {}).protection.routes, 'blocked routes diagnostic');
+const snapshot = settings.passwall_snapshot();
+writefile('/etc/config/passwall2', sprintf('%1048577s', 'x'));
+expect(!settings.passwall_snapshot(), 'oversized snapshot refused');
+expect(settings.restore_passwall(snapshot), 'restore snapshot');
+c = cursor();
+
+// Test recovery after replacement of subscription and personal nodes.
+function mocknode(ctx, id, name, group, port) {
+	expect(ctx.set(conf, id, 'nodes') && ctx.set(conf, id, 'type', 'Xray') &&
+		ctx.set(conf, id, 'protocol', group == 'proxy' ? 'socks' : 'vless') && ctx.set(conf, id, 'remarks', name) &&
+		ctx.set(conf, id, 'group', group) && ctx.set(conf, id, 'port', port) &&
+		ctx.set(conf, id, 'address', '127.0.0.1'), 'mock ' + id);
+}
+mocknode(c, 'proxy2', 'Local', 'proxy', '19998');
+expect(strict_target(c, a, null, listid) == '_blackhole', 'same-name personal proxy cannot replace pinned id');
+mocknode(c, 'proxy1', 'Changed label', 'proxy', '19998');
+expect(strict_routes(c, a, null) && settings.sync_rule_fakedns(c, 'profile'), 'reconnect proxy');
+let restored = settings.active_profile(c);
+expect(restored.dx_claude == 'proxy1' && restored.dx_list_1 == 'proxy1' && restored.dx_list_1_fakedns == '1' &&
+	restored.dx_claude_fakedns == '1', 'original proxy id recovers both and fake');
+c = cursor();
+let pinned = {
+	...a, dx_list_1: 'srv', dx_list_1_dof_group: 'sub',
+	dx_list_1_dof_name: 'QA [RU-bridge]', dx_list_1_dof_proxy: null
+};
+expect(strict_target(c, pinned, null, listid) == 'srv', 'live pinned server');
+c.delete(conf, 'srv');
+expect(strict_target(c, pinned, pinned, listid) == '_blackhole', 'missing server');
+mocknode(c, 'other', 'QA [RU-bridge]', 'foreign', '443');
+expect(strict_target(c, pinned, pinned, listid) == '_blackhole', 'wrong group blocked');
+mocknode(c, 'newid', 'QA [RU-bridge]', 'sub', '443');
+expect(strict_target(c, pinned, pinned, listid) == 'newid', 'unique renewed id');
+expect(strict_shared_target(c, a) == 'newid', 'manual shared renewed id');
+mocknode(c, 'duplicate', 'QA [RU-bridge]', 'sub', '443');
+expect(strict_target(c, pinned, pinned, listid) == '_blackhole', 'ambiguous replacement blocked');
+expect(strict_shared_target(c, a) == '_blackhole', 'ambiguous manual shared blocked');
+
+const auto = {...a, doxfie_shared_mode: 'auto', doxfie_shared_target: 'balance'};
+c.set(conf, 'balance', 'nodes');
+for (let key, value in {
+	type: 'Xray', protocol: '_balancing', node_add_mode: 'manual',
+	doxfie_owner: 'profile', balancing_node: ['newid'], fallback_node: 'duplicate'
+})
+	c.set(conf, 'balance', key, value);
+expect(strict_shared_target(c, auto) == 'balance', 'auto with valid peers');
+c.delete(conf, 'duplicate');
+expect(strict_shared_target(c, auto) == '_blackhole', 'auto missing fallback');
+c.delete(conf, 'balance', 'fallback_node');
+expect(strict_shared_target(c, auto) == 'balance', 'auto singleton no fallback');
+mocknode(c, 'personal', 'Local', 'proxy', '19998');
+c.set(conf, 'balance', 'fallback_node', 'personal');
+expect(strict_shared_target(c, auto) == '_blackhole', 'auto rejects personal fallback');
+c.delete(conf, 'balance', 'fallback_node');
+c.delete(conf, 'newid');
+expect(strict_shared_target(c, auto) == '_blackhole', 'auto missing peer');
+
+// No fw4 in the chroot. Applying the new protection must restore the snapshot.
+expect(perform('apply', {requested: 'rules', previous: original}).state == 'protection_failed' &&
+	settings.passwall_snapshot() == original, 'failed protection restores previous config');
+expect(settings.restore_passwall(snapshot), 'restore blocked test state');

@@ -1,6 +1,6 @@
 'use strict';
 
-import { access, readfile, writefile, glob, popen, stat, unlink } from 'fs';
+import { access, open, rename, readfile, writefile, glob, popen, stat, unlink } from 'fs';
 import { cursor } from 'uci';
 import * as geo from 'doxfie.geo';
 import * as updates from 'doxfie.updates';
@@ -67,6 +67,72 @@ function is_personal_proxy(node) {
 		(!node.chain_proxy || node.chain_proxy == '0') &&
 		proxy_host(node.address) && proxy_port(node.port);
 }
+
+// Regional-indicator pairs are eight UTF-8 bytes, followed by a single country name.
+function country_label(name) {
+	for (let offset in [0, 4]) {
+		if (substr(name, offset, 3) != '\xf0\x9f\x87' || ord(name, offset + 3) < 166 || ord(name, offset + 3) > 191)
+			return false;
+	}
+	if (substr(name, 8, 1) != ' ' || length(name) < 11 || (length(name) - 9) % 2)
+		return false;
+	for (let pos = 9; pos < length(name); pos += 2) {
+		const lead = ord(name, pos);
+		const tail = ord(name, pos + 1);
+		if ((lead != 208 && lead != 209) || tail < 128 || tail > 191)
+			return false;
+	}
+	return true;
+}
+
+function is_server(node) {
+	return node?.['.type'] == 'nodes' && !is_personal_proxy(node) && type(node.address) == 'string' &&
+		length(node.address) > 0 && type(node.remarks) == 'string' &&
+		(index(node.remarks, '[RU-bridge]') >= 0 || node.doxfie_country == '1' || country_label(node.remarks));
+}
+
+function route_nodes(ctx) {
+	const nodes = [];
+	const proxies = [];
+	ctx.foreach(conf, 'nodes', node => {
+		if (is_personal_proxy(node))
+			push(proxies, node);
+		else if (is_server(node))
+			push(nodes, node);
+	});
+	return { nodes, proxies };
+}
+
+function active_profile(ctx) {
+	const id = ctx.get(conf, '@global[0]', 'node');
+	return id ? ctx.get_all(conf, id) : null;
+}
+
+function auto_group(node) {
+	return node.group || 'default';
+}
+
+// A subscription refresh can assign new ids. Only a unique match is safe.
+function renewed_server(nodes, name, group) {
+	if (!name)
+		return null;
+	const matching = filter(nodes, node => node.remarks == name && auto_group(node) == group);
+	return length(matching) == 1 ? matching[0]['.name'] : null;
+}
+
+function auto_peer(node) {
+	return node.type == 'Xray' && node.protocol && !match(node.protocol, /^_/) && !node.chain_proxy;
+}
+
+// Only ids and labels go to LuCI. The worker never accepts probe URLs from clients.
+const service_checks = [
+	{ id: 'youtube', label: 'YouTube', url: 'https://www.youtube.com/generate_204' },
+	{ id: 'telegram', label: 'Telegram', url: 'https://telegram.org/' },
+	{ id: 'chatgpt', label: 'ChatGPT', url: 'https://chatgpt.com/' },
+	{ id: 'instagram', label: 'Instagram', url: 'https://www.instagram.com/' },
+	{ id: 'google', label: 'Поиск Google', url: 'https://www.google.com/' },
+	{ id: 'gosuslugi', label: 'Госуслуги', url: 'https://www.gosuslugi.ru/' }
+];
 
 function proxy_public(node) {
 	const authenticated = !!(node.username || node.password);
@@ -258,6 +324,39 @@ function launch(action, payload) {
 	return { state: 'running', action: shown };
 }
 
+const passwall_path = '/etc/config/passwall2';
+const snapshot_limit = 1048576;
+
+function restore_passwall(contents) {
+	if (type(contents) != 'string' || !length(contents))
+		return false;
+	const next = passwall_path + '.doxfie-next';
+	const file = open(next, 'w', 0600);
+	if (!file)
+		return false;
+	const written = file.write(contents);
+	if (file.close() && written == length(contents) && rename(next, passwall_path))
+		return true;
+	unlink(next);
+	return false;
+}
+
+function passwall_snapshot() {
+	const contents = readfile(passwall_path, snapshot_limit + 1);
+	return contents && length(contents) <= snapshot_limit ? contents : null;
+}
+
+// A failed launch has no worker to undo the commit. Never restore a truncated file.
+function commit_apply(ctx, requested, clock) {
+	const previous = passwall_snapshot();
+	if (!previous || !ctx.commit(conf))
+		return { state: 'failed' };
+	const job = launch('apply', { requested, previous, clock });
+	if (job.state != 'running' && !restore_passwall(previous))
+		return { state: 'failed', message: 'Не удалось восстановить настройки VPN. Проверь настройки PassWall2.' };
+	return job;
+}
+
 function subscription_sources(ctx) {
 	const named = ctx.get_all(conf, managed_subscription);
 	let current = named;
@@ -431,6 +530,24 @@ function overlaps(ctx, active, id, entries) {
 	return { warnings, partial };
 }
 
+function supports_strict_shared(id) {
+	return id == 'dx_claude' || id == 'dx_openai';
+}
+
+// Callers validate eligibility separately. Shared rules follow the profile;
+// a blocked rule must retain the identity it can safely reconnect to.
+function strict_options(active, id, strict, target, node) {
+	const pinned = strict && target != '@shared';
+	const blocked = pinned && target == '_blackhole';
+	const proxy = pinned && is_personal_proxy(node) ? target : null;
+	return {
+		[id + '_dof_strict']: strict ? '1' : null,
+		[id + '_dof_name']: blocked ? active[id + '_dof_name'] : pinned ? node?.remarks : null,
+		[id + '_dof_group']: blocked ? active[id + '_dof_group'] : pinned ? node?.group : null,
+		[id + '_dof_proxy']: blocked ? active[id + '_dof_proxy'] : proxy
+	};
+}
+
 function list_change(ctx, active, data, allowed, shared_target) {
 	if (!active || active.protocol != '_shunt' || active.type != 'Xray' || active['.name'] != data.profile ||
 		data.revision != rules_revision() || length(ctx.changes(conf) ?? {}))
@@ -510,10 +627,7 @@ function list_change(ctx, active, data, allowed, shared_target) {
 		return { state: 'failed' };
 	const mappings = {
 		[id]: length(values) ? chosen : null,
-		[id + '_dof_strict']: data.strict ? '1' : null,
-		[id + '_dof_name']: data.strict ? node?.remarks ?? active[id + '_dof_name'] : null,
-		[id + '_dof_group']: data.strict ? node?.group ?? active[id + '_dof_group'] : null,
-		[id + '_dof_proxy']: data.strict ? blocked ? active[id + '_dof_proxy'] : is_personal_proxy(node) ? chosen : null : null,
+		...strict_options(active, id, data.strict, data.target, node),
 		doxfie_shared_rules: linked
 	};
 	const saved = set_options(ctx, conf, data.profile, mappings) && sync_rule_fakedns(ctx, data.profile);
@@ -703,6 +817,7 @@ function details(ctx, active, shunt, has_subscription) {
 	const setup = !has_subscription || setup_checking || (subscription.managed && active?.doxfie_setup == 'pending');
 	return {
 		setup, setup_checking,
+		service_checks: map(service_checks, item => ({ id: item.id, label: item.label })),
 		subscription,
 		auto_updates: updates.entries(ctx, subscription),
 		router_clock: updates.router_clock(ctx, setup && subscription.managed),
@@ -810,11 +925,11 @@ function configured_routes(ctx, shunt, data, nodes, shared) {
 		if (entry.enabled) {
 			const same_direct = !entry.strict && index(['_direct', '_default'], entry.target) >= 0 &&
 				shunt[id] == entry.target;
-			const protectable = p.id == 'claude' || p.id == 'openai' || shunt[id + '_dof_strict'] == '1';
+			const protectable = supports_strict_shared(id) || shunt[id + '_dof_strict'] == '1';
 			if (entry.strict && (!protectable || !p.leak))
 				return { state: 'invalid' };
 			if (entry.target == '@shared') {
-				if (entry.strict && index(['claude', 'openai'], p.id) < 0)
+				if (entry.strict && !supports_strict_shared(id))
 					return { state: 'invalid' };
 				const blocked = entry.strict && linked[id] && shunt[id] == '_blackhole';
 				if (!shared.stored_target && !blocked)
@@ -832,15 +947,9 @@ function configured_routes(ctx, shunt, data, nodes, shared) {
 			mappings[id + '_fakedns'] = null;
 			delete linked[id];
 		}
-		mappings[id + '_dof_strict'] = entry.enabled && entry.strict ? '1' : null;
-		const pinned = entry.enabled && entry.strict && entry.target != '@shared';
-		mappings[id + '_dof_name'] = pinned ?
-			(valid[entry.target]?.remarks ?? shunt[id + '_dof_name']) : null;
-		mappings[id + '_dof_group'] = pinned ?
-			(valid[entry.target]?.group ?? shunt[id + '_dof_group']) : null;
-		mappings[id + '_dof_proxy'] = pinned ?
-			(entry.target == '_blackhole' ? shunt[id + '_dof_proxy'] :
-				is_personal_proxy(valid[entry.target]) ? entry.target : null) : null;
+		const options = strict_options(shunt, id, entry.enabled && entry.strict, entry.target, valid[entry.target]);
+		for (let key in options)
+			mappings[key] = options[key];
 	}
 
 	for (let p in profiles) {
@@ -1006,13 +1115,7 @@ function action(name, data, ctx, active, nodes, shared) {
 	}
 	if (result.state != 'valid')
 		return result;
-	const previous = readfile('/etc/config/passwall2', 1048576);
-	if (!ctx.commit(conf))
-		return { state: 'failed' };
-	const job = launch('apply', { requested: name, previous });
-	if (job.state != 'running' && previous)
-		writefile('/etc/config/passwall2', previous);
-	return job;
+	return commit_apply(ctx, name);
 }
 
 function plain_log(contents) {
@@ -1046,3 +1149,5 @@ export { is_personal_proxy, proxy_public, proxy_host, proxy_kind, proxy_sni, pro
 	valid_proxy_auth, save_proxy, delete_proxy, configure_xray };
 
 export { list_rule, list_change, rule_entries, reconcile_catalog, fakedns_options, sync_rule_fakedns, sync_profile_fakedns };
+export { active_profile, route_nodes, is_server, auto_group, auto_peer, renewed_server, service_checks };
+export { supports_strict_shared, passwall_snapshot, restore_passwall, commit_apply };

@@ -31,13 +31,8 @@ function read_json(path) {
 	}
 }
 
-function profile(ctx) {
-	const id = ctx.get(conf, '@global[0]', 'node');
-	return id ? ctx.get_all(conf, id) : null;
-}
-
 function protection(ctx, catalog) {
-	const active = profile(ctx);
+	const active = settings.active_profile(ctx);
 	const domains = [];
 	const ipv4 = [];
 	const ipv6 = [];
@@ -117,11 +112,6 @@ function protection(ctx, catalog) {
 	return false;
 }
 
-function restore_passwall(contents) {
-	return type(contents) == 'string' && writefile('/etc/config/passwall2.doxfie-next', contents) &&
-		system('chmod 600 /etc/config/passwall2.doxfie-next && mv -f /etc/config/passwall2.doxfie-next /etc/config/passwall2') == 0;
-}
-
 function strict_shared_target(ctx, profile) {
 	const id = profile.doxfie_shared_target;
 	const node = id && ctx.get_all(conf, id);
@@ -134,59 +124,64 @@ function strict_shared_target(ctx, profile) {
 		const targets = node.fallback_node ? [...peers, node.fallback_node] : peers;
 		return length(peers) && !length(filter(targets, target => {
 			const peer = ctx.get_all(conf, target);
-			return !peer?.address || peer.type != 'Xray' || !peer.protocol || match(peer.protocol, /^_/);
+			return peer?.['.type'] != 'nodes' || !peer.address || peer.type != 'Xray' ||
+				!peer.protocol || match(peer.protocol, /^_/) || settings.is_personal_proxy(peer);
 		})) ? id : '_blackhole';
 	}
 	if (profile.doxfie_shared_mode != 'manual')
 		return '_blackhole';
-	if (node?.address && !settings.is_personal_proxy(node))
+	if (node?.['.type'] == 'nodes' && node.address && !settings.is_personal_proxy(node))
 		return id;
-	const matching = [];
+	const candidates = [];
 	ctx.foreach(conf, 'nodes', candidate => {
-		if (profile.doxfie_shared_name && candidate.address && !settings.is_personal_proxy(candidate) &&
-			candidate.remarks == profile.doxfie_shared_name && (candidate.group || 'default') == profile.doxfie_shared_group)
-			push(matching, candidate['.name']);
+		if (candidate.address && !settings.is_personal_proxy(candidate))
+			push(candidates, candidate);
 	});
-	return length(matching) == 1 ? matching[0] : '_blackhole';
+	return settings.renewed_server(candidates, profile.doxfie_shared_name, profile.doxfie_shared_group) ?? '_blackhole';
 }
 
-function strict_routes(ctx, current, previous) {
-	if (!current)
-		return true;
+function strict_target(ctx, current, previous, id) {
+	const shared = type(current.doxfie_shared_rules) == 'array' ? current.doxfie_shared_rules : [];
+	if (settings.supports_strict_shared(id) && index(shared, id) >= 0)
+		return strict_shared_target(ctx, current);
+
+	// A live address alone does not establish that the pinned proxy still exists.
+	const proxy_id = current[id + '_dof_proxy'] ?? previous?.[id + '_dof_proxy'];
+	if (proxy_id)
+		return settings.is_personal_proxy(ctx.get_all(conf, proxy_id)) ? proxy_id : '_blackhole';
+
+	const name = previous?.[id + '_dof_name'] ?? current[id + '_dof_name'];
+	const group = previous?.[id + '_dof_group'] ?? current[id + '_dof_group'];
+	const live = current[id] ? ctx.get_all(conf, current[id]) : null;
+	const matches = node => node?.['.type'] == 'nodes' && node.address && !settings.is_personal_proxy(node) &&
+		node.remarks == name && (node.group ?? '') == (group ?? '');
+	// Older profiles may lack the saved name. Keep a live id only until a refresh.
+	if (!name)
+		return !previous && live?.['.type'] == 'nodes' && live.address ? current[id] : '_blackhole';
+	if (!previous && matches(live))
+		return current[id];
+	const candidates = [];
+	ctx.foreach(conf, 'nodes', node => {
+		if (matches(node))
+			push(candidates, node['.name']);
+	});
+	return length(candidates) == 1 ? candidates[0] : '_blackhole';
+}
+
+function strict_ids(ctx, current) {
 	const ids = map(settings.presets()?.presets ?? [], preset => 'dx_' + preset.id);
 	ctx.foreach(conf, 'shunt_rules', rule => {
 		if (settings.list_rule(rule) && rule.group == current.shunt_group)
 			push(ids, rule['.name']);
 	});
-	const shared = type(current.doxfie_shared_rules) == 'array' ? current.doxfie_shared_rules : [];
-	for (let id in ids) {
-		if (current[id + '_dof_strict'] != '1')
-			continue;
-		if (index(['dx_claude', 'dx_openai'], id) >= 0 && index(shared, id) >= 0) {
-			const target = strict_shared_target(ctx, current);
-			if (current[id] != target && !ctx.set(conf, current['.name'], id, target))
-				return false;
-			continue;
-		}
-		const live = current[id] ? ctx.get_all(conf, current[id]) : null;
-		if (!previous && live?.['.type'] == 'nodes' && live.address)
-			continue;
-		const proxy_id = current[id + '_dof_proxy'] ?? previous?.[id + '_dof_proxy'];
-		if (proxy_id) {
-			const target = settings.is_personal_proxy(ctx.get_all(conf, proxy_id)) ? proxy_id : '_blackhole';
-			if (current[id] != target && !ctx.set(conf, current['.name'], id, target))
-				return false;
-			continue;
-		}
-		const name = previous?.[id + '_dof_name'] ?? current[id + '_dof_name'];
-		const group = previous?.[id + '_dof_group'] ?? current[id + '_dof_group'];
-		const candidates = [];
-		ctx.foreach(conf, 'nodes', node => {
-			if (name && !settings.is_personal_proxy(node) && node.address && node.remarks == name &&
-				(node.group ?? '') == (group ?? ''))
-				push(candidates, node['.name']);
-		});
-		const target = length(candidates) == 1 ? candidates[0] : '_blackhole';
+	return filter(ids, id => current[id + '_dof_strict'] == '1');
+}
+
+function strict_routes(ctx, current, previous) {
+	if (!current)
+		return true;
+	for (let id in strict_ids(ctx, current)) {
+		const target = strict_target(ctx, current, previous, id);
 		if (current[id] != target && !ctx.set(conf, current['.name'], id, target))
 			return false;
 	}
@@ -195,7 +190,7 @@ function strict_routes(ctx, current, previous) {
 
 function restart() {
 	const ctx = cursor();
-	const active = profile(ctx);
+	const active = settings.active_profile(ctx);
 	if (length(ctx.changes(conf) ?? {}) || !strict_routes(ctx, active, null) ||
 		!settings.sync_rule_fakedns(ctx, active?.['.name']) || (length(ctx.changes(conf) ?? {}) && !ctx.commit(conf)))
 		return false;
@@ -254,7 +249,7 @@ function subscription(action, payload) {
 		return { state: 'preview_expired' };
 
 	const old = readfile('/etc/config/passwall2');
-	const old_profile = profile(ctx);
+	const old_profile = settings.active_profile(ctx);
 	const remark = owned?.remark || 'DoxfieVPN';
 	if ((!owned && !ctx.set(conf, section, 'subscribe_list')) ||
 		!ctx.set(conf, section, 'remark', remark) ||
@@ -272,7 +267,7 @@ function subscription(action, payload) {
 	const force = action != 'subscription_refresh' || !owned?.md5 ||
 		length(filter(next.nodes, name => !current_nodes[name])) > 0;
 	if (!writefile(job + '/subscribe.json', sprintf('%J', { action: 'import', id: section, force }))) {
-		restore_passwall(old);
+		settings.restore_passwall(old);
 		return { state: 'failed' };
 	}
 	const ok = system('/usr/bin/lua /usr/libexec/doxfie-subscribe >/dev/null 2>&1') == 0;
@@ -285,11 +280,11 @@ function subscription(action, payload) {
 		}
 	});
 	if (!ok || !length(imported)) {
-		restore_passwall(old);
+		settings.restore_passwall(old);
 		return { state: 'subscription_failed' };
 	}
 
-	let active = profile(fresh);
+	let active = settings.active_profile(fresh);
 	if (active?.doxfie_shared_mode == 'auto') {
 		const id = active.doxfie_shared_target;
 		const balancer = id && fresh.get_all(conf, id);
@@ -314,10 +309,10 @@ function subscription(action, payload) {
 			!fresh.set(conf, id, 'shunt_group', 'doxfie') ||
 			!fresh.set(conf, id, 'default_node', '_direct') ||
 			!fresh.set(conf, '@global[0]', 'node', id)) {
-			restore_passwall(old);
+			settings.restore_passwall(old);
 			return { state: 'failed' };
 		}
-		active = profile(fresh);
+		active = settings.active_profile(fresh);
 	}
 	if (fresh.get(conf, section, 'update_week_mode') != null)
 		fresh.delete(conf, section, 'update_week_mode');
@@ -325,19 +320,19 @@ function subscription(action, payload) {
 	if (!fresh.set(conf, section, 'url', next.url) ||
 		!fresh.set(conf, section, 'doxfie_updated', '' + time()) ||
 		!strict_routes(fresh, active, old_profile) || !settings.sync_rule_fakedns(fresh, active?.['.name'])) {
-		restore_passwall(old);
+		settings.restore_passwall(old);
 		return { state: 'failed' };
 	}
 	if (!owned && active?.protocol == '_shunt')
 		fresh.set(conf, active['.name'], 'doxfie_setup', 'pending');
 	if (!fresh.commit(conf)) {
-		restore_passwall(old);
+		settings.restore_passwall(old);
 		return { state: 'failed' };
 	}
 	unlink(preview + '/info');
 	unlink(preview + '/body');
 	const needs_restart = !owned || owned.url != next.url || owned.update_week_mode ||
-		owned.md5 != fresh.get(conf, section, 'md5') || sprintf('%J', old_profile) != sprintf('%J', profile(fresh));
+		owned.md5 != fresh.get(conf, section, 'md5') || sprintf('%J', old_profile) != sprintf('%J', settings.active_profile(fresh));
 	return { state: !needs_restart || restart() ? 'done' : 'restart_failed' };
 }
 
@@ -369,14 +364,6 @@ function test_service(url, socks) {
 }
 
 function check_services() {
-	const urls = {
-		youtube: 'https://www.youtube.com/generate_204',
-		telegram: 'https://telegram.org/',
-		chatgpt: 'https://chatgpt.com/',
-		instagram: 'https://www.instagram.com/',
-		google: 'https://www.google.com/',
-		gosuslugi: 'https://www.gosuslugi.ru/'
-	};
 	const services = {};
 	let socks = service_socks();
 	// PassWall2 can return from restart while Xray is still opening its SOCKS port.
@@ -386,13 +373,14 @@ function check_services() {
 		system('sleep 1');
 		socks = service_socks();
 	}
-	for (let id in keys(urls)) {
+	for (let check in settings.service_checks) {
+		const id = check.id;
 		if (!socks) {
 			const enabled = cursor().get(conf, '@global[0]', 'enabled') == '1';
 			return { state: 'done', vpn_state: enabled ? 'not_ready' : 'off', services };
 		}
-		const first = test_service(urls[id], socks);
-		services[id] = first.ok ? first : test_service(urls[id], socks);
+		const first = test_service(check.url, socks);
+		services[id] = first.ok ? first : test_service(check.url, socks);
 		if (!services[id].ok)
 			socks = service_socks();
 	}
@@ -486,7 +474,7 @@ function with_backup(payload, reset) {
 		system('chmod 600 /tmp/doxfie-job/staging/passwall2 && mv -f /tmp/doxfie-job/staging/passwall2 /etc/config/passwall2') != 0)
 		return { state: 'failed' };
 	if (!protection(cursor())) {
-		restore_passwall(current);
+		settings.restore_passwall(current);
 		return { state: 'protection_failed' };
 	}
 	return { state: restart() ? 'done' : 'restart_failed' };
@@ -511,7 +499,7 @@ function apply_catalog(next, cache) {
 		return { state: 'failed' };
 	if (changed && (!ctx.commit(conf) || !protection(cursor(), next) ||
 		(ctx.get(conf, '@global[0]', 'enabled') == '1' && !restart()))) {
-		restore_passwall(previous);
+		settings.restore_passwall(previous);
 		protection(cursor(), previous_catalog);
 		restart();
 		unlink('/etc/doxfie-presets.json.next');
@@ -519,7 +507,7 @@ function apply_catalog(next, cache) {
 	}
 	if (cache && system('mv -f /etc/doxfie-presets.json.next /etc/doxfie-presets.json') != 0) {
 		if (changed) {
-			restore_passwall(previous);
+			settings.restore_passwall(previous);
 			protection(cursor(), previous_catalog);
 			restart();
 		}
@@ -546,10 +534,10 @@ function sync_presets() {
 
 function list_save(data) {
 	const ctx = cursor();
-	if ((stat('/etc/config/passwall2')?.size ?? 0) > 1048576)
+	const previous = settings.passwall_snapshot();
+	if (!previous)
 		return { state: 'failed' };
-	const previous = readfile('/etc/config/passwall2', 1048576);
-	const result = settings.list_change(ctx, profile(ctx), data, data.allowed, data.shared_target);
+	const result = settings.list_change(ctx, settings.active_profile(ctx), data, data.allowed, data.shared_target);
 	if (result.state != 'valid')
 		return result;
 	if (!length(ctx.changes(conf) ?? {}))
@@ -557,10 +545,10 @@ function list_save(data) {
 	const needs_restart = ctx.get(conf, '@global[0]', 'enabled') == '1';
 	if (needs_restart && data.accept_restart !== true)
 		return { state: 'list_restart_confirmation' };
-	if (!previous || !ctx.commit(conf))
+	if (!ctx.commit(conf))
 		return { state: 'failed' };
 	if (needs_restart && !restart()) {
-		const restored = restore_passwall(previous) && restart();
+		const restored = settings.restore_passwall(previous) && restart();
 		return { state: restored ? 'list_restored' : 'restart_failed' };
 	}
 	return { ...result, state: 'done' };
@@ -582,7 +570,7 @@ function route_target(ctx, active, target) {
 function route_preview(ctx, item, categories) {
 	if (ctx.get(conf, '@global[0]', 'enabled') != '1')
 		return { kind: 'disabled' };
-	const active = profile(ctx);
+	const active = settings.active_profile(ctx);
 	if (!active)
 		return { kind: 'unknown' };
 	if (active.protocol != '_shunt' || active.type != 'Xray')
@@ -739,21 +727,15 @@ function perform(action, data) {
 		return updates.save(ctx, data.items, settings.subscription_info(ctx));
 	}
 	if (action == 'leak_check') {
-		const active = profile(cursor());
-		const protected_routes = filter(settings.presets()?.presets ?? [], p => active?.['dx_' + p.id + '_dof_strict'] == '1');
+		const ctx = cursor();
+		const active = settings.active_profile(ctx);
+		const protected_routes = active ? strict_ids(ctx, active) : [];
 		const chains = run('nft -t list chain inet fw4 doxfie_leak 2>/dev/null');
 		const output = run('nft -t list chain inet fw4 doxfie_leak_output 2>/dev/null');
-		const ctx = cursor();
 		const expected_fake = settings.fakedns_options(ctx, active);
 		return { state: 'done', protection: {
-			routes: length(protected_routes) > 0 && !length(filter(protected_routes, p => {
-				const id = 'dx_' + p.id;
-				const node = active[id] ? ctx.get_all(conf, active[id]) : null;
-				const proxy_id = active[id + '_dof_proxy'];
-				return active[id] != '_blackhole' && (proxy_id ?
-					active[id] != proxy_id || !settings.is_personal_proxy(node) :
-					!node?.address || node.remarks != active[id + '_dof_name']);
-			})),
+			routes: length(protected_routes) > 0 && !length(filter(protected_routes, id =>
+				active[id] != '_blackhole' && active[id] != strict_target(ctx, active, null, id))),
 			fake: !length(filter(keys(expected_fake), key => (active?.[key] ?? null) != expected_fake[key])),
 			firewall: index(chains, 'chain doxfie_leak') >= 0 && index(output, 'chain doxfie_leak_output') >= 0,
 			dns: type(ctx.get('dhcp', 'doxfie_leak', 'domain')) == 'array'
@@ -763,8 +745,8 @@ function perform(action, data) {
 		return sync_presets();
 	if (action == 'apply' || action == 'restart') {
 		if (!protection(cursor())) {
-			if (data.previous)
-				restore_passwall(data.previous);
+			if (data.previous && !settings.restore_passwall(data.previous))
+				return { state: 'failed', message: 'Не удалось восстановить настройки VPN. Проверь настройки PassWall2.' };
 			return { state: 'protection_failed' };
 		}
 		const started = restart();
@@ -773,7 +755,7 @@ function perform(action, data) {
 		const result = started ? updates.save_clock(cursor(), data.clock) : { state: 'restart_failed' };
 		if (result.state == 'done')
 			return result;
-		if (!restore_passwall(data.previous) || !protection(cursor()) || !restart())
+		if (!settings.restore_passwall(data.previous) || !protection(cursor()) || !restart())
 			return { state: 'failed', message: 'Не удалось восстановить настройки VPN. Проверь настройки PassWall2.' };
 		return result;
 	}

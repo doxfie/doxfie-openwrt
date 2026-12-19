@@ -12,7 +12,9 @@ fetch() { /bin/sh /usr/libexec/doxfie-download -fsSL --proto '=https' --proto-re
 fail() { echo "$1"; exit 1; }
 valid_version() { printf '%s\n' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$'; }
 verify_cached() {
-  [ -s "$cache/$1.apk" ] && (cd "$cache" && sha256sum -c "$1.sha256" >/dev/null 2>&1)
+  # A checksum for another file must not authorize this APK.
+  valid_version "$1" && [ -s "$cache/$1.apk" ] && [ -s "$cache/$1.sha256" ] &&
+    (cd "$cache" && sha256sum "$1.apk" | cmp -s "$1.sha256" -)
 }
 previous() {
   best=
@@ -37,16 +39,28 @@ luci_ready() {
   done
   return 1
 }
+panel_files_ready() {
+  local resources=/www/luci-static/resources entry modules module
+  entry="$resources/view/doxfie/dashboard.js"
+  [ -s "$entry" ] && [ -s /usr/share/luci/menu.d/luci-app-doxfie.json ] || return 1
+  # Read the installed entry point. Older rollback versions are self-contained.
+  modules=$(sed -n "s/^'require doxfie\.\([a-zA-Z0-9_]*\) .*$/\1/p" "$entry") || return 1
+  for module in $modules; do
+    [ -s "$resources/doxfie/$module.js" ] || return 1
+  done
+}
 health() {
+  panel_files_ready || return 1
   /etc/init.d/rpcd reload || return 1
   for i in 1 2 3 4 5 6 7 8; do
     if ubus -t 2 list luci.doxfie 2>/dev/null | grep -qx luci.doxfie &&
-       [ -s /www/luci-static/resources/view/doxfie/dashboard.js ] &&
-       [ -s /usr/share/luci/menu.d/luci-app-doxfie.json ] &&
        ubus -t 4 call luci.doxfie overview >/dev/null 2>&1 && luci_ready; then return 0; fi
     sleep 1
   done
   return 1
+}
+install_checked() {
+  apk --network=no add --allow-untrusted "$1" && [ "$(installed)" = "$2" ] && health
 }
 action=${1:?}
 if [ "$action" = previous ]; then
@@ -64,12 +78,12 @@ if [ "$action" = rollback ]; then
   valid_version "$v" && [ "$(previous "$old")" = "$v" ] || fail 'Резервная версия изменилась'
   verify_cached "$old" && verify_cached "$v" || fail 'Не прошла проверка резервных APK'
   /usr/libexec/doxfie-support set off || fail 'Не удалось закрыть доступ для поддержки'
-  if apk --network=no add --allow-untrusted "$cache/$v.apk" && [ "$(installed)" = "$v" ] && health; then
+  if install_checked "$cache/$v.apk" "$v"; then
     rm -f "$dir/available"
     date +%s >"$dir/checked"
     exit 0
   fi
-  apk --network=no add --allow-untrusted "$cache/$old.apk" && [ "$(installed)" = "$old" ] && health ||
+  install_checked "$cache/$old.apk" "$old" ||
     fail 'Не удалось восстановить рабочую версию'
   fail 'Откат не удался, рабочая версия восстановлена'
 fi
@@ -78,7 +92,7 @@ if [ "$action" = cached ] && [ -f "$dir/checked" ] && [ $((now - $(cat "$dir/che
 echo "$now" > "$dir/checked"
 fetch 8 32768 "$dir/next" "$manifest" || fail 'Не удалось скачать манифест'
 v=$(get version)
-echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$' || fail 'Некорректная версия'
+valid_version "$v" || fail 'Некорректная версия'
 url=$(get url)
 release="$base/v$v/luci-app-doxfie-$v.apk"
 legacy_release="https://github.com/doxfie-guides/doxfievpn-openwrt/releases/download/v$v/luci-app-doxfie-$v.apk"
@@ -104,13 +118,13 @@ fetch 12 2097152 "$path" "$mirror" || fetch 35 2097152 "$path" "$release" || fai
 [ "$(sha256sum "$path" | cut -d' ' -f1)" = "$hash" ] || fail 'SHA256 APK не совпадает'
 (cd "$cache" && cp "$path" "$v.apk.tmp" && printf '%s  %s\n' "$hash" "$v.apk" > "$v.sha256.tmp" &&
   mv -f "$v.apk.tmp" "$v.apk" && mv -f "$v.sha256.tmp" "$v.sha256") || fail 'Недостаточно места для копии APK'
-if apk --network=no add --allow-untrusted "$path" && [ "$(installed)" = "$v" ] && health; then
+if install_checked "$path" "$v"; then
   rm -f "$dir/available"
   for f in "$cache"/*.apk; do
     case "$f" in "$cache/$old.apk"|"$cache/$v.apk") ;; *) rm -f "$f" "${f%.apk}.sha256";; esac
   done
   exit 0
 fi
-apk --network=no add --allow-untrusted "$cache/$old.apk" && [ "$(installed)" = "$old" ] && health || fail 'Не удалось восстановить прежнюю версию'
+install_checked "$cache/$old.apk" "$old" || fail 'Не удалось восстановить прежнюю версию'
 rm -f "$cache/$v.apk" "$cache/$v.sha256"
 fail 'Ошибка установки, прежняя версия восстановлена'

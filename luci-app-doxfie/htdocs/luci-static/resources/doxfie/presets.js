@@ -1,0 +1,194 @@
+'use strict';
+'require baseclass';
+'require doxfie.components as dxComponents';
+'require doxfie.routing as dxRouting';
+
+const { switchButton, switchMotion, confirmDialog, control } = dxComponents;
+const { sharedRoute, siteChoices } = dxRouting;
+
+function presetSwitch(label, checked, onChange, disabled, id, protectionFor) {
+	const button = switchButton(protectionFor ? label + ' — ' + protectionFor : label,
+		{ id, 'aria-checked': String(!!checked) }, true);
+	button.disabled = !!disabled;
+	button.addEventListener('click', async () => {
+		const animate = switchMotion(button);
+		await onChange(!checked);
+		const updated = document.getElementById(id);
+		if (!updated || updated === button)
+			return;
+		updated.focus({ preventScroll: true });
+		animate?.(updated);
+	});
+	const control = E('div', { class: 'dx-preset-toggle' + (protectionFor ? ' dx-preset-protection' : '') }, [
+		button, E('label', { class: 'dx-label', for: id }, label)
+	]);
+	if (!protectionFor)
+		return control;
+
+	const helpId = id + '-help';
+	const help = E('span', { id: helpId, role: 'tooltip', class: 'dx-preset-help' },
+		'Если VPN недоступен, сервис не сможет подключиться напрямую');
+	button.setAttribute('aria-describedby', helpId);
+	control.append(help);
+	const show = visible => help.classList.toggle('dx-preset-help-visible', visible);
+	control.addEventListener('pointerenter', event => {
+		if (event.pointerType !== 'touch')
+			show(true);
+	});
+	control.addEventListener('pointerleave', () => {
+		if (!button.matches(':focus-visible'))
+			show(false);
+	});
+	button.addEventListener('focus', () => {
+		if (button.matches(':focus-visible'))
+			show(true);
+	});
+	button.addEventListener('blur', () => {
+		if (!control.matches(':hover'))
+			show(false);
+	});
+	control.addEventListener('keydown', event => {
+		if (event.key === 'Escape' && help.classList.contains('dx-preset-help-visible')) {
+			show(false);
+			event.stopPropagation();
+		}
+	});
+	return control;
+}
+
+function presetProtectionAvailable(preset) {
+	return preset.protectable && (preset.id === 'claude' || preset.id === 'openai');
+}
+
+function proxyOverrideWarning(data, target, ui) {
+	if (data.xray?.override_destination !== false || !data.proxies?.some(proxy => proxy.id === target))
+		return [];
+	const link = E('a', { href: '#servers' }, 'Настройка в «Личных прокси»');
+	link.addEventListener('click', () => { ui.focusProxyOverride = true; });
+	return [E('p', { class: 'dx-row dx-proxy-override-warning' }, [
+		'Без замены адреса приложения, которые подключаются по IP, могут не работать через прокси. ', link
+	])];
+}
+
+function presetRows(data, ui, wizard) {
+	const view = ui.configDraft ?? ui.configuration(wizard);
+	const disabled = ui.busy || !L.hasViewPermission();
+	const rows = [];
+	for (const preset of view.presets) {
+		const current = data.management.presets.find(entry => entry.id === preset.id);
+		const id = preset.id;
+		const presetDisabled = disabled || !current.owned;
+		const toggleId = 'dx-p-' + id;
+		const toggle = presetSwitch(current.name, preset.enabled, async enabled => {
+			if (id === 'github' && !enabled) {
+				if (!await confirmDialog({
+					title: 'Выключить GitHub и обновления роутера?',
+					text: 'Обновления админки и пакетов скачиваются с GitHub. Если у провайдера GitHub медленный или недоступен, обновления перестанут скачиваться. Выключить?',
+					confirm: 'Выключить', danger: true
+				}) || ui.busy)
+					return;
+			}
+			ui.editConfig(config => {
+				const entry = config.presets.find(row => row.id === id);
+				entry.enabled = enabled;
+				if (enabled && !entry.target)
+					entry.target = wizard || data.shunt?.shared?.ready ? sharedRoute : '';
+			}, wizard);
+		}, presetDisabled, toggleId);
+		const invalid = ui.invalidPresets?.has(id);
+		const protectedRow = presetProtectionAvailable(current);
+		const controls = [toggle];
+		if (preset.enabled && protectedRow) {
+			const protectionId = 'dx-p-strict-' + id;
+			controls.push(presetSwitch('Kill switch', preset.strict, strict => {
+				ui.editConfig(config => {
+					const entry = config.presets.find(row => row.id === id);
+					entry.strict = strict;
+					if ((strict && ['_direct', '_default'].includes(entry.target)) || (!strict && entry.target === '_blackhole'))
+						entry.target = wizard || data.shunt?.shared?.ready ? sharedRoute : '';
+				}, wizard);
+			}, presetDisabled, protectionId, current.name));
+		}
+		if (preset.enabled) {
+			const blocked = preset.strict && preset.target === '_blackhole';
+			const values = siteChoices(data, wizard || !!data.shunt?.shared?.ready || preset.target === sharedRoute,
+				'По умолчанию');
+			if (preset.target === '_direct' || preset.target === '_default')
+				values.unshift([preset.target, preset.target === '_direct' ? 'Напрямую' : 'Маршрут PassWall2']);
+			if (blocked)
+				values.unshift(['_blackhole', 'Доступ закрыт']);
+			const selected = values.some(([value]) => value === preset.target) ? preset.target : '';
+			const [serverLabel, select] = control('Сервер для ' + current.name, values, selected,
+				target => ui.editConfig(config => { config.presets.find(row => row.id === id).target = target; }, wizard),
+				presetDisabled, 'dx-p-target-' + id, 'Выбрать сервер');
+			select.setAttribute('aria-label', serverLabel.textContent);
+			select.title = (blocked ? 'Доступ закрыт. Выбери сервер' : select.selectedOptions[0]?.textContent) ||
+				serverLabel.textContent;
+			select.classList.toggle('dx-preset-blocked', blocked);
+			if (invalid)
+				select.setAttribute('aria-invalid', 'true');
+			controls.push(select);
+		}
+		rows.push(E('div', { class: 'dx-row dx-preset-row' + (protectedRow ? ' dx-preset-row-protected' : '') }, controls));
+		if (preset.enabled && !wizard)
+			rows.push(...proxyOverrideWarning(data, preset.target, ui));
+	}
+	return rows;
+}
+
+function draftRevision(data) {
+	return JSON.stringify([
+		data.shunt?.id, data.shunt?.shared?.revision, data.management.lists_revision,
+		data.nodes.map(node => node.id), (data.proxies ?? []).map(proxy => proxy.id),
+		data.management.presets.map(({ id, raw, linked, strict, owned, name, default: enabled, strict_default }) =>
+			[id, raw, linked, strict, owned, name, enabled, strict_default])
+	]);
+}
+
+function bindPresets(ui) {
+	ui.configuration = wizard => {
+		const defaults = wizard && !ui.data.management.setup_checking;
+		return {
+			profile: ui.data.shunt?.id,
+			revision: ui.data.shunt?.shared?.revision,
+			presets: ui.data.management.presets.map(preset => {
+				const enabled = preset.enabled || (defaults && preset.default && preset.owned);
+				const strict = preset.enabled ? preset.strict :
+					!!(defaults && preset.id === 'claude' && presetProtectionAvailable(preset));
+				const target = preset.target || (wizard && enabled ? sharedRoute : '');
+				return { id: preset.id, enabled, strict, target, expected: preset.raw,
+					expected_linked: preset.linked, expected_strict: preset.strict };
+			})
+		};
+	};
+	ui.editConfig = (edit, wizard) => {
+		if (wizard && !ui.configDraft)
+			ui.wizardDraftRevision = draftRevision(ui.data);
+		ui.configDraft ??= ui.configuration(wizard);
+		edit(ui.configDraft);
+		if (ui.invalidPresets?.size) {
+			ui.invalidPresets = null;
+			ui.setError('rules');
+		}
+		ui.draw();
+	};
+	ui.validConfiguration = config => {
+		const available = new Set(siteChoices(ui.data, false).map(([id]) => id));
+		const owned = new Set(ui.data.management.presets.filter(preset => preset.owned).map(preset => preset.id));
+		const missing = config.presets.filter(preset => preset.enabled && owned.has(preset.id) &&
+			!available.has(preset.target) && preset.target !== sharedRoute && !(preset.strict ?
+				preset.target === '_blackhole' : ['_direct', '_default'].includes(preset.target)));
+		ui.invalidPresets = new Set(missing.map(preset => preset.id));
+		if (missing.length) {
+			const names = missing.map(({ id }) => ui.data.management.presets.find(preset => preset.id === id)?.name);
+			ui.setError('rules', 'Выбери сервер для следующих правил: ' + names.join(', ') + '.');
+			ui.draw();
+			const first = ui.panel.querySelector('.dx-preset-row [aria-invalid="true"]');
+			first?.focus({ preventScroll: true });
+			first?.scrollIntoView({ block: 'center' });
+		}
+		return !missing.length;
+	};
+}
+
+return baseclass.extend({ presetRows, proxyOverrideWarning, draftRevision, bindPresets });
