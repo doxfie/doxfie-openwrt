@@ -84,10 +84,6 @@ function createServersPage(ui) {
 		const useResults = reply => {
 			for (const [id, result] of Object.entries(reply.results ?? {}))
 				results.set(id, result);
-			if (results.size) {
-				pingButton.setPending(true, `${results.size} / ${total}`);
-				pingButton.setAttribute('aria-label', `Проверено серверов: ${results.size} из ${total}`);
-			}
 			syncPingRows();
 		};
 
@@ -101,7 +97,6 @@ function createServersPage(ui) {
 			setPingError('Не удалось получить результаты проверки');
 		} finally {
 			checking = false;
-			pingButton.removeAttribute('aria-label');
 			pingButton.setPending(false);
 			syncPingRows();
 		}

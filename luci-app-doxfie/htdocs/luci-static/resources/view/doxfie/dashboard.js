@@ -89,16 +89,16 @@ return view.extend({
 			}, false, kind);
 			button.dataset.dxAction = key;
 			// Long-running checks update in place to preserve keyboard focus and scroll.
-			button.setPending = (pending, progress) => {
+			button.setPending = pending => {
 				button.disabled = !!disabled && !pending;
 				if (pending)
 					button.setAttribute('aria-disabled', 'true');
 				else
 					button.removeAttribute('aria-disabled');
-				const widthLabel = pending && !progress ? title : busyTitle;
+				const widthLabel = pending ? title : busyTitle;
 				if (reserve.textContent !== widthLabel)
 					reserve.textContent = widthLabel;
-				const text = pending ? progress ?? busyTitle : title;
+				const text = pending ? busyTitle : title;
 				if (label.textContent !== text)
 					label.textContent = text;
 			};

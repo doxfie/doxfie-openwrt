@@ -202,9 +202,13 @@ function linkRow(label, href) {
 function statusTransition(previous, value) {
 	if (previous == null || previous === value || !motionAllowed.matches)
 		return value;
+	const incoming = E('span', { class: 'dx-check-incoming' }, value);
+	// An empty outgoing grid item shifts the text baseline until the fade ends.
+	if (previous === '')
+		return incoming;
 	const outgoing = E('span', { class: 'dx-check-outgoing', 'aria-hidden': 'true' }, previous);
 	outgoing.addEventListener('animationend', () => outgoing.remove(), { once: true });
-	return E('span', { class: 'dx-check-swap' }, [outgoing, E('span', { class: 'dx-check-incoming' }, value)]);
+	return E('span', { class: 'dx-check-swap' }, [outgoing, incoming]);
 }
 
 function latencyValue() {
