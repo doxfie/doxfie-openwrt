@@ -1,5 +1,6 @@
 .dx, .dx-modal {
 	--control-height: 34px;
+	--check-icon: url('check.svg');
 	--touch-height: 44px;
 	--control-radius: 8px;
 	--row-gutter: 18px;
@@ -331,10 +332,13 @@ body:has(> .dx-modal) { overflow: hidden; }
 			outline-offset: -1px;
 		}
 		.dx .dx-route-select option::checkmark {
+			content: '';
 			order: 1;
 			margin-inline-start: auto;
-			padding-inline-start: 10px;
-			color: var(--accent);
+			flex: 0 0 16px;
+			height: 16px;
+			background: var(--ok);
+			mask: var(--check-icon) center / contain no-repeat;
 		}
 		@media (prefers-reduced-motion: no-preference) {
 			.dx .dx-route-select::picker(select) {
@@ -383,7 +387,7 @@ body:has(> .dx-modal) { overflow: hidden; }
 	mask: url('pencil.svg') center / contain no-repeat;
 }
 .dx-swap-icon::before { opacity: calc(1 - var(--check-opacity, 0)); }
-.dx-swap-icon::after { mask-image: url('check.svg'); opacity: var(--check-opacity, 0); }
+.dx-swap-icon::after { mask-image: var(--check-icon); opacity: var(--check-opacity, 0); }
 .dx-sub-save, .dx-copied { --check-opacity: 1; }
 .dx .dx-sub-save:not(:disabled) { color: var(--accent); }
 .dx .dx-sub-edit:hover:not(:disabled) { color: var(--text); }
@@ -641,7 +645,7 @@ body:has(> .dx-modal) { overflow: hidden; }
 	.dx button.dx-step-link:hover:not(:disabled) { color: var(--text); text-decoration: underline; }
 }
 .dx-step-link .dx-step-check { margin-block-start: .33em; }
-.dx-step-check { flex: 0 0 12px; height: 12px; background: currentColor; mask: url('check.svg') center / contain no-repeat; }
+.dx-step-check { flex: 0 0 12px; height: 12px; background: currentColor; mask: var(--check-icon) center / contain no-repeat; }
 .dx .dx-wizard-sub-connected { justify-content: space-between; }
 .dx-wizard-field { display: grid; gap: 8px; padding: 20px clamp(14px, 3.5vw, 24px) 18px; }
 .dx .dx-wizard-field label { color: var(--text); font-weight: 600; }
