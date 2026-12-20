@@ -60,19 +60,12 @@ function simple_route(ctx, shunt, rule, linked) {
 		!shunt[id + '_proxy_tag'] && shunt[id + '_dof_strict'] != '1';
 }
 
-function auto_fallbacks(nodes) {
-	const candidates = filter(nodes, node => settings.auto_peer(node) && node.port);
-	return filter(candidates, fallback => !match(fallback.remarks, /(&&|\|\||\s$|[\r\n])/) &&
-		length(filter(candidates, node => lc(settings.auto_group(node)) == lc(settings.auto_group(fallback)) &&
-			node['.name'] != fallback['.name'])));
-}
-
 function shared_state(ctx, shunt, nodes) {
 	const profile = shunt['.name'];
 	const auto_id = 'doxfie_auto_' + profile;
 	const balancer = ctx.get_all(config_name, auto_id);
 	const owned = balancer?.['.type'] == 'nodes' && balancer.doxfie_owner == profile;
-	const fallbacks = owned || !balancer ? auto_fallbacks(nodes) : [];
+	const plan = settings.auto_plan(ctx, shunt, nodes);
 	const saved_mode = shunt.doxfie_shared_mode;
 	const saved_target = shunt.doxfie_shared_target;
 	const saved_rules = shunt.doxfie_shared_rules ?? [];
@@ -94,59 +87,15 @@ function shared_state(ctx, shunt, nodes) {
 		});
 	}
 
-	const mode = saved_mode ?? (length(fallbacks) ? 'auto' : 'manual');
-	const target = mode == 'auto' ? (saved_mode ? balancer?.fallback_node : fallbacks[0]?.['.name']) :
-		renewed_target ?? saved_target;
+	const mode = saved_mode ?? (plan ? 'auto' : 'manual');
+	const target = mode == 'auto' ? plan?.id : renewed_target ?? saved_target;
 	const revision = sprintf('%J', [shunt.shunt_group, mode, target, saved_target, linked,
-		map(fallbacks, node => node['.name']),
-		owned, balancer?.fallback_node, balancer?.node_match_rule, balancer?.node_group,
-		balancer?.type, balancer?.protocol, balancer?.node_add_mode, balancer?.balancingStrategy,
-		balancer?.useCustomProbeUrl, balancer?.probeUrl]);
-	const stored_target = saved_mode == 'auto' && owned && length(filter(fallbacks, node => node['.name'] == target)) ?
+		plan?.ids, owned, balancer?.fallback_node, balancer?.balancing_node, balancer?.node_match_rule,
+		balancer?.node_group, balancer?.type, balancer?.protocol, balancer?.node_add_mode,
+		balancer?.balancingStrategy, balancer?.useCustomProbeUrl, balancer?.probeUrl]);
+	const stored_target = saved_mode == 'auto' && owned && plan && saved_target == auto_id ?
 		auto_id : saved_mode == 'manual' && length(filter(nodes, node => node['.name'] == target)) ? target : null;
-	return { mode, target: target ?? '', revision, linked, auto_id, fallbacks, stored_target };
-}
-
-function set_auto(ctx, profile, id, fallback) {
-	const peers = filter(settings.route_nodes(ctx).nodes, node => node['.name'] != fallback['.name'] &&
-		settings.auto_group(node) == settings.auto_group(fallback) && settings.auto_peer(node));
-	const options = {
-		type: 'Xray',
-		protocol: '_balancing',
-		remarks: 'Doxfie: Авто (' + profile + ')',
-		doxfie_owner: profile,
-		node_add_mode: 'manual',
-		balancing_node: map(peers, node => node['.name']),
-		balancingStrategy: 'leastPing',
-		fallback_node: fallback['.name'],
-		useCustomProbeUrl: '1',
-		probeUrl: 'http://www.gstatic.com/generate_204'
-	};
-	if (!ctx.get_all(config_name, id) && !ctx.set(config_name, id, 'nodes'))
-		return false;
-	for (let option in options) {
-		if (!ctx.set(config_name, id, option, options[option]))
-			return false;
-	}
-	return true;
-}
-
-function auto_used_elsewhere(ctx, profile, auto_id, linked, changes) {
-	let referenced = false;
-	ctx.foreach(config_name, null, section => {
-		// Doxfie device rules follow the balancer in place, so they never block its update.
-		if (section['.type'] == 'acl_rule' && section.doxfie_owner == '1')
-			return;
-		for (let option in section) {
-			if (match(option, /^\./) || (section['.name'] == profile &&
-				(linked[option] || changes[option] || match(option, /^doxfie_shared_/))))
-				continue;
-			const value = section[option];
-			if (value == auto_id || (type(value) == 'array' && index(value, auto_id) >= 0))
-				referenced = true;
-		}
-	});
-	return referenced;
+	return { mode, target: target ?? '', revision, linked, auto_id, plan, stored_target };
 }
 
 const apply_state = settings.route_apply_state;
@@ -212,7 +161,7 @@ function apply_routes(request) {
 	}
 
 	let shared_target;
-	let fallback;
+	let configure_auto = false;
 	let manual_node;
 	const mode = update_shared ? shared_settings.mode : shared.mode;
 	if (update_shared || joining) {
@@ -220,12 +169,9 @@ function apply_routes(request) {
 			return { state: 'conflict' };
 		const target = update_shared ? shared_settings.target : shared.target;
 		if (mode == 'auto') {
-			for (let node in shared.fallbacks) {
-				if (node['.name'] == target)
-					fallback = node;
-			}
-			if (!fallback)
+			if (!shared.plan)
 				return { state: 'invalid' };
+			configure_auto = true;
 			shared_target = shared.auto_id;
 		} else {
 			manual_node = filter(targets.nodes, node => node['.name'] == target)[0];
@@ -242,9 +188,8 @@ function apply_routes(request) {
 	}
 
 	const linked_ids = keys(linked);
-	const configure_auto = fallback && (update_shared || shunt.doxfie_shared_mode != 'auto');
 	let device_restart = false;
-	if (configure_auto && auto_used_elsewhere(ctx, profile, shared.auto_id, linked, validated))
+	if (configure_auto && settings.auto_used_elsewhere(ctx, profile, shared.auto_id, linked, validated))
 		return { state: 'shared_conflict' };
 	const enabled = ctx.get(config_name, '@global[0]', 'enabled') == '1';
 	if (shared_target) {
@@ -269,7 +214,7 @@ function apply_routes(request) {
 		if (!ctx.set(config_name, profile, id, validated[id]))
 			return { state: 'failed' };
 	}
-	if (configure_auto && !set_auto(ctx, profile, shared.auto_id, fallback))
+	if (configure_auto && !settings.prepare_auto(ctx, shunt, shared.plan))
 		return { state: 'failed' };
 	if (shared_target && (!ctx.set(config_name, profile, 'doxfie_shared_mode', mode) ||
 		!ctx.set(config_name, profile, 'doxfie_shared_target', shared_target)))
@@ -351,7 +296,7 @@ function shunt_routes(ctx, shunt, nodes) {
 		id: shunt['.name'], fallback: route_label(ctx, shunt.default_node || '_direct'), rules,
 		shared: shunt.type == 'Xray' ? {
 			mode: shared.mode, target: shared.target, revision: shared.revision, ready: !!shared.stored_target,
-			auto_fallbacks: map(shared.fallbacks, node => node['.name'])
+			auto_available: !!shared.plan
 		} : null
 	};
 }

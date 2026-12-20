@@ -7,7 +7,6 @@ const proxyTypeName = Object.fromEntries(proxyTypes);
 const passwall = L.url('admin', 'services', 'passwall2');
 const assets = L.resource('doxfie');
 const sharedRoute = '@shared';
-const defaultServerLabel = 'Сервер по умолчанию';
 const sitesAndServicesLabel = 'Сайты и сервисы';
 
 function bridgeName(node) {
@@ -17,7 +16,7 @@ function bridgeName(node) {
 
 function modeLabel(data) {
 	switch (data.mode) {
-	case 'auto': return 'Авто';
+	case 'auto': return 'Автовыбор';
 	case 'rules': return 'По правилам';
 	case 'manual': {
 		const selected = data.nodes.find(node => node.id === data.selected);
@@ -31,18 +30,13 @@ function serverOptions(nodes) {
 	return nodes.map(node => [node.id, bridgeName(node)]);
 }
 
-function validServer(choice, nodes, fallbacks = choice?.auto_fallbacks) {
-	return !!choice && nodes.some(node => node.id === choice.target) &&
-		(choice.mode === 'manual' || (choice.mode === 'auto' && fallbacks?.includes(choice.target)));
+function defaultTarget(data) {
+	return data.shunt?.shared?.auto_available ? sharedRoute : data.nodes.length === 1 ? data.nodes[0].id : '';
 }
 
-function fallbackTarget(ids, target) {
-	return ids.includes(target) ? target : ids[0];
-}
-
-function siteChoices(data, sharedAvailable, sharedLabel = defaultServerLabel) {
+function siteChoices(data, sharedAvailable) {
 	return [
-		...(sharedAvailable ? [[sharedRoute, sharedLabel]] : []),
+		...(sharedAvailable ? [[sharedRoute, 'Автовыбор']] : []),
 		...serverOptions(data.nodes),
 		...(data.proxies ?? []).map(proxy => [proxy.id, proxy.name + ' · ' + proxyTypeName[proxy.kind]])
 	];
@@ -53,7 +47,7 @@ function routeLabel(route) {
 	case 'direct': return 'Напрямую';
 	case 'blocked': return 'Заблокировано';
 	case 'default': return 'По умолчанию';
-	case 'auto': return 'Авто';
+	case 'auto': return 'Автовыбор';
 	case 'node': return bridgeName({ name: route.name });
 	case 'missing': return 'Сервер отсутствует';
 	default: return 'Не используется';
@@ -67,6 +61,5 @@ function needsProtectionCheck(data) {
 
 return baseclass.extend({
 	sharedRoute, siteChoices, needsProtectionCheck, passwall, routeLabel, modeLabel,
-	sitesAndServicesLabel, bridgeName, assets, serverOptions, validServer, fallbackTarget,
-	defaultServerLabel, proxyTypes, proxyTypeName
+	sitesAndServicesLabel, bridgeName, assets, serverOptions, defaultTarget, proxyTypes, proxyTypeName
 });

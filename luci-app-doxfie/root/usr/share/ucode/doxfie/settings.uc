@@ -400,7 +400,7 @@ function preset_rows(ctx, active, rules) {
 			id: p.id, name: p.name, icon: p.icon,
 			default: !!p.default, required: !!p.required, strict_default: !!p.strict_default,
 			protectable: !!p.leak, owned, enabled: !!route, strict,
-			target: rules[id]?.linked ? '@shared' : route ?? '',
+			target: rules[id]?.linked && active.doxfie_shared_mode != 'manual' ? '@shared' : route ?? '',
 			blocked: route == '_blackhole', raw: route ?? '', linked: !!rules[id]?.linked
 		});
 	}
@@ -476,7 +476,7 @@ function custom_lists(ctx, active, rules) {
 		const item = {
 			id, name: rule.remarks || (id == 'dx_custom' ? 'Свои сайты' : id),
 			entries: rule_entries(rule), blocked: raw == '_blackhole',
-			target: rules[id]?.linked ? '@shared' : raw ?? rule.doxfie_target ?? '',
+			target: rules[id]?.linked && active.doxfie_shared_mode != 'manual' ? '@shared' : raw ?? rule.doxfie_target ?? '',
 			strict: active[id + '_dof_strict'] == '1' || rule.doxfie_list_strict == '1'
 		};
 		if (id == 'dx_custom')
@@ -548,6 +548,88 @@ function strict_options(active, id, strict, target, node) {
 	};
 }
 
+function auto_used_elsewhere(ctx, profile, auto_id, linked, changes) {
+	let referenced = false;
+	ctx.foreach(conf, null, section => {
+		// Doxfie device rules follow the balancer in place, so they never block its update.
+		if (section['.type'] == 'acl_rule' && section.doxfie_owner == '1')
+			return;
+		for (let option in section) {
+			if (match(option, /^\./) || (section['.name'] == profile &&
+				(linked[option] || changes[option] || match(option, /^doxfie_shared_/))))
+				continue;
+			const value = section[option];
+			if (value == auto_id || (type(value) == 'array' && index(value, auto_id) >= 0))
+				referenced = true;
+		}
+	});
+	return referenced;
+}
+
+// Resolve the subscription group on the router. Never take peer IDs from the browser.
+function auto_plan(ctx, active, nodes) {
+	const profile = active['.name'];
+	const id = 'doxfie_auto_' + profile;
+	const old = ctx.get_all(conf, id);
+	if (old && (old['.type'] != 'nodes' || old.doxfie_owner != profile || old.protocol != '_balancing'))
+		return null;
+	const peers = filter(nodes, n => auto_peer(n) && n.port);
+	const prior = type(old?.balancing_node) == 'array' ? old.balancing_node : [];
+	const anchor = filter(peers, n => n['.name'] == old?.fallback_node)[0] ??
+		filter(peers, n => index(prior, n['.name']) >= 0)[0] ??
+		filter(peers, n => n['.name'] == active.doxfie_shared_target)[0] ?? peers[0];
+	if (!anchor)
+		return null;
+	const group = auto_group(anchor);
+	const ids = map(filter(peers, n => auto_group(n) == group), n => n['.name']);
+	return { id, ids };
+}
+
+function prepare_auto(ctx, active, plan) {
+	if (!plan)
+		return false;
+	const profile = active['.name'];
+	const id = plan.id;
+	const linked = {};
+	const manual = active.doxfie_shared_mode == 'manual';
+	const rules = type(active.doxfie_shared_rules) == 'array' ? active.doxfie_shared_rules : [];
+	for (let key in rules)
+		linked[key] = true;
+	if (auto_used_elsewhere(ctx, profile, id, linked, {}))
+		return false;
+	// Keep old manual routes pinned, including strict rules and lists. Device ACLs retain their node.
+	if (manual) {
+		for (let key in rules) {
+			const rule = ctx.get_all(conf, key);
+			if (rule?.['.type'] != 'shunt_rules' || rule.group != active.shunt_group || rule.doxfie_owner != '1')
+				continue;
+			const target = active[key];
+			if (target && target != active.doxfie_shared_target && target != '_blackhole')
+				continue;
+			if (list_rule(rule) && rule.doxfie_target == '@shared' &&
+				!set_options(ctx, conf, key, { doxfie_target: target ?? active.doxfie_shared_target }))
+				return false;
+			if (active[key + '_dof_strict'] == '1' && supports_strict_shared(key)) {
+				const node = target && ctx.get_all(conf, target);
+				if (!set_options(ctx, conf, profile, {
+					[key + '_dof_name']: node?.remarks ?? active.doxfie_shared_name,
+					[key + '_dof_group']: node?.group ?? active.doxfie_shared_group
+				}))
+					return false;
+			}
+		}
+	}
+	return (ctx.get(conf, id) || ctx.set(conf, id, 'nodes')) && set_options(ctx, conf, id, {
+		type: 'Xray', protocol: '_balancing', remarks: 'Doxfie: Автовыбор (' + profile + ')',
+		doxfie_owner: profile, node_add_mode: 'manual', balancing_node: plan.ids,
+		balancingStrategy: 'leastPing', fallback_node: null, useCustomProbeUrl: '1',
+		probeUrl: 'http://www.gstatic.com/generate_204'
+	}) && set_options(ctx, conf, profile, {
+		doxfie_shared_mode: 'auto', doxfie_shared_target: id, doxfie_shared_rules: manual ? [] : rules,
+		doxfie_shared_name: null, doxfie_shared_group: null
+	});
+}
+
 function list_change(ctx, active, data, allowed, shared_target) {
 	if (!active || active.protocol != '_shunt' || active.type != 'Xray' || active['.name'] != data.profile ||
 		data.revision != rules_revision() || length(ctx.changes(conf) ?? {}))
@@ -566,6 +648,12 @@ function list_change(ctx, active, data, allowed, shared_target) {
 			return { state: 'conflict', message: 'Список также используется в другом профиле PassWall2.' };
 	}
 
+	if (data.auto && !data.remove && data.target == '@shared') {
+		const plan = auto_plan(ctx, active, route_nodes(ctx).nodes);
+		if (!plan || plan.id != shared_target || !prepare_auto(ctx, active, plan))
+			return { state: 'shared_conflict' };
+		active = ctx.get_all(conf, data.profile);
+	}
 	const linked = filter(type(active.doxfie_shared_rules) == 'array' ? active.doxfie_shared_rules : [],
 		rule => rule != id);
 	if (data.remove) {
@@ -905,6 +993,16 @@ function configured_routes(ctx, shunt, data, nodes, shared) {
 	for (let id in shared.linked)
 		linked[id] = true;
 
+	const requested_auto = length(filter(data.presets, entry => entry?.enabled && entry.target == '@shared'));
+	const use_auto = shared.auto_id && shared.plan && (data.wizard || requested_auto);
+	if (requested_auto && shared.auto_id && !shared.plan && shunt.doxfie_shared_mode == 'manual')
+		return { state: 'choose_shared' };
+	const migrate_manual = use_auto && shunt.doxfie_shared_mode == 'manual';
+	if (use_auto) {
+		if (!prepare_auto(ctx, shunt, shared.plan))
+			return { state: 'shared_conflict' };
+		shared.stored_target = shared.plan.id;
+	}
 	const mappings = {};
 	const still_linked = type(shunt.doxfie_shared_rules) == 'array' ? shunt.doxfie_shared_rules : [];
 	for (let p in profiles) {
@@ -984,6 +1082,12 @@ function configured_routes(ctx, shunt, data, nodes, shared) {
 				linked[rule] = true;
 		}
 	}
+	if (migrate_manual) {
+		for (let id in keys(linked)) {
+			if (mappings[id] != shared.auto_id)
+				delete linked[id];
+		}
+	}
 	mappings.doxfie_shared_rules = keys(linked);
 	if (data.wizard)
 		mappings.doxfie_setup = 'checking';
@@ -1008,7 +1112,7 @@ function device_route(ctx, data, nodes, shared) {
 		return { state: 'conflict' };
 	if (data.mode == 'normal')
 		return { state: !old || ctx.delete(conf, id) ? 'valid' : 'failed' };
-	// In auto mode stored_target is the balancer; shared.target is only its fallback.
+	// Keep the target of an existing manually configured device profile.
 	const target = shared.stored_target;
 	if (data.mode == 'vpn' && !target)
 		return { state: 'choose_shared' };
@@ -1046,12 +1150,12 @@ function action(name, data, ctx, active, nodes, shared) {
 			type(data.entries) != 'array' || length(data.entries) > 500 ||
 			length(filter(data.entries, value => type(value) != 'string' || length(value) > 260)))
 			return { state: 'invalid' };
-		const allowed = data.target == '@shared' ? !!shared.stored_target :
+		const allowed = data.target == '@shared' ? !!shared.plan :
 			!!length(filter(nodes, node => node['.name'] == data.target));
 		return launch(name, { id: data.id, profile: data.profile, revision: data.revision,
 			remove: data.remove, accept_overlap: data.accept_overlap == true, accept_restart: data.accept_restart == true,
 			name: data.name, target: data.target, strict: data.strict, entries: data.entries,
-			allowed, shared_target: shared.stored_target });
+			allowed, auto: true, shared_target: shared.plan?.id });
 	}
 	if (name == 'panel_update' || name == 'panel_rollback') {
 		if (!match(data.version ?? '', /^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$/))
@@ -1149,5 +1253,6 @@ export { is_personal_proxy, proxy_public, proxy_host, proxy_kind, proxy_sni, pro
 	valid_proxy_auth, save_proxy, delete_proxy, configure_xray };
 
 export { list_rule, list_change, rule_entries, reconcile_catalog, fakedns_options, sync_rule_fakedns, sync_profile_fakedns };
+export { auto_plan, prepare_auto, auto_used_elsewhere };
 export { active_profile, route_nodes, is_server, auto_group, auto_peer, renewed_server, service_checks };
 export { supports_strict_shared, passwall_snapshot, restore_passwall, commit_apply };

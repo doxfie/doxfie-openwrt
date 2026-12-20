@@ -4,7 +4,7 @@
 'require doxfie.routing as dxRouting';
 
 const {
-	labeled, control, actionButton, row, dot, switchRow, section, confirmDialog, connectionWarning
+	labeled, control, actionButton, row, dot, switchButton, switchMotion, section, confirmDialog, connectionWarning
 } = dxComponents;
 const { proxyTypes, proxyTypeName } = dxRouting;
 
@@ -173,17 +173,35 @@ function personalProxies(data, busy, ui) {
 	else if (!proxies.length)
 		rows.push(row('Личных прокси пока нет', ''));
 	rows.push(...ui.errors('proxy_save:'));
-	if (data.xray) {
-		rows.push(switchRow('Заменять целевой адрес соединения', data.xray.override_destination,
-			ui.setXrayDestination, disabled, 'dx-xray-destination', ui.pending('xray_settings')));
-		rows.push(E('p', { class: 'dx-note' },
-			'Помогает приложениям, которые подключаются по IP, например Claude на ПК, работать через личный прокси. Настройка действует на все маршруты Xray'));
-		rows.push(...ui.errors('xray_settings'));
-	}
 	return section('Личные прокси', rows, actionButton('Добавить', () => {
 		ui.proxyEdit = { id: '' };
 		ui.draw();
 	}, disabled || !!ui.proxyEdit));
+}
+
+function connectionSettings(data, busy, ui) {
+	const id = 'dx-xray-destination';
+	const label = 'Использовать домен вместо IP-адреса';
+	const enabled = data.xray.override_destination;
+	const button = switchButton(label, { id, 'aria-checked': String(enabled), 'aria-describedby': id + '-help' }, true);
+	button.disabled = busy || !L.hasViewPermission();
+	button.addEventListener('click', async () => {
+		const animate = switchMotion(button);
+		await ui.setXrayDestination(!enabled);
+		const updated = document.getElementById(id);
+		if (updated && updated !== button) {
+			updated.focus({ preventScroll: true });
+			animate?.(updated);
+		}
+	});
+	return section('Настройки подключения', [
+		E('div', { class: 'dx-row', 'aria-busy': String(ui.pending('xray_settings')) }, [
+			E('label', { class: 'dx-label', for: id }, label), button
+		]),
+		E('p', { class: 'dx-note', id: id + '-help' },
+			'Если роутер распознает домен, он передает его серверу вместо IP-адреса. Это помогает приложениям вроде Claude на ПК работать через серверы без IPv6. Настройка действует на все маршруты Xray.'),
+		...ui.errors('xray_settings')
+	]);
 }
 
 function bindProxies(ui) {
@@ -203,8 +221,8 @@ function bindProxies(ui) {
 		const save = extra => ui.run('proxy_save', { ...payload, ...extra }, 'Прокси сохранен',
 			{ key: 'proxy_save:' + payload.id });
 		const askOverride = restart => confirmDialog({
-			title: 'Включить замену адреса?',
-			text: 'Без неё приложения, которые подключаются по IP, могут не работать через прокси' +
+			title: 'Использовать домен вместо IP-адреса?',
+			text: 'Без этой настройки приложения, которые подключаются по IP, могут не работать через прокси' +
 				(restart ? '. При применении PassWall2 перезапустится' : ''),
 			confirm: 'Включить', cancel: 'Не сейчас'
 		});
@@ -248,9 +266,8 @@ function bindProxies(ui) {
 		if (reply?.state === 'done')
 			ui.proxyResults.delete(proxy.id);
 	};
-	ui.setXrayDestination = async (enabled, input) => {
+	ui.setXrayDestination = async enabled => {
 		const expected = ui.data.xray.override_destination;
-		input.checked = expected;
 		if (ui.data.enabled && !await confirmDialog({
 			title: 'Изменить глобальную настройку Xray?',
 			text: 'PassWall2 перезапустится. ' + connectionWarning,
@@ -261,4 +278,4 @@ function bindProxies(ui) {
 	};
 }
 
-return baseclass.extend({ personalProxies, bindProxies });
+return baseclass.extend({ personalProxies, connectionSettings, bindProxies });

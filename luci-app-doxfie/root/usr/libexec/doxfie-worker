@@ -291,13 +291,15 @@ function subscription(action, payload) {
 		if (balancer?.doxfie_owner == active['.name']) {
 			const choices = [];
 			fresh.foreach(conf, 'nodes', n => {
-				if (n.group == remark && n.add_mode == '2' && index(next.nodes, n.remarks) >= 0)
+				if (n.group == remark && n.add_mode == '2' && settings.auto_peer(n) && n.port && index(next.nodes, n.remarks) >= 0)
 					push(choices, n['.name']);
 			});
-			const fallback = index(choices, balancer.fallback_node) >= 0 ? balancer.fallback_node : choices[0];
-			fresh.set(conf, id, 'node_add_mode', 'manual');
-			fresh.set(conf, id, 'fallback_node', length(choices) > 1 ? fallback : '');
-			fresh.set(conf, id, 'balancing_node', length(choices) > 1 ? filter(choices, n => n != fallback) : choices);
+			if (!length(choices) || !fresh.set(conf, id, 'node_add_mode', 'manual') ||
+				(balancer.fallback_node != null && !fresh.delete(conf, id, 'fallback_node')) ||
+				!fresh.set(conf, id, 'balancing_node', choices)) {
+				settings.restore_passwall(old);
+				return { state: 'subscription_failed' };
+			}
 		}
 	}
 	if (!owned && (active?.protocol != '_shunt' || active.type != 'Xray')) {

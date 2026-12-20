@@ -4,7 +4,7 @@
 'require doxfie.routing as dxRouting';
 
 const { switchButton, switchMotion, confirmDialog, control } = dxComponents;
-const { sharedRoute, siteChoices } = dxRouting;
+const { sharedRoute, siteChoices, defaultTarget } = dxRouting;
 
 function presetSwitch(label, checked, onChange, disabled, id, protectionFor) {
 	const button = switchButton(protectionFor ? label + ' — ' + protectionFor : label,
@@ -63,10 +63,10 @@ function presetProtectionAvailable(preset) {
 function proxyOverrideWarning(data, target, ui) {
 	if (data.xray?.override_destination !== false || !data.proxies?.some(proxy => proxy.id === target))
 		return [];
-	const link = E('a', { href: '#servers' }, 'Настройка в «Личных прокси»');
+	const link = E('a', { href: '#servers' }, 'Настройки подключения');
 	link.addEventListener('click', () => { ui.focusProxyOverride = true; });
 	return [E('p', { class: 'dx-row dx-proxy-override-warning' }, [
-		'Без замены адреса приложения, которые подключаются по IP, могут не работать через прокси. ', link
+		'Если приложение не работает через прокси, включи «Использовать домен вместо IP-адреса». ', link
 	])];
 }
 
@@ -92,7 +92,7 @@ function presetRows(data, ui, wizard) {
 				const entry = config.presets.find(row => row.id === id);
 				entry.enabled = enabled;
 				if (enabled && !entry.target)
-					entry.target = wizard || data.shunt?.shared?.ready ? sharedRoute : '';
+					entry.target = defaultTarget(data);
 			}, wizard);
 		}, presetDisabled, toggleId);
 		const invalid = ui.invalidPresets?.has(id);
@@ -105,14 +105,13 @@ function presetRows(data, ui, wizard) {
 					const entry = config.presets.find(row => row.id === id);
 					entry.strict = strict;
 					if ((strict && ['_direct', '_default'].includes(entry.target)) || (!strict && entry.target === '_blackhole'))
-						entry.target = wizard || data.shunt?.shared?.ready ? sharedRoute : '';
+						entry.target = defaultTarget(data);
 				}, wizard);
 			}, presetDisabled, protectionId, current.name));
 		}
 		if (preset.enabled) {
 			const blocked = preset.strict && preset.target === '_blackhole';
-			const values = siteChoices(data, wizard || !!data.shunt?.shared?.ready || preset.target === sharedRoute,
-				'По умолчанию');
+			const values = siteChoices(data, !!data.shunt?.shared?.auto_available || preset.target === sharedRoute);
 			if (preset.target === '_direct' || preset.target === '_default')
 				values.unshift([preset.target, preset.target === '_direct' ? 'Напрямую' : 'Маршрут PassWall2']);
 			if (blocked)
@@ -155,7 +154,7 @@ function bindPresets(ui) {
 				const enabled = preset.enabled || (defaults && preset.default && preset.owned);
 				const strict = preset.enabled ? preset.strict :
 					!!(defaults && preset.id === 'claude' && presetProtectionAvailable(preset));
-				const target = preset.target || (wizard && enabled ? sharedRoute : '');
+				const target = preset.target || (wizard && enabled ? defaultTarget(ui.data) : '');
 				return { id: preset.id, enabled, strict, target, expected: preset.raw,
 					expected_linked: preset.linked, expected_strict: preset.strict };
 			})

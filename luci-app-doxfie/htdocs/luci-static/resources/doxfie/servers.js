@@ -6,44 +6,32 @@
 'require doxfie.proxies as dxProxies';
 'require doxfie.api as dxApi';
 
-const { row, linkRow, section, control, actionButton } = dxComponents;
-const {
-	modeLabel, bridgeName, passwall, assets, serverOptions, validServer, fallbackTarget,
-	defaultServerLabel
-} = dxRouting;
-const { personalProxies } = dxProxies;
+const { row, section, statusTransition } = dxComponents;
+const { bridgeName, assets } = dxRouting;
+const { personalProxies, connectionSettings } = dxProxies;
 const { pollOperation, pingNode, operationMessages } = dxApi;
 
-function servers(ui, shared, onSharedChange, pingButton, results, checking) {
-	const data = ui.data;
-	const busy = ui.applying || ui.busy;
+function servers(ui, pingButton, results, checking) {
+	const { data, busy } = ui;
 	const nodes = data.nodes;
-	const fallback = nodes.find(node => node.id === data.fallback);
-	const routes = [row('Маршрутизация', modeLabel(data))];
-	if (data.mode === 'rules') {
-		routes.push(E('p', { class: 'dx-note' },
-			'Правила PassWall2 определяют, какие сайты открываются напрямую и через какой сервер идут остальные'));
-	}
-	if (data.mode === 'auto')
-		routes.push(row('Запасной сервер', fallback ? bridgeName(fallback) : '—'));
-	routes.push(linkRow(data.mode === 'rules' ? 'Настроить правила в PassWall2' : 'Настроить сервер в PassWall2',
-		`${passwall}/settings`));
-
 	const nodeRows = nodes.map(node => {
-		const selected = data.mode === 'manual' && node.id === data.selected;
-		const name = bridgeName(node) + (selected ? ' · выбран' : '');
-		const latency = E('span', { class: 'dx-server-latency', 'data-server-id': node.id },
-			latencyLabel(results.get(node.id), checking));
-		return row(name, latency, bridgeFlag(node));
+		const name = bridgeName(node);
+		const label = E('span', { class: 'dx-server-name' }, name.replace(/ · мост$/, ''));
+		if (name.endsWith(' · мост'))
+			label.append(E('span', { class: 'dx-bridge' }, 'Мост'));
+		if (data.mode === 'manual' && node.id === data.selected)
+			label.append(' · выбран');
+		const latency = E('span', { class: 'dx-server-latency', 'data-server-id': node.id });
+		updateLatency(latency, results.get(node.id), checking);
+		return row(label, latency, bridgeFlag(node));
 	});
-	if (!nodeRows.length)
-		nodeRows.push(row('В PassWall2 пока нет серверов', ''));
+	if (!nodes.length)
+		nodeRows.push(row('В подписке пока нет серверов', ''));
 	nodeRows.push(E('div', { class: 'dx-server-ping-error' }, ui.errors('server_ping')));
-
 	return [
-		shared && L.hasViewPermission() ? sharedServer(shared, nodes, busy, onSharedChange) : section('Сервер', routes),
-		personalProxies(data, busy, ui),
-		section('Серверы из подписки', nodeRows, nodes.length ? pingButton : null)
+		section('Серверы из подписки', nodeRows, nodes.length ? pingButton : null),
+		...(data.xray ? [connectionSettings(data, busy, ui)] : []),
+		personalProxies(data, busy, ui)
 	];
 }
 
@@ -66,33 +54,21 @@ function latencyLabel(result, checking) {
 		return 'Нет ответа';
 	if (result?.state === 'http_error')
 		return `HTTP ${result.code}`;
-	return result ? 'Нет замера' : '—';
+	return result ? 'Нет замера' : '';
 }
 
-function sharedServer(shared, nodes, busy, onChange) {
-	const auto = shared.mode === 'auto';
-	const fallbacks = nodes.filter(node => shared.auto_fallbacks.includes(node.id));
-	const inputs = auto ? fallbacks : nodes;
-	const selector = control(auto ? 'Запасной сервер' : 'Страна', serverOptions(inputs),
-		validServer(shared, nodes) ? shared.target : '', target => onChange(shared.mode, target),
-		busy || !inputs.length, 'dx-shared-target', 'Выбрать страну');
-	const rows = [
-		row('Режим', auto ? 'Авто' : 'Вручную'),
-		E('div', { class: 'dx-row' }, selector),
-		E('p', { class: 'dx-note' }, fallbacks.length ?
-			'Его используют правила, где выбран «Сервер по умолчанию»' :
-			'Для Авто нужны два подходящих сервера в одной группе подписки')
-	];
-	if (auto || fallbacks.length) {
-		const switchMode = actionButton(auto ? 'Выбрать вручную' : 'Включить Авто', () => {
-			if (auto)
-				onChange('manual', '');
-			else
-				onChange('auto', fallbackTarget(fallbacks.map(node => node.id), shared.target));
-		}, busy);
-		rows.push(E('div', { class: 'dx-row' }, [switchMode]));
+function updateLatency(value, result, checking) {
+	const label = latencyLabel(result, checking);
+	const previous = value.dataset.label;
+	const ms = result?.state === 'ok' ? result.ms : null;
+	// The probe measures a complete HTTPS request, including connection setup.
+	const tone = !result ? '' : !Number.isFinite(ms) || ms > 800 ? 'slow' : ms > 400 ? 'medium' : 'fast';
+	if (value.dataset.tone !== tone)
+		value.dataset.tone = tone;
+	if (previous !== label) {
+		value.dataset.label = label;
+		dom.content(value, [statusTransition(previous, label)]);
 	}
-	return section(defaultServerLabel, rows);
 }
 
 function createServersPage(ui) {
@@ -103,9 +79,7 @@ function createServersPage(ui) {
 
 	const syncPingRows = () => {
 		for (const value of ui.panel.querySelectorAll('.dx-server-latency')) {
-			const label = latencyLabel(results.get(value.dataset.serverId), checking);
-			if (value.textContent !== label)
-				value.textContent = label;
+			updateLatency(value, results.get(value.dataset.serverId), checking);
 		}
 	};
 	const setPingError = message => {
@@ -149,7 +123,7 @@ function createServersPage(ui) {
 		}
 	});
 
-	return (shared, onChange) => servers(ui, shared, onChange, pingButton, results, checking);
+	return () => servers(ui, pingButton, results, checking);
 }
 
 return baseclass.extend({ createServersPage });

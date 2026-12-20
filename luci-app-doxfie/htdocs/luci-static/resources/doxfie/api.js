@@ -9,7 +9,6 @@ function declareRpc(method, params) {
 const overview = declareRpc('overview', ['support_only']);
 const pingNode = declareRpc('ping', ['id']);
 const applyRoutes = declareRpc('apply_routes', ['profile', 'changes', 'shared', 'expected_shared', 'preferences']);
-const applyState = declareRpc('apply_state');
 const manage = declareRpc('manage', ['action', 'data']);
 const operation = declareRpc('operation');
 const readLogs = declareRpc('logs', ['only_errors']);
@@ -45,7 +44,8 @@ const operationMessages = {
 	subscription_failed: 'Подписка не открылась или в ней нет серверов DoxfieVPN',
 	subscription_device_limit: 'Достигнут лимит устройств. Освободите одно место в подписке и попробуйте снова',
 	preview_expired: 'Срок проверки ссылки истек. Проверь ее еще раз',
-	choose_shared: 'Сначала выбери и сохрани сервер по умолчанию на вкладке «Серверы»',
+	shared_conflict: 'Автовыбор используется другими настройками PassWall2. Проверь маршруты.',
+	choose_shared: 'Автовыбор недоступен. Проверь подписку или выбери конкретный сервер.',
 	protection_failed: 'Защиту не удалось применить. Проверь firewall4 и dnsmasq-full',
 	restart_failed: 'Настройки сохранены. Проверь перезапуск PassWall2',
 	invalid_backup: 'Файл не похож на резервную копию PassWall2',
@@ -75,5 +75,5 @@ async function send(action, payload, start) {
 
 return baseclass.extend({
 	manage, send, overview, pollOperation, pingNode, operationMessages, readLogs, applyRoutes,
-	fetchOverview, applyState
+	fetchOverview
 });

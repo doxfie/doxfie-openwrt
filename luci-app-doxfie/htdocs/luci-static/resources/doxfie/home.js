@@ -95,7 +95,7 @@ function home(data, ui) {
 
 function bindHome(ui) {
 	ui.toggleVpn = async enabled => {
-		if (ui.busy || ui.applying)
+		if (ui.busy)
 			return;
 		if (!enabled && !await confirmDialog({
 			title: 'Выключить VPN?', text: 'Сервисы с защитой от прямого доступа могут стать недоступны',

@@ -10,10 +10,7 @@
 const { actionButton, section, row, statusTransition, checkedServices, control, confirmRestart } = dxComponents;
 const { wizardSubscription } = dxSubscription;
 const { supportCard } = dxSupport;
-const {
-	sitesAndServicesLabel, validServer, serverOptions, defaultServerLabel, fallbackTarget,
-	sharedRoute
-} = dxRouting;
+const { sitesAndServicesLabel } = dxRouting;
 const { presetRows, draftRevision } = dxPresets;
 const { applyRoutes, fetchOverview } = dxApi;
 
@@ -48,10 +45,10 @@ function setupScreen(data, ui) {
 	if (step === 2) {
 		const finish = ui.action('rules', 'Применить и проверить', () => ui.applyConfiguration(true),
 			ui.busy, 'Применяем…', 'dx-apply');
-		return [header, wizardDefaultServer(data, ui), wizardClock(data.management.router_clock, ui),
+		return [header, wizardClock(data.management.router_clock, ui),
 			E('div', { class: 'dx-wizard-services' }, [
 				section(sitesAndServicesLabel, [
-					E('p', { class: 'dx-row dx-help dx-wizard-intro' }, 'Отметьте, что должно работать через VPN'),
+					E('p', { class: 'dx-row dx-help dx-wizard-intro' }, 'Выбери сервер для каждого сервиса. Автовыбор использует доступный сервер с наименьшей задержкой.'),
 					...presetRows(data, ui, true)
 				]),
 				E('div', { class: 'dx-inline-actions dx-wizard-next' }, [
@@ -99,41 +96,7 @@ function setupScreen(data, ui) {
 	])];
 }
 
-function wizardSharedChoice(data) {
-	const shared = data.shunt?.shared;
-	if (validServer(shared, data.nodes))
-		return { mode: shared.mode, target: shared.target };
-	return { mode: 'manual', target: data.nodes[0]?.id ?? '' };
-}
-
-function wizardDefaultServer(data, ui) {
-	const ids = new Set(data.nodes.map(node => node.id));
-	const fallbacks = (data.shunt?.shared?.auto_fallbacks ?? []).filter(id => ids.has(id));
-	const choice = ui.configDraft?.defaultServer ?? wizardSharedChoice(data);
-	const auto = '@auto';
-	const options = [
-		...(fallbacks.length ? [[auto, 'Авто']] : []),
-		...serverOptions(data.nodes)
-	];
-	const fallback = data.shunt?.shared?.target;
-	const [label, select] = control(defaultServerLabel, options, choice.mode === 'auto' ? auto : choice.target, target => {
-		ui.editConfig(config => {
-			config.defaultServer = target === auto ?
-				{ mode: 'auto', target: fallbackTarget(fallbacks, fallback) } :
-				{ mode: 'manual', target };
-		}, true);
-		document.getElementById('dx-wizard-default-server')?.focus({ preventScroll: true });
-	}, ui.busy || !options.length, 'dx-wizard-default-server', 'Выбрать сервер');
-	select.setAttribute('aria-describedby', 'dx-wizard-default-server-help');
-	return E('section', { class: 'dx-card' }, [
-		E('p', { class: 'dx-row dx-help dx-wizard-intro', id: 'dx-wizard-default-server-help' },
-			'Через этот сервер подключаются сайты и сервисы с настройкой «Сервер по умолчанию»' +
-			(choice.mode === 'auto' ? '. В режиме «Авто» VPN выбирает доступный сервер с наименьшей задержкой' : '')),
-		E('div', { class: 'dx-row' }, [label, select])
-	]);
-}
-
-const wizardStorageKey = 'doxfie.setup.draft';
+const wizardStorageKey = 'doxfie.setup.draft.v2';
 
 function wizardZone(clock, selected) {
 	if (!clock?.zones?.length)
@@ -186,18 +149,14 @@ function bindWizard(ui) {
 	};
 
 	const applyWizard = async config => {
-		const { defaultServer, zone: draftZone, ...prefs } = config;
+		const { zone: draftZone, ...prefs } = config;
 		const clock = ui.data.management.router_clock;
 		const zone = wizardZone(clock, draftZone);
 		if (zone)
 			prefs.clock = { zone, expected: { zone: clock.zone, timezone: clock.timezone } };
 		const apply = current => {
 			const shared = current.shunt.shared;
-			const needsShared = !shared.ready && config.presets.some(preset => preset.enabled && preset.target === sharedRoute);
-			const choice = defaultServer ?? (needsShared ? wizardSharedChoice(current) : null);
-			if (choice && !validServer(choice, current.nodes, shared.auto_fallbacks))
-				return { state: 'invalid', message: 'Выбранный сервер по умолчанию недоступен. Выбери другой вариант.' };
-			return applyRoutes(config.profile, [], choice ?? {}, shared.revision, { ...prefs, revision: shared.revision, wizard: true });
+			return applyRoutes(config.profile, [], {}, shared.revision, { ...prefs, revision: shared.revision, wizard: true });
 		};
 		let reply = await apply(ui.data);
 		if (reply.state === 'busy' || reply.state === 'conflict') {
@@ -213,7 +172,7 @@ function bindWizard(ui) {
 			busy: 'VPN ещё применяет настройки. Подожди несколько секунд и нажми снова.',
 			conflict: 'Настройки PassWall2 изменились или в LuCI есть несохранённые изменения. Проверь их и обнови страницу.',
 			invalid: 'Не удалось применить выбранные маршруты. Проверь, что серверы есть в подписке.',
-			shared_conflict: 'Сервер по умолчанию используется другими настройками PassWall2.'
+			shared_conflict: 'Автовыбор используется другими настройками PassWall2.'
 		};
 		return { ...reply, message: reply.message ?? messages[reply.state] };
 	};

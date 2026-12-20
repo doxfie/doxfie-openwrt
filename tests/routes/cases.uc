@@ -27,6 +27,12 @@ current = listtest({target: 'srv'}, 'valid');
 expect(!current.dx_list_1_dof_proxy && current.dx_list_1_dof_group == 'sub', 'unpin proxy');
 listtest({target: '@shared'}, 'invalid');
 listtest({target: '@shared', strict: false}, 'valid');
+const listctx = cursor(), listprofile = settings.active_profile(listctx);
+const listplan = settings.auto_plan(listctx, listprofile, settings.route_nodes(listctx).nodes);
+const autosave = settings.list_change(listctx, listprofile,
+	{...listdata, strict: false, target: '@shared', auto: true}, true, listplan.id);
+expect(autosave.state == 'valid' && settings.active_profile(listctx).dx_list_1 == listplan.id &&
+	!listctx.get(conf, listplan.id, 'fallback_node'), 'list can initialize auto with one server');
 listtest({target: '_blackhole', allowed: false}, 'invalid');
 listtest({target: '_direct', allowed: false}, 'invalid');
 listtest({revision: 'stale'}, 'conflict');
@@ -48,6 +54,13 @@ function preset(pid, target, strict, want, stored) {
 	expect(result.state == want, pid + ' ' + target + ' ' + result.state + ' expected ' + want);
 	return settings.active_profile(c);
 }
+const first = cursor(), start = settings.active_profile(first), pool = settings.route_nodes(first).nodes;
+const wizardPlan = settings.auto_plan(first, start, pool);
+const wizardResult = settings.configured_routes(first, start,
+	{wizard: true, presets: preset_entries('claude', '@shared', true)}, pool,
+	{linked: [], plan: wizardPlan, auto_id: wizardPlan.id});
+expect(wizardResult.state == 'valid' && settings.active_profile(first).doxfie_setup == 'checking' &&
+	settings.active_profile(first).dx_claude == wizardPlan.id, 'wizard initializes auto without a default picker');
 current = preset('claude', '@shared', true, 'valid', 'srv');
 expect(current.dx_claude == 'srv' &&
 	!current.dx_claude_dof_name && current.doxfie_shared_rules[0] == 'dx_claude', 'shared membership');
@@ -171,6 +184,47 @@ expect(strict_shared_target(c, auto) == '_blackhole', 'auto rejects personal fal
 c.delete(conf, 'balance', 'fallback_node');
 c.delete(conf, 'newid');
 expect(strict_shared_target(c, auto) == '_blackhole', 'auto missing peer');
+
+// Moving one service to auto must not change another manual or protected route.
+expect(settings.restore_passwall(original), 'restore auto fixture');
+c = cursor();
+mocknode(c, 'extra', 'DE [RU-bridge]', 'sub', '443');
+mocknode(c, 'outside', 'Other [RU-bridge]', 'other', '443');
+const group = settings.auto_plan(c, settings.active_profile(c), settings.route_nodes(c).nodes);
+expect(length(group.ids) == 2 && index(group.ids, 'srv') >= 0 && index(group.ids, 'extra') >= 0,
+	'auto includes both subscription servers and excludes other groups');
+expect(c.set(conf, group.id, 'nodes') && c.set(conf, group.id, 'protocol', '_balancing') &&
+	!settings.auto_plan(c, settings.active_profile(c), settings.route_nodes(c).nodes), 'foreign balancer protected');
+c.set(conf, group.id, 'doxfie_owner', 'profile');
+c.set(conf, group.id, 'fallback_node', 'srv');
+c.set(conf, group.id, 'balancing_node', ['extra']);
+c.set(conf, 'profile', 'dx_claude', 'srv');
+c.set(conf, 'profile', 'dx_claude_dof_strict', '1');
+c.set(conf, 'profile', 'doxfie_shared_rules', ['dx_claude']);
+const mixed = preset_entries('claude', 'srv', true);
+for (let entry in mixed) {
+	if (entry.id == 'claude') {
+		entry.expected = 'srv';
+		entry.expected_strict = true;
+		entry.expected_linked = true;
+	}
+	if (entry.id == 'openai') {
+		entry.enabled = true;
+		entry.strict = true;
+		entry.target = '@shared';
+	}
+}
+const migration = settings.configured_routes(c, settings.active_profile(c), { presets: mixed },
+	settings.route_nodes(c).nodes, { linked: ['dx_claude'], auto_id: group.id, plan: group, stored_target: 'srv' });
+expect(migration.state == 'valid', 'save mixed auto and manual rules');
+const after = settings.active_profile(c), balance = c.get_all(conf, group.id);
+expect(!balance.fallback_node && length(balance.balancing_node) == 2 && balance.balancingStrategy == 'leastPing',
+	'former fallback participates in auto');
+expect(length(after.doxfie_shared_rules) == 1 && after.doxfie_shared_rules[0] == 'dx_openai' &&
+	after.dx_claude == 'srv' && after.dx_claude_dof_name && after.dx_openai == group.id &&
+	after.dx_openai_dof_strict == '1' && strict_shared_target(c, after) == group.id, 'strict mixed routes preserved');
+expect(after.dx_list_1 == 'proxy1' && after.default_node == '_direct', 'lists and direct route preserved');
+expect(settings.restore_passwall(snapshot), 'restore before rollback test');
 
 // No fw4 in the chroot. Applying the new protection must restore the snapshot.
 expect(perform('apply', {requested: 'rules', previous: original}).state == 'protection_failed' &&

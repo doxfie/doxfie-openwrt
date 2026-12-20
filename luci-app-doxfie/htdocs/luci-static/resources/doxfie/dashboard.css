@@ -168,6 +168,14 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .dx-value { min-width: 0; color: var(--muted); font-size: 14px; text-align: right; overflow-wrap: anywhere; }
 .dx-value:empty { display: none; }
+.dx-bridge { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 6px; background: var(--btn); color: var(--text); font-size: 12px; line-height: 18px; vertical-align: middle; }
+.dx-server-latency[data-tone="fast"] { color: #15783c; }
+.dx-server-latency[data-tone="medium"] { color: #995000; }
+.dx-server-latency[data-tone="slow"] { color: var(--error); }
+@media (prefers-color-scheme: dark) {
+	.dx-server-latency[data-tone="fast"] { color: var(--ok); }
+	.dx-server-latency[data-tone="medium"] { color: #ffb454; }
+}
 .dx-server-latency { display: inline-block; min-width: 6em; white-space: nowrap; }
 .dx .dx-note { margin: -3px var(--row-gutter) 15px; color: var(--muted); font-size: 14px; }
 .dx .dx-link-row { color: var(--text); text-decoration: none; }

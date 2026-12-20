@@ -15,9 +15,9 @@
 'require doxfie.servers as dxServers';
 'require doxfie.support as dxSupport';
 
-const { fetchOverview, applyRoutes, pollOperation, applyState, operationMessages, send } = dxApi;
-const { actionButton, row, section, confirmDialog } = dxComponents;
-const { validServer, assets } = dxRouting;
+const { fetchOverview, operationMessages, send } = dxApi;
+const { actionButton, row, section } = dxComponents;
+const { assets } = dxRouting;
 const { setupScreen, bindWizard } = dxWizard;
 const { sites, bindLists } = dxSites;
 const { dnsTab, devicesTab } = dxNetwork;
@@ -44,9 +44,6 @@ return view.extend({
 	render(initial) {
 		let data = initial;
 		let activeTab;
-		let sharedDraft;
-		let applying = false;
-		let applyMessage = '';
 		let pendingAction;
 		let toastTimer;
 		const errors = new Map();
@@ -55,7 +52,7 @@ return view.extend({
 		let stylesReady = false;
 		const offerUpdate = () => {
 			if (stylesReady && panel.isConnected && data?.configured && !navigation.hidden &&
-				activeTab !== 'service' && !applying && !ui.busy && L.hasViewPermission())
+				activeTab !== 'service' && !ui.busy && L.hasViewPermission())
 				offerPanelUpdate(ui);
 		};
 		const links = tabs.map(tab => E('a', { 'aria-label': tab.label, href: `#${tab.id}`, class: `dx-tab dx-tab-${tab.icon}` }, tab.label));
@@ -67,7 +64,6 @@ return view.extend({
 			panel, busy: false,
 			get data() { return data; },
 			get activeTab() { return activeTab; },
-			get applying() { return applying; },
 			draw: () => draw()
 		};
 		const retry = E('button', { type: 'button', class: 'dx-retry' }, 'Повторить');
@@ -75,7 +71,6 @@ return view.extend({
 		const discardButton = E('button', { type: 'button', class: 'dx-retry' }, 'Отменить');
 		const applyNote = E('div', { class: 'dx-route-note', role: 'status' });
 		const dismissApply = actionButton('Закрыть', () => {
-			applyMessage = '';
 			ui.setError('rules');
 			drawBar();
 		});
@@ -117,31 +112,18 @@ return view.extend({
 					focusAction(key);
 				})
 			]));
-		const currentShared = () => {
-			const shared = data?.shunt?.shared;
-			return shared ? { ...shared, ...sharedDraft } : null;
-		};
-		const hasDrafts = () => !!(sharedDraft || ui.configDraft);
-		const validSharedSelection = () => !sharedDraft || validServer(currentShared(), data?.nodes ?? []);
+		const hasDrafts = () => !!ui.configDraft;
 		const drawBar = () => {
-			const valid = validSharedSelection();
-			const error = applyMessage || errors.get('rules');
-			const saving = applying || ui.pending('rules');
+			const error = errors.get('rules');
+			const saving = ui.pending('rules');
 			bar.hidden = !!data?.management?.setup || (!hasDrafts() && !saving && !error);
-			applyNote.textContent = error ||
-				(valid ? 'Есть несохраненные изменения' : 'Выбери страну на вкладке «Серверы»');
+			applyNote.textContent = error || 'Есть несохраненные изменения';
 			applyButton.textContent = saving ? 'Применяем…' : 'Применить';
 			applyButton.hidden = !hasDrafts() && !saving;
 			discardButton.hidden = !hasDrafts();
 			dismissApply.hidden = !error;
-			applyButton.disabled = saving || ui.busy || !valid;
+			applyButton.disabled = saving || ui.busy;
 			discardButton.disabled = saving || ui.busy;
-		};
-		const onSharedChange = (mode, target) => {
-			const shared = data.shunt.shared;
-			sharedDraft = mode === shared.mode && target === shared.target ? null : { mode, target };
-			draw();
-			panel.querySelector('.dx-route-select')?.focus();
 		};
 		let closingPicker;
 		let pickerDeadline = 0;
@@ -201,9 +183,9 @@ return view.extend({
 			} else if (data.management?.setup) {
 				content = setupScreen(data, ui);
 			} else if (id === 'servers') {
-				content = renderServers(currentShared(), onSharedChange);
+				content = renderServers();
 			} else if (id === 'sites') {
-				content = sites(data, currentShared(), ui);
+				content = sites(data, ui);
 			} else if (id === 'dns') {
 				content = dnsTab(data, ui);
 			} else if (id === 'devices') {
@@ -238,80 +220,13 @@ return view.extend({
 			offerUpdate();
 		};
 		discardButton.addEventListener('click', () => {
-			sharedDraft = null;
 			ui.configDraft = null;
-			applyMessage = '';
 			ui.setError('rules');
 			draw();
 		});
-		applyButton.addEventListener('click', async () => {
-			if (applying || ui.busy || !hasDrafts() || !validSharedSelection())
-				return;
-			if (ui.configDraft && !sharedDraft) {
-				await ui.applyConfiguration(false);
-				return;
-			}
-			if (ui.configDraft && !ui.validConfiguration(ui.configDraft))
-				return;
-			if (!await confirmDialog({
-				title: 'Сохранить выбранные маршруты?',
-				text: data.enabled ? 'Если активный маршрут изменится, VPN перезапустится' : '',
-				confirm: 'Сохранить'
-			}))
-				return;
-
-			const { id, shared } = data.shunt;
-			applying = true;
-			applyMessage = '';
-			ui.setError('rules');
-			draw();
-
-			let state;
-			try {
-				const reply = await applyRoutes(id, [], sharedDraft ?? {}, shared?.revision ?? '', ui.configDraft ?? {});
-				state = reply.state;
-				if (state === 'running' && ui.configDraft) {
-					state = (await pollOperation(reply, 45)).state;
-					if (state === 'done') {
-						ui.configDraft = null;
-						state = 'saved_no_restart';
-					}
-				} else if (state === 'running') {
-					state = (await pollOperation(reply, 30, { read: applyState })).state;
-				}
-			} catch {
-				state = 'unknown';
-			}
-			const updated = await fetchOverview();
-			if (updated) {
-				data = updated;
-				if ((!['failed', 'busy'].includes(state)) || updated.shunt?.id !== id ||
-					updated.shunt.shared?.revision !== shared?.revision)
-					sharedDraft = null;
-				if (['applied', 'saved', 'saved_no_restart'].includes(state))
-					ui.geoResult = null;
-			}
-			if (state === 'applied' && updated?.enabled && !updated.running)
-				state = 'restart_failed';
-			const messages = {
-				applied: 'Маршруты применены',
-				saved: 'Маршруты сохранены. VPN выключен',
-				saved_no_restart: 'Маршруты сохранены',
-				running: 'Маршруты сохранены. PassWall2 еще перезапускается',
-				restart_failed: 'Маршруты сохранены. Проверь перезапуск в PassWall2',
-				conflict: 'Настройки изменились. Проверь маршруты перед повторным выбором',
-				shared_conflict: 'Балансировщик используется другими настройками PassWall2',
-				busy: 'PassWall2 уже выполняет перезапуск',
-				failed: 'Сохранить маршруты не удалось',
-				invalid: 'Некорректный выбор маршрута'
-			};
-			const message = messages[state] ?? operationMessages[state] ?? 'Не удалось подтвердить применение маршрутов';
-			if (['applied', 'saved', 'saved_no_restart'].includes(state))
-				ui.notify(message);
-			else
-				applyMessage = message;
-			applying = false;
-			draw();
+		applyButton.addEventListener('click', () => {
+			if (!ui.busy && hasDrafts())
+				ui.applyConfiguration(false);
 		});
 		retry.addEventListener('click', async () => {
 			retry.disabled = true;
@@ -327,7 +242,7 @@ return view.extend({
 			toastTimer = window.setTimeout(() => { toast.textContent = ''; }, 6000);
 		};
 		ui.run = async (action, payload, success, { refresh = true, key = action, start } = {}) => {
-			if (ui.busy || applying)
+			if (ui.busy)
 				return null;
 			ui.busy = true;
 			pendingAction = key;

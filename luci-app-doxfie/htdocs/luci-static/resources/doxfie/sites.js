@@ -9,17 +9,17 @@ const {
 	row, section, linkRow, actionButton, editButton, editInput, editKeys, control, confirmDeleteList,
 	restartWarning, confirmDialog, confirmRestart
 } = dxComponents;
-const { routeLabel, modeLabel, passwall, sitesAndServicesLabel, siteChoices, sharedRoute } = dxRouting;
+const { routeLabel, modeLabel, passwall, sitesAndServicesLabel, siteChoices, defaultTarget } = dxRouting;
 const { presetRows, proxyOverrideWarning } = dxPresets;
 
-function sites(data, shared, ui) {
+function sites(data, ui) {
 	const shunt = data.shunt;
 	const summary = shunt ? row('Остальные сайты', routeLabel(shunt.fallback)) :
 		row('Маршрут для сайтов', modeLabel(data));
 	const sections = [section('Маршрутизация', [
 		summary, linkRow('Настроить правила в PassWall2', passwall + '/settings')
 	])];
-	if (shunt && data.management && shared) {
+	if (shunt && data.management && shunt.shared) {
 		sections.push(section(sitesAndServicesLabel, presetRows(data, ui, false)));
 		sections.push(geoCheck(data, ui), ...listsSection(data, ui));
 	}
@@ -113,11 +113,11 @@ function listCard(data, ui, list) {
 	const view = ui.listView.get(key) ?? { search: '', input: '', open: false };
 	ui.listView.set(key, view);
 	const disabled = ui.busy || !L.hasViewPermission();
-	const choices = siteChoices(data, !current.strict && !!data.shunt?.shared?.ready);
+	const choices = siteChoices(data, !current.strict && !!data.shunt?.shared?.auto_available);
 	if (current.target === '_blackhole')
 		choices.unshift(['_blackhole', 'Доступ закрыт']);
 	if (current.target === '_direct' || current.target === '_default')
-		choices.unshift([current.target, current.target === '_direct' ? 'Напрямую' : 'По умолчанию']);
+		choices.unshift([current.target, current.target === '_direct' ? 'Напрямую' : 'Маршрут PassWall2']);
 	if (current.target && !choices.some(([id]) => id === current.target))
 		choices.push([current.target, 'Сервер недоступен']);
 	const unsaved = E('span', { class: 'dx-list-draft' }, 'Не сохранено');
@@ -337,7 +337,7 @@ function geoCheck(data, ui) {
 	} else if (result?.route) {
 		const route = result.route;
 		const via = data.proxies?.some(proxy => proxy.id === route.target) ? 'Через прокси «' + route.name + '»' :
-			route.kind === 'node' || route.kind === 'auto' ? 'Через сервер «' + route.name + '»' :
+			route.kind === 'auto' ? 'Автовыбор' : route.kind === 'node' ? 'Через сервер «' + route.name + '»' :
 			route.kind === 'disabled' ? 'VPN выключен' : route.kind === 'unknown' ? 'Маршрут не определен' :
 			route.kind === 'blocked' ? 'Доступ закрыт' : route.rule ? 'Напрямую' : 'Напрямую по умолчанию';
 		const source = { list: 'Список', preset: 'Пресет', passwall: 'Правило PassWall2' }[route.source];
@@ -379,7 +379,7 @@ function bindLists(ui) {
 	ui.addEntryToList = (key, value) => {
 		const source = ui.data.management.lists.find(item => item.id === key);
 		const draft = ui.listDrafts.get(key) ?? {
-			...(source ?? { id: '', name: '', strict: false, target: ui.data.shunt?.shared?.ready ? sharedRoute : '' }),
+			...(source ?? { id: '', name: '', strict: false, target: defaultTarget(ui.data) }),
 			entries: [...(source?.entries ?? [])], revision: ui.data.management.lists_revision
 		};
 		if (value && !draft.entries.includes(value)) {
