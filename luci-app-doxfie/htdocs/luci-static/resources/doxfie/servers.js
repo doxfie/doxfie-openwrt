@@ -6,7 +6,7 @@
 'require doxfie.proxies as dxProxies';
 'require doxfie.api as dxApi';
 
-const { row, actionRow, section, statusTransition } = dxComponents;
+const { row, actionRow, section, latencyValue } = dxComponents;
 const { bridgeName, assets } = dxRouting;
 const { personalProxies, connectionSettings } = dxProxies;
 const { pollOperation, pingNode, operationMessages } = dxApi;
@@ -21,7 +21,8 @@ function servers(ui, pingButton, results, checking) {
 			label.append(E('span', { class: 'dx-bridge' }, 'Мост'));
 		if (data.mode === 'manual' && node.id === data.selected)
 			label.append(' · выбран');
-		const latency = E('span', { class: 'dx-server-latency', 'data-server-id': node.id });
+		const latency = latencyValue();
+		latency.dataset.serverId = node.id;
 		updateLatency(latency, results.get(node.id), checking);
 		return row(label, latency, bridgeFlag(node));
 	});
@@ -47,30 +48,11 @@ function bridgeFlag(node) {
 	return country ? E('img', { class: 'dx-flag', src: `${assets}/flags/${countries[country]}.svg`, alt: '' }) : null;
 }
 
-function latencyLabel(result, checking) {
-	if (checking && !result)
-		return '…';
-	if (result?.state === 'ok' && Number.isFinite(result.ms))
-		return Math.round(result.ms).toLocaleString('ru-RU') + ' мс';
-	if (result?.state === 'timeout')
-		return 'Нет ответа';
-	if (result?.state === 'http_error')
-		return `HTTP ${result.code}`;
-	return result ? 'Нет замера' : '';
-}
-
 function updateLatency(value, result, checking) {
-	const label = latencyLabel(result, checking);
-	const previous = value.dataset.label;
-	const ms = result?.state === 'ok' ? result.ms : null;
-	// The probe measures a complete HTTPS request, including connection setup.
-	const tone = !result ? '' : !Number.isFinite(ms) || ms > 800 ? 'slow' : ms > 400 ? 'medium' : 'fast';
-	if (value.dataset.tone !== tone)
-		value.dataset.tone = tone;
-	if (previous !== label) {
-		value.dataset.label = label;
-		dom.content(value, [statusTransition(previous, label)]);
-	}
+	const ok = result?.state === 'ok' && Number.isFinite(result.ms);
+	const error = !result || ok ? '' : result.state === 'timeout' ? 'Нет ответа' :
+		result.state === 'http_error' ? 'HTTP ' + result.code : 'Нет замера';
+	value.update({ ms: ok ? result.ms : null, error, waiting: checking && !result });
 }
 
 function createServersPage(ui) {
@@ -79,9 +61,8 @@ function createServersPage(ui) {
 
 	const pingButton = ui.action('server_ping', 'Проверить', checkServers, false, 'Проверяем…');
 
-
 	const syncPingRows = () => {
-		for (const value of ui.panel.querySelectorAll('.dx-server-latency')) {
+		for (const value of ui.panel.querySelectorAll('.dx-latency[data-server-id]')) {
 			updateLatency(value, results.get(value.dataset.serverId), checking);
 		}
 	};

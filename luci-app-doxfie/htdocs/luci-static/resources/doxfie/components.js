@@ -207,18 +207,49 @@ function statusTransition(previous, value) {
 	return E('span', { class: 'dx-check-swap' }, [outgoing, E('span', { class: 'dx-check-incoming' }, value)]);
 }
 
-function checkedServices(catalog, result, { enabled = true, vpnState, placeholder = '—', renderStatus } = {}) {
+function latencyValue() {
+	const value = E('span', { class: 'dx-latency' });
+	let previous;
+	value.update = ({ ms, error, waiting, placeholder = '' }) => {
+		const measured = Number.isFinite(ms);
+		const label = measured ? Math.round(ms).toLocaleString('ru-RU') + ' мс' : error || placeholder;
+		const tone = measured ? (ms > 800 ? 'slow' : ms > 400 ? 'medium' : 'fast') : error ? 'slow' : '';
+		if (value.dataset.tone !== tone)
+			value.dataset.tone = tone;
+		if (waiting) {
+			if (previous !== null) {
+				value.replaceChildren(E('span', { class: 'dx-latency-dots', role: 'img', 'aria-label': 'Проверяем' },
+					[0, 1, 2].map(() => E('span'))));
+				previous = null;
+			}
+		} else if (previous !== label) {
+			value.replaceChildren(statusTransition(previous === null ? '' : previous, label));
+			previous = label;
+		}
+	};
+	return value;
+}
+
+function checkedServices(catalog, ui, { checking, blocked = false, placeholder = '' }) {
 	const curlErrors = { 6: 'Ошибка DNS', 7: 'Нет соединения', 28: 'Таймаут', 35: 'Ошибка TLS' };
+	const indicators = ui.serviceIndicators ??= new Map();
 	return (catalog ?? []).map(({ id, label }) => {
-		const check = result?.[id];
-		const off = !enabled || vpnState === 'off' || check?.state === 'vpn_off';
-		const notReady = vpnState === 'not_ready';
-		const status = off ? 'VPN выключен' : notReady ? 'VPN не запущен' : !check ? placeholder :
-			check.ok && Number.isFinite(check.ms) ? Math.round(check.ms) + ' мс' :
-			check.exitcode ? curlErrors[check.exitcode] ?? 'Ошибка curl ' + check.exitcode :
-			check.code ? 'HTTP ' + check.code : 'Нет ответа';
-		return row(label, renderStatus?.(id, status) ?? status,
-			dot(off || notReady || !check ? 'neutral' : check.ok ? 'good' : 'bad'));
+		if (!indicators.has(id)) {
+			const value = latencyValue();
+			const marker = dot('neutral');
+			const update = (check, pending, empty) => {
+				const available = check && check.state !== 'vpn_off';
+				const ok = available && check.ok && Number.isFinite(check.ms);
+				const error = !available || ok ? '' : check.exitcode ? curlErrors[check.exitcode] ?? 'Ошибка curl ' + check.exitcode :
+					check.code ? 'HTTP ' + check.code : 'Нет ответа';
+				value.update({ ms: ok ? check.ms : null, error, waiting: pending && !check, placeholder: empty });
+				marker.className = 'dx-dot dx-' + (!available ? 'neutral' : ok ? 'good' : 'bad');
+			};
+			indicators.set(id, { value, marker, update });
+		}
+		const indicator = indicators.get(id);
+		indicator.update(blocked ? null : ui.services?.[id], checking, placeholder);
+		return row(label, indicator.value, indicator.marker);
 	});
 }
 
@@ -304,6 +335,6 @@ function editKeys(field, input, accept, cancel) {
 return baseclass.extend({
 	switchButton, switchMotion, confirmDialog, control, copyButton, copyText, motionAllowed,
 	actionButton, actionRow, editKeys, editButton, section, editInput, statusTransition, row, dot, linkRow,
-	checkedServices, confirmDeleteList, restartWarning, confirmRestart, labeled, switchRow,
+	latencyValue, checkedServices, confirmDeleteList, restartWarning, confirmRestart, labeled, switchRow,
 	connectionWarning, waitForMotion
 });

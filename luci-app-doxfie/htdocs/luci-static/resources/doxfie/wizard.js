@@ -65,20 +65,15 @@ function setupScreen(data, ui) {
 		off ? 'VPN выключен. Включи его, чтобы проверить сервисы' :
 		notReady ? 'VPN включён в настройках, но не запустился. Его можно перезапустить и повторить проверку' :
 		checked ? 'Проверка завершена. Ниже результаты для каждого сервиса' : 'Настройки применены. Запусти проверку доступности сервисов с роутера';
-	const previousTexts = ui.wizardCheckTexts ?? {};
-	ui.wizardCheckTexts = {};
-	const renderStatus = (id, value) => {
-		const previous = previousTexts[id];
-		ui.wizardCheckTexts[id] = value;
-		return statusTransition(previous, value);
-	};
+	const summary = statusTransition(ui.wizardCheckSummary, status);
+	ui.wizardCheckSummary = status;
 	return [header, E('div', { class: 'dx-wizard-services' }, [
 		section('Проверка сервисов с роутера', [
-			actionRow(renderStatus('summary', status),
+			actionRow(summary,
 				ui.action('wizard_checks', checking || !ui.services ? 'Проверить' : 'Проверить снова',
 					() => ui.checkWizard(), ui.busy, 'Проверяем…'), { role: 'status' }),
-			...checkedServices(data.management.service_checks, checked && !checking ? ui.services : null, {
-				placeholder: checking ? 'Ожидает результата' : 'Не проверен', renderStatus
+			...checkedServices(data.management.service_checks, ui, {
+				checking, blocked: off || notReady, placeholder: 'Не проверен'
 			}),
 			...ui.errors('wizard_checks', 'wizard_restart')
 		]),

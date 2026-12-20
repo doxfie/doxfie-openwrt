@@ -41,12 +41,6 @@ function home(data, ui) {
 	const checkBlocked = data.enabled ?
 		(data.running ? '' : 'VPN не запустился. Включи его тумблером, чтобы проверить сервисы') :
 		'VPN выключен. Включи его, чтобы проверить сервисы';
-	const checkTexts = ui.homeCheckTexts ??= new Map();
-	const renderStatus = (id, value) => {
-		const previous = checkTexts.get(id);
-		checkTexts.set(id, value);
-		return statusTransition(previous, value);
-	};
 	const support = data.support;
 	const protectionWarning = needsProtectionCheck(data);
 	const state = section('Состояние', [
@@ -81,9 +75,10 @@ function home(data, ui) {
 			actionRow(checkBlocked || 'Проверяет доступность сервисов с роутера и показывает время ответа',
 				ui.action('checks', 'Проверить', () => ui.run('checks', {}, ''),
 					ui.busy || !!checkBlocked || !L.hasViewPermission(), 'Проверяем…')),
-			...checkedServices(data.management.service_checks,
-				checkBlocked || ['off', 'not_ready'].includes(ui.serviceCheckState) ? null : ui.services,
-				{ placeholder: '', renderStatus }),
+			...checkedServices(data.management.service_checks, ui, {
+				checking: ui.pending('checks'),
+				blocked: !!checkBlocked || ['off', 'not_ready'].includes(ui.serviceCheckState)
+			}),
 			...ui.errors('checks')
 		])] : []),
 		state

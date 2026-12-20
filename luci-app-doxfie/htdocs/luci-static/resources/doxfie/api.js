@@ -60,11 +60,11 @@ function fetchOverview() {
 	return overview().then(data => typeof data?.configured === 'boolean' ? data : null, () => null);
 }
 
-async function send(action, payload, start) {
+async function send(action, payload, start, progress) {
 	try {
 		const initial = start ? await start() : await manage(action, payload);
 		const reply = await pollOperation(initial, action === 'zapret_install' ? 840 : 190, {
-			action,
+			action, progress,
 			reconnect: ['panel_update', 'panel_rollback', 'zapret_install'].includes(action)
 		});
 		return reply.state === 'running' ? { state: 'unknown' } : reply;

@@ -383,6 +383,7 @@ function check_services() {
 		}
 		const first = test_service(check.url, socks);
 		services[id] = first.ok ? first : test_service(check.url, socks);
+		settings.finish({ state: 'running', action: 'checks', services });
 		if (!services[id].ok)
 			socks = service_socks();
 	}

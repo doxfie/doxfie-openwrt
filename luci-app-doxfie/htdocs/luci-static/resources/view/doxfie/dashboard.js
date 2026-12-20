@@ -260,8 +260,19 @@ return view.extend({
 			ui.setError(key);
 			if (action === 'panel_check')
 				ui.panelChecked = false;
+			if (action === 'checks') {
+				ui.services = null;
+				ui.serviceCheckState = null;
+			}
 			draw();
-			let reply = await send(action, payload, start);
+			const progress = action === 'checks' ? reply => {
+				if (!reply.services)
+					return;
+				ui.services = reply.services;
+				for (const [id, check] of Object.entries(reply.services))
+					ui.serviceIndicators?.get(id)?.update(check, false);
+			} : undefined;
+			let reply = await send(action, payload, start, progress);
 			if (reply.services)
 				ui.services = reply.services;
 			if (action === 'checks' && reply.state === 'done')
