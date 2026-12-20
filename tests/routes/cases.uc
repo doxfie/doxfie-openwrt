@@ -20,6 +20,26 @@ expect(server_pair('200 000 0.100 28|200 503 0.200 0').code == 503, 'last error 
 expect(server_pair('bad|200 204 0.250 0').ms == 250 && server_pair('200 204 0.250 0|').ms == 250, 'missing server sample');
 expect(server_pair('000 000 4.000 28|200 000 5.000 28').state == 'timeout', 'two server timeouts');
 
+// Draft checks must not persist a node or return its credentials through the operation result.
+const previewCtx = cursor();
+const sampleDraft = { id: '', name: 'Test', auth: 'none', kind: 'socks5', host: '127.0.0.1', port: 1080 };
+expect(settings.proxy_draft(previewCtx, sampleDraft).state == 'valid', 'validate proxy before saving');
+expect(settings.proxy_draft(previewCtx, { ...sampleDraft, port: 65536 }).state == 'invalid', 'reject invalid draft port');
+expect(settings.proxy_draft(previewCtx, { ...sampleDraft, auth: 'keep' }).state == 'invalid', 'new proxy cannot request saved credentials');
+expect(settings.proxy_draft(previewCtx, { ...sampleDraft, kind: 'https', sni: 'proxy.example.org' }).state == 'valid', 'custom proxy SNI');
+expect(settings.proxy_draft(previewCtx, { ...sampleDraft, kind: 'https' }).state == 'invalid', 'HTTPS IP requires SNI');
+expect(settings.proxy_draft(previewCtx, { ...sampleDraft, auth: 'set', username: 'test', password: '' }).state == 'invalid', 'reject incomplete credentials');
+expect(!length(previewCtx.changes(conf) ?? {}), 'draft validation leaves UCI unchanged');
+
+const savedProxy = settings.proxy_public(previewCtx.get_all(conf, 'proxy1'));
+const editDraft = { ...sampleDraft, id: 'proxy1', revision: savedProxy.revision, port: savedProxy.port,
+	auth: 'set', username: 'test', password: 'fixture' };
+expect(settings.save_proxy(previewCtx, editDraft).state == 'valid', 'save edited proxy in isolated cursor');
+const editedProxy = settings.proxy_public(previewCtx.get_all(conf, 'proxy1'));
+expect(editedProxy.authenticated && !editedProxy.password && !editedProxy.username, 'redact proxy credentials');
+const retained = { ...editDraft, revision: editedProxy.revision, auth: 'keep' };
+expect(settings.proxy_draft(cursor(), { ...retained, revision: 'stale' }).state == 'conflict', 'reject stale draft');
+
 // Validate the RPC inputs independently of LuCI.
 const original = readfile('/etc/config/passwall2');
 const listid = 'dx_list_1';

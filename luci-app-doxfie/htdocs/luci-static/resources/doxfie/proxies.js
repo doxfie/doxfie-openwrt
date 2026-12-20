@@ -4,7 +4,7 @@
 'require doxfie.routing as dxRouting';
 
 const {
-	labeled, control, actionButton, actionRow, row, dot, switchButton, switchMotion, section, confirmDialog, connectionWarning
+	labeled, control, actionButton, actionRow, segments, row, dot, switchButton, switchMotion, section, confirmDialog, connectionWarning
 } = dxComponents;
 const { proxyTypes, proxyTypeName } = dxRouting;
 
@@ -25,109 +25,197 @@ function parseProxyUrl(value) {
 	}
 }
 
-function proxyEditor(proxy, busy, ui) {
-	const save = ui.action('proxy_save:' + (proxy?.id ?? ''), 'Сохранить', null, busy, 'Сохраняем…', 'dx-apply');
+function startEditor(ui, proxy) {
+	ui.proxyEdit = {
+		id: '', revision: '', name: '', kind: 'http', host: '', port: '', sni: '',
+		...proxy, mode: proxy ? 'manual' : 'link', url: '', username: '', password: '',
+		auth: proxy?.authenticated ? 'keep' : 'none'
+	};
+	ui.setError('proxy_preview');
+	ui.setError('proxy_save:' + ui.proxyEdit.id);
+	ui.draw();
+	const name = document.getElementById('dx-proxy-name');
+	name?.focus({ preventScroll: true });
+	name?.form.scrollIntoView({ block: 'nearest' });
+}
+
+function secretField(input, title, disabled) {
+	const toggle = actionButton('', () => {
+		const reveal = input.type === 'password';
+		input.type = reveal ? 'text' : 'password';
+		toggle.setAttribute('aria-label', (reveal ? 'Скрыть ' : 'Показать ') + title);
+		toggle.classList.toggle('dx-revealed', reveal);
+	}, disabled, 'dx-proxy-eye');
+	toggle.setAttribute('aria-label', 'Показать ' + title);
+	toggle.setAttribute('aria-controls', input.id);
+	return E('div', { class: 'dx-proxy-secret' }, [input, toggle]);
+}
+
+function proxyEditor(draft, busy, ui) {
+	const link = draft.mode === 'link';
+	const saveKey = 'proxy_save:' + draft.id;
+	const save = ui.action(saveKey, 'Сохранить', null, busy, 'Сохраняем…', 'dx-apply');
 	save.type = 'submit';
-	const fields = [
-		['name', 'Название', 'text', proxy?.name, { required: '', maxlength: 80 }],
-		['host', 'Адрес', 'text', proxy?.host, { required: '', maxlength: 253, spellcheck: 'false' }],
-		['port', 'Порт', 'number', proxy?.port, { required: '', min: 1, max: 65535, step: 1 }],
-		['sni', 'Имя в сертификате (SNI)', 'text',
-			proxy?.sni === proxy?.host?.toLowerCase() ? '' : proxy?.sni,
-			{ maxlength: 253, spellcheck: 'false', placeholder: 'По умолчанию: адрес прокси' }],
-		['username', 'Логин', 'text', '', { maxlength: 1024, autocomplete: 'off', spellcheck: 'false' }],
-		['password', 'Пароль', 'password', '', { maxlength: 1024, autocomplete: 'new-password' }]
-	];
 	const inputs = {};
-	const rows = fields.map(([key, label, type, value, options]) => {
-		const id = 'dx-proxy-' + key;
-		const input = inputs[key] = E('input', { class: 'dx-input', id, type, ...options });
-		input.value = value ?? '';
-		input.disabled = busy;
-		return E('div', { class: 'dx-row dx-proxy-field' }, labeled(label, input));
-	});
-	const authOptions = [
-		...(proxy?.authenticated ? [['keep', 'Оставить сохраненную']] : []),
-		['set', proxy?.authenticated ? 'Заменить логин и пароль' : 'Указать логин и пароль'],
-		['none', 'Без авторизации']
-	];
-	let auth = proxy?.authenticated ? 'keep' : 'none';
-	let kind = proxy?.kind ?? 'http';
-	const syncAuth = () => {
-		for (const input of [inputs.username, inputs.password]) {
-			input.closest('.dx-row').hidden = auth !== 'set';
-			input.disabled = busy || auth !== 'set';
-			input.required = auth === 'set';
-			if (auth !== 'set')
-				input.value = '';
-		}
-	};
-	const syncKind = () => {
-		inputs.sni.closest('.dx-row').hidden = kind !== 'https';
-		inputs.sni.disabled = busy || kind !== 'https';
-	};
-	const typeControl = control('Тип', proxyTypes, kind, next => { kind = next; syncKind(); }, busy, 'dx-proxy-type');
-	const authControl = control('Авторизация', authOptions, auth, next => { auth = next; syncAuth(); }, busy, 'dx-proxy-auth');
-	const urlInput = E('input', {
-		class: 'dx-input', id: 'dx-proxy-url', type: 'password', autocomplete: 'new-password',
-		placeholder: 'socks5://логин:пароль@адрес:порт', maxlength: 4096,
-		...(busy ? { disabled: '' } : {})
-	});
-	const importError = E('div', { class: 'dx-row dx-help', role: 'status', hidden: '' },
-		'Укажи http://, https:// или socks5://, адрес и порт. Для авторизации нужны логин и пароль');
-	const fillFromUrl = () => {
-		const parts = parseProxyUrl(urlInput.value);
-		importError.hidden = !!parts;
-		if (!parts)
-			return;
-		typeControl[1].value = kind = parts.kind;
-		authControl[1].value = auth = parts.username ? 'set' : 'none';
-		inputs.host.value = parts.host;
-		inputs.port.value = parts.port;
-		inputs.sni.value = '';
-		inputs.username.value = parts.username;
-		inputs.password.value = parts.password;
-		urlInput.value = '';
-		syncAuth();
-		syncKind();
-		inputs.name.focus();
-	};
-	urlInput.addEventListener('keydown', event => {
-		if (event.key === 'Enter') {
-			event.preventDefault();
-			fillFromUrl();
-		}
-	});
-	const form = E('form', { class: 'dx-proxy-form', autocomplete: 'off' }, [
-		E('div', { class: 'dx-row dx-proxy-field dx-proxy-row' }, [
-			E('label', { class: 'dx-label', for: 'dx-proxy-url' }, 'Ссылка на прокси'),
-			E('div', { class: 'dx-inline-actions dx-proxy-import' }, [
-				urlInput, actionButton('Разобрать', fillFromUrl, busy)
-			])
-		]),
-		importError,
-		rows[0],
-		E('div', { class: 'dx-row dx-proxy-field' }, typeControl),
-		...rows.slice(1, 4),
-		E('div', { class: 'dx-row dx-proxy-field' }, authControl),
-		...rows.slice(4),
-		E('div', { class: 'dx-row dx-inline-actions' }, [
-			save,
-			actionButton('Отмена', () => { ui.proxyEdit = null; ui.draw(); }, busy)
-		])
+	const feedback = E('div', { class: 'dx-proxy-feedback', role: 'status' }, [
+		...(draft.result ? [proxyResult(draft.resultKind, draft.result)] : []),
+		...ui.errors('proxy_preview', saveKey)
 	]);
-	syncAuth();
-	syncKind();
+	const reset = () => {
+		delete draft.result;
+		ui.setError('proxy_preview');
+		ui.setError(saveKey);
+		feedback.replaceChildren();
+	};
+	const field = (key, title, placeholder, type = 'text', options = {}) => {
+		const input = inputs[key] = E('input', {
+			class: 'dx-input', id: 'dx-proxy-' + key, type, placeholder, spellcheck: 'false',
+			autocomplete: type === 'password' ? 'new-password' : 'off', ...options
+		});
+		input.disabled = busy;
+		input.value = draft[key] ?? '';
+		input.addEventListener('input', () => {
+			draft[key] = input.value;
+			input.setCustomValidity('');
+			if (key !== 'name') {
+				reset();
+				if (!link)
+					draft.url = '';
+			}
+		});
+		const [label] = labeled(title, input);
+		const control = type === 'password' ? secretField(input, key === 'url' ? 'ссылку' : 'пароль', busy) : input;
+		return E('div', { class: 'dx-row dx-proxy-field' }, [label, control]);
+	};
+	const change = values => {
+		reset();
+		Object.assign(draft, values);
+		ui.draw();
+	};
+	const fromLink = () => {
+		const parts = parseProxyUrl(draft.url);
+		if (!parts)
+			return null;
+		return { ...parts, auth: parts.username ? 'set' : 'none', sni: '' };
+	};
+	const modes = segments('Способ добавления прокси', [['link', 'По ссылке'], ['manual', 'Вручную']],
+		draft.mode, mode => {
+			const parts = link ? fromLink() : null;
+			change({ mode, ...parts });
+		}, { key: 'proxy_mode_', disabled: () => busy });
+	const rows = [
+		E('div', { class: 'dx-row dx-proxy-modes' }, modes),
+		field('name', 'Название', 'Например, Мой прокси', 'text', { maxlength: 80 })
+	];
+	if (link) {
+		rows.push(field('url', 'Ссылка', 'socks5://логин:пароль@адрес:порт', 'password', { maxlength: 4096, required: '' }));
+		const hint = E('div', { class: 'dx-note', role: 'status' });
+		const describe = () => {
+			const parts = fromLink();
+			hint.textContent = parts ? [proxyTypeName[parts.kind], parts.host + ':' + parts.port,
+				parts.username ? 'С авторизацией' : 'Без авторизации'].join(' · ') :
+				draft.url.trim() ? 'Проверь ссылку. Укажи тип, адрес и порт, например http://proxy.example.com:8080' :
+					'Поддерживаются HTTP, HTTPS и SOCKS5';
+			hint.classList.toggle('dx-proxy-invalid', !!draft.url.trim() && !parts);
+		};
+		inputs.url.addEventListener('input', describe);
+		describe();
+		rows.push(hint);
+	} else {
+		rows.push(E('div', { class: 'dx-row dx-proxy-field' }, control('Тип', proxyTypes, draft.kind,
+			kind => change({ kind, url: '' }), busy, 'dx-proxy-type')));
+		rows.push(E('div', { class: 'dx-proxy-endpoint' }, [
+			field('host', 'Адрес', 'IP-адрес или домен', 'text', { maxlength: 253, required: '' }),
+			field('port', 'Порт', draft.kind === 'socks5' ? '1080' : draft.kind === 'https' ? '443' : '8080',
+				'number', { min: 1, max: 65535, step: 1, inputmode: 'numeric', required: '' })
+		]));
+		if (draft.kind === 'https')
+			rows.push(field('sni', 'Имя в сертификате (SNI)', 'По умолчанию: адрес прокси', 'text', { maxlength: 253 }));
+		const auth = switchButton('Авторизация', { id: 'dx-proxy-auth', 'aria-checked': String(draft.auth !== 'none') }, true);
+		auth.disabled = busy;
+		auth.addEventListener('click', () => {
+			const animate = switchMotion(auth);
+			change({ auth: draft.auth === 'none' ? 'set' : 'none', username: '', password: '', url: '' });
+			const next = document.getElementById(auth.id);
+			next?.focus({ preventScroll: true });
+			if (next) animate?.(next);
+		});
+		rows.push(E('div', { class: 'dx-row' }, labeled('Авторизация', auth)));
+		if (draft.auth === 'keep')
+			rows.push(actionRow('Используются сохраненные логин и пароль',
+				actionButton('Заменить', () => change({ auth: 'set' }), busy)));
+		if (draft.auth === 'set')
+			rows.push(field('username', 'Логин', 'Логин прокси', 'text', { maxlength: 1024, required: '' }),
+				field('password', 'Пароль', 'Пароль прокси', 'password', { maxlength: 1024, required: '' }));
+	}
+	const payload = testing => {
+		const name = inputs.name.value.trim();
+		inputs.name.setCustomValidity(!testing && !name ? 'Укажи название прокси' : '');
+		const parts = link ? fromLink() : draft;
+		const needsSni = parts?.kind === 'https' && !parts.sni?.trim() &&
+			(parts.host.includes(':') || /^[0-9.]+$/.test(parts.host.trim()));
+		if (link)
+			inputs.url.setCustomValidity(!parts ? 'Укажи ссылку на HTTP, HTTPS или SOCKS5 прокси с портом' :
+				needsSni ? 'Для HTTPS по IP перейди в режим «Вручную» и укажи имя в сертификате' : '');
+		else if (inputs.sni)
+			inputs.sni.setCustomValidity(needsSni ? 'Укажи имя в сертификате прокси' : '');
+		if (!form.reportValidity() || !parts)
+			return null;
+		const { auth, kind, username, password } = parts;
+		return {
+			id: draft.id, revision: draft.revision, name: name || 'Прокси', auth, kind,
+			host: parts.host.trim(), port: Number(parts.port),
+			...(kind === 'https' ? { sni: (parts.sni ?? '').trim() } : {}),
+			...(auth === 'set' ? { username, password } : {})
+		};
+	};
+	const test = ui.action('proxy_preview', 'Проверить', async () => {
+		const data = payload(true);
+		if (!data) return;
+		reset();
+		const reply = await ui.run('proxy_preview', data, '', { refresh: false });
+		if (ui.proxyEdit === draft && reply?.proxy) {
+			draft.result = reply.proxy;
+			draft.resultKind = data.kind;
+			ui.draw();
+		}
+	}, busy, 'Проверяем…');
+	const cancel = actionButton('Отмена', () => {
+		reset();
+		ui.proxyEdit = null;
+		ui.draw();
+	}, busy);
+	const form = E('form', { class: 'dx-proxy-form', autocomplete: 'off', novalidate: '' }, [
+		...rows, feedback,
+		E('div', { class: 'dx-row dx-inline-actions dx-proxy-actions' }, [test, cancel, save])
+	]);
 	form.addEventListener('submit', event => {
 		event.preventDefault();
-		ui.saveProxy({
-			id: proxy?.id ?? '', revision: proxy?.revision ?? '', auth, kind,
-			name: inputs.name.value.trim(), host: inputs.host.value.trim(), port: inputs.port.valueAsNumber,
-			...(kind === 'https' ? { sni: inputs.sni.value.trim() } : {}),
-			...(auth === 'set' ? { username: inputs.username.value, password: inputs.password.value } : {})
-		});
+		const data = payload(false);
+		if (data && !busy && !ui.busy)
+			ui.saveProxy(data);
 	});
 	return form;
+}
+
+function proxyResult(kind, result) {
+	const reason = result.connect === 407 ? 'Проверь логин и пароль' :
+		result.proxy_verify_error ? 'Проверь сертификат прокси' :
+		({ 5: 'Не удалось определить адрес прокси', 7: 'Не удалось подключиться', 28: 'Время ожидания истекло',
+			97: 'Проверь настройки SOCKS5' })[result.exit] || 'Нет ответа от проверочного сервиса';
+	const summary = result.ok ? [result.ip, result.loc, result.ms + ' мс'].filter(Boolean).join(' · ') : reason;
+	const details = [
+		kind === 'socks5' ? 'SOCKS5 ' + (result.socks_reply ?? (result.exit === 97 ? '· ошибка рукопожатия' : '—')) :
+			'CONNECT ' + (result.connect || '—'),
+		'HTTP ' + (result.code || '—'), ...(result.ip ? ['IP ' + result.ip] : []),
+		...(result.loc ? ['loc ' + result.loc] : []), ...(result.colo ? ['colo ' + result.colo] : []),
+		result.ms + ' мс',
+		...(result.proxy_verify_error ? ['Сертификат прокси: ошибка проверки'] : []),
+		...(result.exit ? ['curl ' + result.exit] : [])
+	].join(' · ');
+	const status = row(result.ok ? 'Прокси работает' : 'Проверка не прошла', summary, dot(result.ok ? 'good' : 'bad'));
+	status.title = details;
+	return status;
 }
 
 function personalProxies(data, busy, ui) {
@@ -138,15 +226,6 @@ function personalProxies(data, busy, ui) {
 		const result = ui.proxyResults.get(proxy.id);
 		const checked = result?.revision === proxy.revision;
 		const references = proxy.references ?? [];
-		const details = checked ? [
-			proxy.kind === 'socks5' ? 'SOCKS5 ' + (result.socks_reply ?? (result.exit === 97 ? '· ошибка рукопожатия' : '—')) :
-				'CONNECT ' + (result.connect || '—'),
-			'HTTP ' + (result.code || '—'), ...(result.ip ? ['IP ' + result.ip] : []),
-			...(result.loc ? ['loc ' + result.loc] : []), ...(result.colo ? ['colo ' + result.colo] : []),
-			result.ms + ' мс',
-			...(result.proxy_verify_error ? ['Сертификат прокси: ошибка проверки'] : []),
-			...(result.exit ? ['curl ' + result.exit] : [])
-		].join(' · ') : '';
 		return [
 			E('div', { class: 'dx-row dx-proxy-row' }, [
 				E('div', { class: 'dx-proxy-address' }, [
@@ -156,27 +235,23 @@ function personalProxies(data, busy, ui) {
 				]),
 				E('div', { class: 'dx-inline-actions' }, [
 					ui.action('proxy_test:' + proxy.id, 'Проверить', () => ui.testProxy(proxy), disabled || !!ui.proxyEdit, 'Проверяем…'),
-					actionButton('Изменить', () => { ui.proxyEdit = proxy; ui.draw(); }, disabled || !!ui.proxyEdit),
+					actionButton('Изменить', () => startEditor(ui, proxy), disabled || !!ui.proxyEdit),
 					ui.action('proxy_delete:' + proxy.id, 'Удалить', () => ui.deleteProxy(proxy),
 						disabled || !!ui.proxyEdit || !!references.length, 'Удаляем…', 'dx-retry dx-danger')
 				])
 			]),
 			...(references.length ? [E('ul', { class: 'dx-proxy-references dx-help' },
 				references.map(ref => E('li', {}, [ref.label + (ref.active ? '' : ' (неактивно)')])))] : []),
-			...(checked ? [row(result.ok ? 'Прокси работает' : 'Проверка не прошла', details, dot(result.ok ? 'good' : 'bad'))] : []),
+			...(checked && ui.proxyEdit?.id !== proxy.id ? [proxyResult(proxy.kind, result)] : []),
 			...(ui.proxyEdit?.id === proxy.id ? [proxyEditor(ui.proxyEdit, disabled, ui)] : []),
-			...ui.errors('proxy_test:' + proxy.id, 'proxy_delete:' + proxy.id, 'proxy_save:' + proxy.id)
+			...ui.errors('proxy_test:' + proxy.id, 'proxy_delete:' + proxy.id)
 		];
 	});
 	if (ui.proxyEdit?.id === '')
-		rows.push(proxyEditor(null, disabled, ui));
-	rows.push(...ui.errors('proxy_save:'));
-	const add = actionButton('Добавить', () => {
-		ui.proxyEdit = { id: '' };
-		ui.draw();
-	}, disabled || !!ui.proxyEdit);
+		rows.push(proxyEditor(ui.proxyEdit, disabled, ui));
+	const add = actionButton('Добавить', () => startEditor(ui), disabled);
 	return section('Личные прокси', [
-		actionRow('Добавь свой прокси, чтобы выбрать его на вкладке «Сайты»', add),
+		...(!ui.proxyEdit ? [actionRow('Добавь свой прокси, чтобы выбрать его на вкладке «Сайты»', add)] : []),
 		...rows
 	]);
 }
@@ -219,7 +294,6 @@ function bindProxies(ui) {
 			confirm: 'Сохранить'
 		}))
 			return;
-		const editor = ui.proxyEdit;
 		const save = extra => ui.run('proxy_save', { ...payload, ...extra }, 'Прокси сохранен',
 			{ key: 'proxy_save:' + payload.id });
 		const askOverride = restart => confirmDialog({
@@ -241,9 +315,6 @@ function bindProxies(ui) {
 			if (!staged && reply.state === 'done' && ui.data.xray?.override_destination === false &&
 				await askOverride(ui.data.enabled))
 				await saveXrayDestination(true, false);
-		} else if (reply && editor?.id && ui.proxyEdit === editor) {
-			ui.proxyEdit = ui.data.proxies?.find(proxy => proxy.id === editor.id) ?? null;
-			ui.draw();
 		}
 	};
 	ui.testProxy = async proxy => {

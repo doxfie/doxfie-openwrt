@@ -421,19 +421,25 @@ function curl_userinfo(value) {
 }
 
 function test_proxy(data) {
-	const node = settings.proxy_node(cursor(), data);
-	if (!node)
+	const ctx = cursor();
+	const previewing = data.action == 'proxy_preview';
+	const draft = previewing ? settings.proxy_draft(ctx, data) : null;
+	if (draft && draft.state != 'valid')
+		return { state: draft.state, message: draft.message };
+	const node = previewing ? null : settings.proxy_node(ctx, data);
+	if (!draft && !node)
 		return { state: 'conflict' };
-	const username = node.username ?? '';
-	const password = node.password ?? '';
-	const kind = settings.proxy_kind(node);
+	const username = (draft ?? node).username ?? '';
+	const password = (draft ?? node).password ?? '';
+	const kind = draft ? draft.kind : settings.proxy_kind(node);
 	if (!settings.valid_proxy_auth(username, password, kind))
 		return { state: 'invalid' };
-	const host = settings.proxy_host(node.address);
-	const sni = kind == 'https' ? settings.proxy_sni(node) : null;
+	const host = draft ? draft.host : settings.proxy_host(node.address);
+	const port = (draft ?? node).port;
+	const sni = draft ? draft.sni : kind == 'https' ? settings.proxy_sni(node) : null;
 	const scheme = kind == 'socks5' ? 'socks5h' : kind;
 	const credentials = username ? curl_userinfo(username) + ':' + curl_userinfo(password) + '@' : '';
-	let config = 'proxy = "' + scheme + '://' + credentials + (sni ?? curl_address(host)) + ':' + node.port + '"\n';
+	let config = 'proxy = "' + scheme + '://' + credentials + (sni ?? curl_address(host)) + ':' + port + '"\n';
 	if (sni && sni != host) {
 		// Resolve the transport endpoint while curl verifies the certificate against the SNI.
 		const addresses = iptoarr(host) ? [host] : uniq(map(addrinfo(host, null, { socktype: SOCK_STREAM }) ?? [],
@@ -441,7 +447,7 @@ function test_proxy(data) {
 		const endpoints = map(filter(addresses, address => address && iptoarr(address)), curl_address);
 		if (!length(endpoints))
 			return { state: 'proxy_dns_failed' };
-		config += 'resolve = "' + sni + ':' + node.port + ':' + join(',', endpoints) + '"\n';
+		config += 'resolve = "' + sni + ':' + port + ':' + join(',', endpoints) + '"\n';
 	}
 	// Credentials stay in the private job directory. Curl's raw error message stays in memory.
 	if (!writefile(job + '/curl.conf', config))
@@ -660,7 +666,7 @@ function perform(action, data) {
 		return geo_lookup(data);
 	if (action == 'list_save')
 		return list_save(data);
-	if (action == 'proxy_test')
+	if (action == 'proxy_test' || action == 'proxy_preview')
 		return test_proxy(data);
 	if (action == 'proxy_delete')
 		return settings.delete_proxy(cursor(), data);

@@ -5,7 +5,7 @@
 'require doxfie.api as dxApi';
 'require doxfie.routing as dxRouting';
 
-const { copyButton, actionButton, section, statusTransition, confirmDialog, copyText } = dxComponents;
+const { copyButton, actionButton, segments, section, statusTransition, confirmDialog, copyText } = dxComponents;
 const { manage, overview } = dxApi;
 const { needsProtectionCheck } = dxRouting;
 
@@ -52,18 +52,10 @@ function supportCopy(code, ui, disabled) {
 
 function supportModes(support, ui, readOnly) {
 	const options = [['off', 'Выключен'], ['temporary', 'На 2 часа'], ['permanent', 'Постоянно']];
-	return E('div', { class: 'dx-support-modes', role: 'group', 'aria-label': 'Режим доступа для поддержки',
-		'aria-busy': String(!!ui.supportBusy) }, options.map(([value, label]) => {
-		const button = actionButton(label, () => {
-			if (value !== support.mode)
-				ui.setSupport(value);
-		}, readOnly || (!support.available && value !== 'off'), 'dx-support-segment');
-		button.dataset.dxAction = `support_mode_${value}`;
-		button.setAttribute('aria-pressed', String(value === support.mode));
-		if (ui.supportBusy)
-			button.setAttribute('aria-disabled', 'true');
-		return button;
-	}));
+	return segments('Режим доступа для поддержки', options, support.mode, value => ui.setSupport(value), {
+		key: 'support_mode_', busy: !!ui.supportBusy,
+		disabled: value => readOnly || (!support.available && value !== 'off')
+	});
 }
 
 function supportCard(support, ui, previousStatus) {

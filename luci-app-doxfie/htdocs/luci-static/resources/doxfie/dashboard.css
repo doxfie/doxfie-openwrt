@@ -164,7 +164,7 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx-hero-status .dx-check-outgoing { position: absolute; inset: 0; }
 .dx .dx-row { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: var(--row-padding); box-sizing: border-box; color: var(--text); }
 :is(.dx-row, .dx-hero-status, .dx-note) + .dx-row,
-.dx .dx-proxy-form, .dx-proxy-references + .dx-proxy-row,
+.dx .dx-proxy-form:not(:first-child), .dx-proxy-references + .dx-proxy-row,
 .dx .dx-action-error, .dx .dx-update, .dx-list-card, .dx .dx-list-search { border-top: 1px solid var(--line); }
 .dx-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .dx-value { min-width: 0; color: var(--muted); font-size: 14px; text-align: right; overflow-wrap: anywhere; }
@@ -521,10 +521,53 @@ body:has(> .dx-modal) { overflow: hidden; }
 	.dx-support-header .dx-support-timer { grid-column: 3; }
 	.dx-support-modes { width: 100%; }
 }
-.dx .dx-proxy-field .dx-label { flex: 0 1 min(35%, 140px); }
-.dx .dx-proxy-field .dx-input, .dx .dx-proxy-field .dx-route-select { width: min(62%, 355px); flex: 0 1 auto; }
-.dx .dx-proxy-import { flex: 1; min-width: min(100%, 220px); justify-content: flex-end; }
-.dx .dx-proxy-import .dx-input { flex: 1; width: auto; }
+.dx .dx-proxy-form { margin: 0; scroll-margin-block: 16px 76px; }
+.dx .dx-proxy-modes .dx-support-modes { width: 100%; }
+.dx .dx-proxy-field { display: grid; grid-template-columns: 140px minmax(0, 1fr); }
+.dx .dx-proxy-field .dx-input, .dx .dx-proxy-field .dx-route-select {
+	width: 100%; height: var(--control-height); margin: 0;
+}
+.dx .dx-proxy-endpoint, .dx .dx-proxy-endpoint + .dx-row, .dx .dx-proxy-actions, .dx .dx-proxy-feedback:not(:empty) { border-top: 1px solid var(--line); }
+.dx .dx-proxy-feedback .dx-action-error { border: 0; }
+.dx .dx-proxy-feedback .dx-value { flex: 2; }
+.dx .dx-proxy-secret { position: relative; }
+.dx .dx-proxy-secret .dx-input { padding-inline-end: 40px; }
+.dx .dx-proxy-secret input::-ms-reveal { display: none; }
+.dx .dx-proxy-eye {
+	position: absolute; inset: 0 0 0 auto; display: grid; place-items: center;
+	width: 38px; padding: 0; margin: 0; background: transparent; border: 0;
+	color: var(--muted); box-shadow: none; cursor: pointer; border-radius: var(--control-radius);
+}
+.dx-proxy-eye::before, .dx-proxy-eye.dx-revealed::after {
+	content: ''; grid-area: 1 / 1; background: currentColor;
+}
+.dx-proxy-eye::before {
+	width: 18px; height: 18px;
+	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Cpath d='M2 12Q12 -3 22 12Q12 27 2 12Z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.dx-proxy-eye.dx-revealed::after { width: 21px; height: 2px; transform: rotate(45deg); }
+.dx .dx-proxy-form .dx-note { overflow-wrap: anywhere; }
+@media (min-width: 601px) {
+	.dx .dx-proxy-form .dx-note { margin-inline-start: calc(var(--row-gutter) + 152px); }
+}
+.dx .dx-proxy-form .dx-proxy-invalid { color: var(--error); }
+.dx .dx-proxy-actions { justify-content: flex-end; gap: 8px; }
+.dx .dx-proxy-actions > :first-child { margin-inline-end: auto; }
+@media (max-width: 600px) {
+	.dx .dx-proxy-field { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+	.dx .dx-proxy-field .dx-label { font-size: 13px; color: var(--muted); }
+	.dx .dx-proxy-field .dx-input, .dx .dx-proxy-field .dx-route-select { font-size: 16px; height: var(--touch-height); }
+	.dx .dx-proxy-endpoint {
+		display: grid; grid-template-columns: minmax(0, 7fr) minmax(78px, 3fr);
+		gap: 10px; padding: var(--row-padding);
+	}
+	.dx .dx-proxy-endpoint .dx-row { padding: 0; border: 0; }
+	.dx .dx-proxy-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	.dx .dx-proxy-actions > button { min-height: var(--touch-height); padding-inline: 5px; }
+	.dx .dx-proxy-actions > :first-child { grid-column: 1 / -1; margin: 0; }
+	.dx .dx-proxy-feedback .dx-row { flex-wrap: wrap; }
+	.dx .dx-proxy-feedback .dx-value { text-align: left; flex-basis: 100%; }
+}
 .dx .dx-proxy-row { flex-wrap: wrap; justify-content: space-between; }
 .dx .dx-proxy-address { min-width: 0; overflow-wrap: anywhere; }
 .dx .dx-proxy-references { margin: 0; padding: 0 16px 12px 34px; overflow-wrap: anywhere; }

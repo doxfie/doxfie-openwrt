@@ -167,6 +167,21 @@ function switchMotion(button) {
 	};
 }
 
+function segments(label, options, selected, onChange, { key, disabled, busy = false }) {
+	return E('div', { class: 'dx-support-modes', role: 'group', 'aria-label': label,
+		'aria-busy': String(busy) }, options.map(([value, title]) => {
+		const button = actionButton(title, () => {
+			if (!busy && value !== selected)
+				onChange(value);
+		}, disabled(value), 'dx-support-segment');
+		button.dataset.dxAction = key + value;
+		button.setAttribute('aria-pressed', String(value === selected));
+		if (busy)
+			button.setAttribute('aria-disabled', 'true');
+		return button;
+	}));
+}
+
 function checkDescription(compact, full) {
 	return [
 		E('span', { class: 'dx-check-compact' }, compact),
@@ -345,7 +360,7 @@ function editKeys(field, input, accept, cancel) {
 
 return baseclass.extend({
 	switchButton, switchMotion, confirmDialog, control, copyButton, copyText, motionAllowed,
-	actionButton, actionRow, checkDescription, editKeys, editButton, section, editInput, statusTransition, row, dot, linkRow,
+	actionButton, actionRow, segments, checkDescription, editKeys, editButton, section, editInput, statusTransition, row, dot, linkRow,
 	latencyValue, checkedServices, confirmDeleteList, restartWarning, confirmRestart, labeled, switchRow,
 	connectionWarning, waitForMotion
 });

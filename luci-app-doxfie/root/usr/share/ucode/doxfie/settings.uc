@@ -161,7 +161,7 @@ function valid_proxy_auth(username, password, kind) {
 		(!!username == !!password);
 }
 
-function save_proxy(ctx, data) {
+function proxy_draft(ctx, data) {
 	if (length(ctx.changes(conf) ?? {}))
 		return { state: 'conflict' };
 	const name = type(data.name) == 'string' ? trim(data.name) : '';
@@ -179,10 +179,24 @@ function save_proxy(ctx, data) {
 	const previous = editing ? proxy_node(ctx, data) : null;
 	if (editing && !previous)
 		return { state: 'conflict' };
+	// Never forward stored credentials to a different endpoint from a draft.
+	if (data.auth == 'keep' && (!previous || previous.address != host || +previous.port != +port ||
+		proxy_kind(previous) != kind || (tls && proxy_sni(previous) != sni)))
+		return { state: 'invalid', message: 'Для нового адреса или типа прокси введи логин и пароль заново' };
 	const username = data.auth == 'keep' ? previous?.username : data.auth == 'set' ? data.username : null;
 	const password = data.auth == 'keep' ? previous?.password : data.auth == 'set' ? data.password : null;
 	if (!valid_proxy_auth(username ?? '', password ?? '', kind))
 		return { state: 'invalid' };
+	return { state: 'valid', name, host, port, kind, sni, username, password, previous };
+}
+
+function save_proxy(ctx, data) {
+	const draft = proxy_draft(ctx, data);
+	if (draft.state != 'valid')
+		return draft;
+	const name = draft.name, host = draft.host, port = draft.port, kind = draft.kind;
+	const sni = draft.sni, username = draft.username, password = draft.password;
+	const previous = draft.previous, editing = !!previous, tls = kind == 'https';
 	if (previous && previous.remarks == name && previous.address == host && previous.port == port &&
 		proxy_kind(previous) == kind && (!tls || proxy_sni(previous) == sni) &&
 		(previous.username || '') == (username || '') && (previous.password || '') == (password || ''))
@@ -1164,7 +1178,7 @@ function action(name, data, ctx, active, nodes, shared) {
 	}
 	if (name == 'proxy_test' || name == 'proxy_delete')
 		return proxy_node(ctx, data) ? launch(name, { id: data.id, revision: data.revision }) : { state: 'conflict' };
-	if (name == 'proxy_save') {
+	if (name == 'proxy_save' || name == 'proxy_preview') {
 		if (type(data.id) != 'string' || length(data.id) > 64 || type(data.name) != 'string' || length(data.name) > 160 ||
 			type(data.host) != 'string' || length(data.host) > 255 || type(data.port) != 'int' ||
 			type(data.revision) != 'string' || length(data.revision) > 1024 ||
@@ -1250,7 +1264,7 @@ function logs(only_errors) {
 
 export { hostname, catalog, presets, state, finish, route_apply_file, route_apply_state, subscription_info, subscription_link, details, update_preset_rule, action, logs, plain_log, launch, configured_routes };
 export { is_personal_proxy, proxy_public, proxy_host, proxy_kind, proxy_sni, proxy_node, proxy_references,
-	valid_proxy_auth, save_proxy, delete_proxy, configure_xray };
+	valid_proxy_auth, proxy_draft, save_proxy, delete_proxy, configure_xray };
 
 export { list_rule, list_change, rule_entries, reconcile_catalog, fakedns_options, sync_rule_fakedns, sync_profile_fakedns };
 export { auto_plan, prepare_auto, auto_used_elsewhere };

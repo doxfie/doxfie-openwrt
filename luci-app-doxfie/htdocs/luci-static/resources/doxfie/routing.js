@@ -38,7 +38,7 @@ function siteChoices(data, sharedAvailable) {
 	return [
 		...(sharedAvailable ? [[sharedRoute, 'Автовыбор']] : []),
 		...serverOptions(data.nodes),
-		...(data.proxies ?? []).map(proxy => [proxy.id, proxy.name + ' · ' + proxyTypeName[proxy.kind]])
+		...(data.proxies ?? []).map(proxy => [proxy.id, 'Прокси · ' + proxy.name + ' · ' + proxyTypeName[proxy.kind]])
 	];
 }
 

@@ -175,6 +175,7 @@ return view.extend({
 			heading.hidden = navigation.hidden;
 			links.forEach((link, i) => { link.hidden = i >= visibleTabs.length; });
 			const animate = activeTab != null && activeTab !== id;
+			const editorScroll = !animate && id === 'servers' && ui.proxyEdit ? window.scrollY : null;
 			activeTab = id;
 			syncSubscriptionLink(id === 'home' && data?.configured && !navigation.hidden &&
 				data.has_subscription && data.management?.subscription.refreshable && L.hasViewPermission());
@@ -227,6 +228,8 @@ return view.extend({
 			else if (focusedPicker)
 				document.getElementById(focusedPicker)?.focus({ preventScroll: true });
 			drawBar();
+			if (editorScroll !== null && window.scrollY !== editorScroll)
+				window.scrollTo(0, editorScroll);
 			syncLogTimer();
 			offerUpdate();
 		};
