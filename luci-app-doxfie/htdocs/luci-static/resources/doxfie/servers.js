@@ -6,7 +6,7 @@
 'require doxfie.proxies as dxProxies';
 'require doxfie.api as dxApi';
 
-const { row, actionRow, actionButton, section, statusTransition } = dxComponents;
+const { row, actionRow, section, statusTransition } = dxComponents;
 const { bridgeName, assets } = dxRouting;
 const { personalProxies, connectionSettings } = dxProxies;
 const { pollOperation, pingNode, operationMessages } = dxApi;
@@ -77,8 +77,8 @@ function createServersPage(ui) {
 	let checking = false;
 	const results = new Map();
 
-	const pingButton = actionButton('Проверить', checkServers, false, 'dx-ping');
-	pingButton.dataset.dxAction = 'server_ping';
+	const pingButton = ui.action('server_ping', 'Проверить', checkServers, false, 'Проверяем…');
+
 
 	const syncPingRows = () => {
 		for (const value of ui.panel.querySelectorAll('.dx-server-latency')) {
@@ -98,15 +98,15 @@ function createServersPage(ui) {
 		setPingError();
 		results.clear();
 		const total = ui.data.nodes.length;
-		pingButton.setAttribute('aria-disabled', 'true');
-		pingButton.textContent = 'Проверяем…';
+		pingButton.setPending(true);
 		syncPingRows();
 		const useResults = reply => {
 			for (const [id, result] of Object.entries(reply.results ?? {}))
 				results.set(id, result);
-			const progress = results.size ? `Проверяем ${results.size}/${total}…` : 'Проверяем…';
-			if (pingButton.textContent !== progress)
-				pingButton.textContent = progress;
+			if (results.size) {
+				pingButton.setPending(true, `${results.size} / ${total}`);
+				pingButton.setAttribute('aria-label', `Проверено серверов: ${results.size} из ${total}`);
+			}
 			syncPingRows();
 		};
 
@@ -120,8 +120,8 @@ function createServersPage(ui) {
 			setPingError('Не удалось получить результаты проверки');
 		} finally {
 			checking = false;
-			pingButton.removeAttribute('aria-disabled');
-			pingButton.textContent = 'Проверить';
+			pingButton.removeAttribute('aria-label');
+			pingButton.setPending(false);
 			syncPingRows();
 		}
 	}

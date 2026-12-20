@@ -79,19 +79,30 @@ return view.extend({
 		]);
 		ui.pending = key => pendingAction === key;
 		ui.action = (key, title, callback, disabled, busyTitle, kind) => {
-			const pending = ui.pending(key);
-			const button = actionButton([
-				E('span', {}, pending ? busyTitle : title),
-				E('span', { class: 'dx-action-width', 'aria-hidden': 'true' }, pending ? title : busyTitle)
-			], event => {
-				if (ui.pending(key))
+			const label = E('span', {}, title);
+			const reserve = E('span', { class: 'dx-action-width', 'aria-hidden': 'true' }, busyTitle);
+			const button = actionButton([label, reserve], event => {
+				if (ui.pending(key) || button.getAttribute('aria-disabled') === 'true')
 					event.preventDefault();
 				else
 					callback?.(event);
-			}, disabled && !pending, kind);
+			}, false, kind);
 			button.dataset.dxAction = key;
-			if (pending)
-				button.setAttribute('aria-disabled', 'true');
+			// Long-running checks update in place to preserve keyboard focus and scroll.
+			button.setPending = (pending, progress) => {
+				button.disabled = !!disabled && !pending;
+				if (pending)
+					button.setAttribute('aria-disabled', 'true');
+				else
+					button.removeAttribute('aria-disabled');
+				const widthLabel = pending && !progress ? title : busyTitle;
+				if (reserve.textContent !== widthLabel)
+					reserve.textContent = widthLabel;
+				const text = pending ? progress ?? busyTitle : title;
+				if (label.textContent !== text)
+					label.textContent = text;
+			};
+			button.setPending(ui.pending(key));
 			return button;
 		};
 		const focusAction = key => [...panel.querySelectorAll('[data-dx-action]')]

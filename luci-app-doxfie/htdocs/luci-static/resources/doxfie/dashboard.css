@@ -111,14 +111,14 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx-modal .dx-modal-title { margin: 0 0 6px; padding: 0; color: var(--text); font: inherit; font-size: 18px; font-weight: 650; line-height: 24px; }
 .dx-modal .dx-modal-text { margin: 0; padding: 0; color: var(--muted); font-size: 14px; line-height: 20px; }
 .dx-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
-.dx :is(.dx-retry, .dx-ping, .dx-apply), .dx-modal .dx-modal-button {
+.dx :is(.dx-retry, .dx-apply), .dx-modal .dx-modal-button {
 	font: inherit;
 	font-size: 14px;
 	cursor: pointer;
 	box-shadow: none;
 }
 .dx .dx-apply, .dx-modal .dx-modal-button { min-height: 36px; border-radius: 9px; font-weight: 500; }
-.dx :is(.dx-retry, .dx-ping), .dx-modal .dx-modal-button { background: var(--btn); color: var(--btn-text, var(--text)); }
+.dx .dx-retry, .dx-modal .dx-modal-button { background: var(--btn); color: var(--btn-text, var(--text)); }
 .dx-modal .dx-modal-button { --button-border: var(--line); padding: 0 16px; border: 1px solid var(--button-border); }
 .dx-modal .dx-modal-primary { --button-border: transparent; color: var(--primary-text); background: var(--primary); }
 .dx-modal .dx-modal-primary:hover { background: var(--primary-hover); }
@@ -129,7 +129,7 @@ body:has(> .dx-modal) { overflow: hidden; }
 @media (prefers-reduced-motion: no-preference) {
 	.dx-modal { transition: opacity var(--duration-slow) var(--ease-standard); }
 	.dx-modal-box { transition: transform var(--motion-slow); }
-	.dx .dx-link-row, .dx .dx-retry, .dx .dx-ping, .dx .dx-apply, .dx-modal .dx-modal-button { transition: background-color var(--motion-fast); }
+	.dx .dx-link-row, .dx .dx-retry, .dx .dx-apply, .dx-modal .dx-modal-button { transition: background-color var(--motion-fast); }
 	.dx .dx-tab, .dx .dx-support-segment, .dx .dx-copy { transition: color var(--motion-fast), background-color var(--motion-fast); }
 	.dx-tab-enter { animation: dx-tab-enter var(--duration-normal) var(--ease-out); }
 }
@@ -187,15 +187,15 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx-bad { background: var(--error); }
 .dx-chevron { flex: 0 0 6px; height: 6px; margin-right: 2px; border: solid var(--chevron); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
 .dx-flag { display: block; flex: none; width: 22px; height: 15px; border-radius: 2px; box-shadow: 0 0 0 1px var(--line); }
-.dx :is(.dx-retry, .dx-ping) { min-height: var(--control-height); padding: 0 12px; border: 0; border-radius: var(--control-radius); line-height: 20px; }
-.dx :is(.dx-retry, .dx-ping):hover:not(:disabled, [aria-disabled='true']),
+.dx .dx-retry { min-height: var(--control-height); padding: 0 12px; border: 0; border-radius: var(--control-radius); line-height: 20px; }
+.dx .dx-retry:hover:not(:disabled, [aria-disabled='true']),
 .dx-modal .dx-modal-button:not(.dx-modal-primary, .dx-modal-danger):hover { background: var(--btn-hover); }
 .dx .dx-retry.dx-danger { background: var(--danger-bg); color: var(--error); }
 .dx .dx-retry.dx-danger:hover:not(:disabled, [aria-disabled='true']) { background: var(--danger-hover); }
-.dx :is(.dx-retry, .dx-list-tag-remove):disabled, .dx .dx-ping[aria-disabled='true'] { opacity: .65; cursor: default; }
+.dx :is(.dx-retry, .dx-list-tag-remove):disabled { opacity: .65; cursor: default; }
 /* Use the panel's borders and keyboard focus rings in place of LuCI's hover/focus border. */
 :is(.dx, .dx-modal) button:is(:hover, :focus) { box-shadow: none; }
-.dx button:is(.dx-apply, .dx-retry, .dx-ping, .dx-support-segment, .dx-step-link):is(:hover, :focus),
+.dx button:is(.dx-apply, .dx-retry, .dx-support-segment, .dx-step-link):is(:hover, :focus),
 .dx-modal button.dx-modal-button:is(:hover, :focus) { border-color: var(--button-border, transparent) !important; }
 .dx .dx-tab:focus:not(:focus-visible), :is(.dx, .dx-modal) button:focus:not(:focus-visible) { outline: none; }
 .dx .dx-route-select { width: min(52%, 220px); height: var(--control-height); padding: 0 8px; }
@@ -486,7 +486,7 @@ body:has(> .dx-modal) { overflow: hidden; }
 		box-shadow: inset 0 0 0 1px #d8d6d2, 0 1px 2px #20202014;
 	}
 	.dx .dx-tab[aria-current='page']:focus-visible { outline: 2px solid var(--accent); }
-	.dx .dx-retry:not(.dx-danger), .dx .dx-ping { --button-border: #c1bfba; border: 1px solid var(--button-border); }
+	.dx .dx-retry:not(.dx-danger) { --button-border: #c1bfba; border: 1px solid var(--button-border); }
 	.dx .dx-support-copy.dx-retry { color: #141414; }
 	.dx-support-copy-icon { border-inline-start-color: #b7b4af; }
 }
