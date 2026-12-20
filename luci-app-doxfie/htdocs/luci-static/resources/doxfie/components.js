@@ -147,18 +147,35 @@ function switchButton(label, attributes, small = false) {
 	}, [E('span', { class: 'dx-switch-knob', 'aria-hidden': 'true' })]);
 }
 
-function switchMotion(button) {
-	if (!button?.animate || !motionAllowed.matches)
+function motionTiming(element) {
+	if (!element?.animate || !motionAllowed.matches)
 		return null;
-	const style = getComputedStyle(button);
-	const backgroundColor = style.backgroundColor;
+	const style = getComputedStyle(element);
 	const duration = parseFloat(style.getPropertyValue('--duration-normal'));
 	const easing = style.getPropertyValue('--ease-smooth').trim();
-	if (!duration || !easing)
+	return duration && easing ? { duration, easing } : null;
+}
+
+// Capture the visible height before LuCI replaces the card, including mid-transition.
+function heightMotion(element) {
+	const timing = motionTiming(element);
+	if (!timing)
 		return null;
+	const height = getComputedStyle(element).height;
+	return next => {
+		const target = next && getComputedStyle(next).height;
+		if (target && target !== height)
+			return next.animate([{ height }, { height: target }], timing);
+	};
+}
+
+function switchMotion(button) {
+	const timing = motionTiming(button);
+	if (!timing)
+		return null;
+	const backgroundColor = getComputedStyle(button).backgroundColor;
 	const transform = getComputedStyle(button.firstElementChild).transform;
 	return updated => {
-		const timing = { duration, easing };
 		const knob = updated.firstElementChild;
 		for (const animation of [...updated.getAnimations(), ...knob.getAnimations()])
 			animation.cancel();
@@ -359,7 +376,7 @@ function editKeys(field, input, accept, cancel) {
 }
 
 return baseclass.extend({
-	switchButton, switchMotion, confirmDialog, control, copyButton, copyText, motionAllowed,
+	switchButton, switchMotion, heightMotion, confirmDialog, control, copyButton, copyText, motionAllowed,
 	actionButton, actionRow, segments, checkDescription, editKeys, editButton, section, editInput, statusTransition, row, dot, linkRow,
 	latencyValue, checkedServices, confirmDeleteList, restartWarning, confirmRestart, labeled, switchRow,
 	connectionWarning, waitForMotion

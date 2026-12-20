@@ -199,7 +199,6 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx-bad { background: var(--error); }
 .dx-chevron { flex: 0 0 6px; height: 6px; margin-right: 2px; border: solid var(--chevron); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
 .dx-flag { display: block; flex: none; width: 22px; height: 15px; border-radius: 2px; box-shadow: 0 0 0 1px var(--line); }
-.dx .dx-retry { min-height: var(--control-height); padding: 0 12px; border: 0; border-radius: var(--control-radius); line-height: 20px; }
 .dx .dx-retry:hover:not(:disabled, [aria-disabled='true']),
 .dx-modal .dx-modal-button:not(.dx-modal-primary, .dx-modal-danger):hover { background: var(--btn-hover); }
 .dx .dx-retry.dx-danger { background: var(--danger-bg); color: var(--error); }
@@ -215,6 +214,7 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx-route-note { color: var(--text); font-size: 14px; }
 .dx-route-buttons { display: flex; gap: 6px; }
 .dx .dx-apply { padding: 0 14px; border: 0; color: var(--primary-text); background: var(--primary); }
+.dx .dx-retry, .dx :where(.dx-proxy-actions) > .dx-apply { min-height: var(--control-height); padding: 0 12px; border: 0; border-radius: var(--control-radius); line-height: 20px; }
 .dx .dx-apply:hover:not(:disabled, [aria-disabled='true']) { background: var(--primary-hover); }
 .dx .dx-tab:focus-visible, .dx .dx-link-row:focus-visible, .dx button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 

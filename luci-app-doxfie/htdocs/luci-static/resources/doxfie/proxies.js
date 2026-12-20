@@ -4,7 +4,7 @@
 'require doxfie.routing as dxRouting';
 
 const {
-	labeled, control, actionButton, actionRow, segments, row, dot, switchButton, switchMotion, section, confirmDialog, connectionWarning
+	labeled, control, actionButton, actionRow, segments, row, dot, switchButton, switchMotion, heightMotion, section, confirmDialog, connectionWarning
 } = dxComponents;
 const { proxyTypes, proxyTypeName } = dxRouting;
 
@@ -25,6 +25,20 @@ function parseProxyUrl(value) {
 	}
 }
 
+function drawEditor(ui) {
+	const card = () => document.querySelector('.dx-personal-proxies .dx-card');
+	const previous = card();
+	const wasOpen = !!previous?.querySelector('.dx-proxy-form');
+	const resize = heightMotion(previous);
+	ui.draw();
+	const next = card();
+	if (!next || !resize) return;
+	const form = next.querySelector('.dx-proxy-form');
+	if (wasOpen !== !!form)
+		(form || next.firstElementChild)?.classList.add('dx-tab-enter');
+	return resize(next);
+}
+
 function startEditor(ui, proxy) {
 	ui.proxyEdit = {
 		id: '', revision: '', name: '', kind: 'http', host: '', port: '', sni: '',
@@ -33,10 +47,27 @@ function startEditor(ui, proxy) {
 	};
 	ui.setError('proxy_preview');
 	ui.setError('proxy_save:' + ui.proxyEdit.id);
-	ui.draw();
+	const opening = drawEditor(ui);
 	const name = document.getElementById('dx-proxy-name');
-	name?.focus({ preventScroll: true });
-	name?.form.scrollIntoView({ block: 'nearest' });
+	if (!name) return;
+	name.focus({ preventScroll: true });
+	const form = name.form;
+	if (!opening)
+		return form.scrollIntoView({ block: 'nearest' });
+	// scrollIntoView cannot see below the card's animated clipping edge.
+	const card = form.closest('.dx-card');
+	const style = getComputedStyle(form);
+	const top = parseFloat(style.scrollMarginTop);
+	const bottom = parseFloat(style.scrollMarginBottom);
+	const reveal = () => {
+		if (!form.isConnected) return;
+		const rect = form.getBoundingClientRect();
+		const edge = Math.min(rect.bottom, card.getBoundingClientRect().bottom);
+		const delta = Math.min(rect.top - top, edge + bottom - window.innerHeight);
+		if (delta > 0) window.scrollBy(0, Math.ceil(delta));
+		if (opening.playState === 'running') requestAnimationFrame(reveal);
+	};
+	requestAnimationFrame(reveal);
 }
 
 function secretField(input, title, disabled) {
@@ -90,7 +121,7 @@ function proxyEditor(draft, busy, ui) {
 	const change = values => {
 		reset();
 		Object.assign(draft, values);
-		ui.draw();
+		drawEditor(ui);
 	};
 	const fromLink = () => {
 		const parts = parseProxyUrl(draft.url);
@@ -183,7 +214,7 @@ function proxyEditor(draft, busy, ui) {
 	const cancel = actionButton('Отмена', () => {
 		reset();
 		ui.proxyEdit = null;
-		ui.draw();
+		drawEditor(ui);
 	}, busy);
 	const form = E('form', { class: 'dx-proxy-form', autocomplete: 'off', novalidate: '' }, [
 		...rows, feedback,
@@ -250,10 +281,12 @@ function personalProxies(data, busy, ui) {
 	if (ui.proxyEdit?.id === '')
 		rows.push(proxyEditor(ui.proxyEdit, disabled, ui));
 	const add = actionButton('Добавить', () => startEditor(ui), disabled);
-	return section('Личные прокси', [
+	const block = section('Личные прокси', [
 		...(!ui.proxyEdit ? [actionRow('Добавь свой прокси, чтобы выбрать его на вкладке «Сайты»', add)] : []),
 		...rows
 	]);
+	block.classList.add('dx-personal-proxies');
+	return block;
 }
 
 function connectionSettings(data, busy, ui) {
@@ -311,7 +344,7 @@ function bindProxies(ui) {
 		if (reply?.state === 'done' || reply?.state === 'restart_failed') {
 			ui.proxyEdit = null;
 			ui.proxyResults.delete(payload.id);
-			ui.draw();
+			drawEditor(ui);
 			if (!staged && reply.state === 'done' && ui.data.xray?.override_destination === false &&
 				await askOverride(ui.data.enabled))
 				await saveXrayDestination(true, false);
