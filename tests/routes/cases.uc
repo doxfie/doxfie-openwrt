@@ -7,6 +7,19 @@ function expect(ok, name) {
 	print('ok ', name, '\n');
 }
 
+// A failed request must never beat a successful one, even if it ended sooner.
+const slowProbe = { ok: true, ms: 590 }, fastProbe = { ok: true, ms: 135 }, failedProbe = { ok: false, ms: null };
+expect(best_probe(slowProbe, fastProbe).ms == 135 && best_probe(fastProbe, slowProbe).ms == 135, 'best service time in either order');
+expect(best_probe(failedProbe, slowProbe).ok && best_probe(slowProbe, failedProbe).ok, 'one service success');
+expect(!best_probe(failedProbe, failedProbe).ok && best_probe({ ms: 0 }, fastProbe).ms === 0, 'both failed or zero ms');
+expect(server_pair('200 204 0.750 0|200 204 0.250 0').ms == 250, 'faster second server probe');
+expect(server_pair('200 204 0.250 0|200 204 0.750 0').ms == 250, 'faster first server probe');
+expect(server_pair('200 204 0.750 0|200 204 0.100 28').ms == 750, 'ignore failed curl despite HTTP 204');
+expect(server_pair('200 503 0.100 0|200 204 0.750 0').ms == 750, 'ignore fast HTTP error');
+expect(server_pair('200 000 0.100 28|200 503 0.200 0').code == 503, 'last error if both failed');
+expect(server_pair('bad|200 204 0.250 0').ms == 250 && server_pair('200 204 0.250 0|').ms == 250, 'missing server sample');
+expect(server_pair('000 000 4.000 28|200 000 5.000 28').state == 'timeout', 'two server timeouts');
+
 // Validate the RPC inputs independently of LuCI.
 const original = readfile('/etc/config/passwall2');
 const listid = 'dx_list_1';

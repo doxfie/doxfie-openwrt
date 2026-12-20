@@ -4,7 +4,7 @@ umask 077
 
 report_probe() {
   local id="$1" response
-  response=$(/usr/bin/timeout -k 2 12 "$0" "$id" 2>/dev/null) || response=
+  response=$(/usr/bin/timeout -k 2 17 "$0" "$id" 2>/dev/null) || response=
   printf '%s %s\n' "$id" "$response" >&3
 }
 
@@ -21,7 +21,7 @@ if [ "${1:-}" = --batch ]; then
   pending=0
   next_result() {
     # Each child writes one short line. A timed read also handles a child killed before reporting.
-    IFS= read -r -t 18 result <&3
+    IFS= read -r -t 23 result <&3
     printf '%s\n' "$result"
     pending=$((pending - 1))
   }
@@ -96,10 +96,14 @@ for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
   kill -0 "$pid" 2>/dev/null || exit 1
   if netstat -lntp 2>/dev/null | awk -v addr="127.0.0.1:$port" -v owner="$pid/" \
     '$4 == addr && index($7, owner) == 1 { found = 1 } END { exit !found }'; then
-    LC_ALL=C /usr/bin/curl --disable --noproxy "" --proto '=https' --silent \
-      --connect-timeout 4 --max-time 5 --max-filesize 4096 --config "$dir/curl.conf" \
-      --output /dev/null --write-out '%{http_connect} %{http_code} %{time_total}' \
-      https://www.gstatic.com/generate_204 || true
+    # Two fresh HTTPS connections through the same Xray process. Keep each pair on one line.
+    for sample in 1 2; do
+      if [ "$sample" = 2 ]; then printf '|'; fi
+      LC_ALL=C /usr/bin/curl --disable --noproxy "" --proto '=https' --silent \
+        --connect-timeout 4 --max-time 5 --max-filesize 4096 --config "$dir/curl.conf" \
+        --output /dev/null --write-out '%{http_connect} %{http_code} %{time_total} %{exitcode}' \
+        https://www.gstatic.com/generate_204 || true
+    done
     exit 0
   fi
   /usr/bin/lua -e 'require("nixio").nanosleep(0, 100000000)'

@@ -72,7 +72,7 @@ function home(data, ui) {
 				`${passwall}/node_subscribe`)
 		]),
 		...(data.management ? [section('Проверка сервисов с роутера', [
-			actionRow(checkBlocked || 'Проверяет доступность сервисов с роутера и показывает время ответа',
+			actionRow(checkBlocked || 'Измеряет время от отправки HTTPS-запроса с роутера до получения первого байта ответа.',
 				ui.action('checks', 'Проверить', () => ui.run('checks', {}, ''),
 					ui.busy || !!checkBlocked || !L.hasViewPermission(), 'Проверяем…')),
 			...checkedServices(data.management.service_checks, ui, {

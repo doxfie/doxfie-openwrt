@@ -365,6 +365,26 @@ function test_service(url, socks) {
 	return { code, exitcode, ok, ms: ok ? int(+result[2] * 1000) : null };
 }
 
+// Both probes set ms only on success. If neither succeeded, report the last error.
+function best_probe(first, second) {
+	return first.ms != null && (second.ms == null || first.ms <= second.ms) ? first : second;
+}
+
+function server_sample(raw) {
+	const timing = match(raw ?? '', /^([0-9]{3}) ([0-9]{3}) ([0-9]+(\.[0-9]+)?) ([0-9]+)$/);
+	if (!timing)
+		return { state: 'unavailable' };
+	const code = +timing[2];
+	if (timing[1] == '200' && code == 204 && +timing[5] == 0)
+		return { state: 'ok', ms: int(+timing[3] * 1000) };
+	return code && code != 204 ? { state: 'http_error', code } : { state: 'timeout' };
+}
+
+function server_pair(raw) {
+	const pair = split(raw ?? '', '|');
+	return best_probe(server_sample(pair[0]), server_sample(pair[1]));
+}
+
 function check_services() {
 	const services = {};
 	let socks = service_socks();
@@ -382,7 +402,8 @@ function check_services() {
 			return { state: 'done', vpn_state: enabled ? 'not_ready' : 'off', services };
 		}
 		const first = test_service(check.url, socks);
-		services[id] = first.ok ? first : test_service(check.url, socks);
+		const second = test_service(check.url, socks);
+		services[id] = best_probe(first, second);
 		settings.finish({ state: 'running', action: 'checks', services });
 		if (!services[id].ok)
 			socks = service_socks();
@@ -696,16 +717,7 @@ function perform(action, data) {
 			const id = entry?.[1];
 			if (!id || index(ids, id) < 0 || results[id])
 				continue;
-			const timing = match(entry[3] ?? '', /^([0-9]{3}) ([0-9]{3}) ([0-9]+(\.[0-9]+)?)$/);
-			let result = { state: 'unavailable' };
-			if (timing) {
-				const code = +timing[2];
-				if (timing[1] == '200' && code == 204)
-					result = { state: 'ok', ms: int(+timing[3] * 1000) };
-				else
-					result = code ? { state: 'http_error', code } : { state: 'timeout' };
-			}
-			results[id] = result;
+			results[id] = server_pair(entry[3]);
 			settings.finish({ state: 'running', action, results });
 		}
 		probes.close();

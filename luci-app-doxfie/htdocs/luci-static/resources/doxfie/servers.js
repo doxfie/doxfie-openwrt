@@ -27,7 +27,7 @@ function servers(ui, pingButton, results, checking) {
 		return row(label, latency, bridgeFlag(node));
 	});
 	if (nodes.length)
-		nodeRows.unshift(actionRow('Проверяет доступность серверов и показывает время ответа', pingButton));
+		nodeRows.unshift(actionRow('Проверяет доступность серверов и показывает время выполнения HTTPS-запроса через каждый из них.', pingButton));
 	else
 		nodeRows.push(row('В подписке пока нет серверов', ''));
 	nodeRows.push(E('div', { class: 'dx-server-ping-error' }, ui.errors('server_ping')));
@@ -88,7 +88,7 @@ function createServersPage(ui) {
 		};
 
 		try {
-			const reply = await pollOperation(await pingNode(''), total * 14 + 15, {
+			const reply = await pollOperation(await pingNode(''), total * 20 + 15, {
 				action: 'server_ping', progress: useResults
 			});
 			if (reply.state !== 'done')
