@@ -7,7 +7,7 @@
 'require doxfie.presets as dxPresets';
 'require doxfie.api as dxApi';
 
-const { actionButton, section, row, statusTransition, checkedServices, control, confirmRestart } = dxComponents;
+const { actionButton, actionRow, section, row, statusTransition, checkedServices, control, confirmRestart } = dxComponents;
 const { wizardSubscription } = dxSubscription;
 const { supportCard } = dxSupport;
 const { sitesAndServicesLabel } = dxRouting;
@@ -74,11 +74,9 @@ function setupScreen(data, ui) {
 	};
 	return [header, E('div', { class: 'dx-wizard-services' }, [
 		section('Проверка сервисов с роутера', [
-			E('div', { class: 'dx-row dx-check-intro' }, [
-				E('span', { class: 'dx-help dx-check-summary', role: 'status' }, renderStatus('summary', status)),
+			actionRow(renderStatus('summary', status),
 				ui.action('wizard_checks', checking || !ui.services ? 'Проверить' : 'Проверить снова',
-					() => ui.checkWizard(), ui.busy, 'Проверяем…')
-			]),
+					() => ui.checkWizard(), ui.busy, 'Проверяем…'), { role: 'status' }),
 			...checkedServices(data.management.service_checks, checked && !checking ? ui.services : null, {
 				placeholder: checking ? 'Ожидает результата' : 'Не проверен', renderStatus
 			}),

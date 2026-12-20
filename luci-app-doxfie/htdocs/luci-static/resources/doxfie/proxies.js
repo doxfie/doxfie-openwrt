@@ -4,7 +4,7 @@
 'require doxfie.routing as dxRouting';
 
 const {
-	labeled, control, actionButton, row, dot, switchButton, switchMotion, section, confirmDialog, connectionWarning
+	labeled, control, actionButton, actionRow, row, dot, switchButton, switchMotion, section, confirmDialog, connectionWarning
 } = dxComponents;
 const { proxyTypes, proxyTypeName } = dxRouting;
 
@@ -170,13 +170,15 @@ function personalProxies(data, busy, ui) {
 	});
 	if (ui.proxyEdit?.id === '')
 		rows.push(proxyEditor(null, disabled, ui));
-	else if (!proxies.length)
-		rows.push(row('Личных прокси пока нет', ''));
 	rows.push(...ui.errors('proxy_save:'));
-	return section('Личные прокси', rows, actionButton('Добавить', () => {
+	const add = actionButton('Добавить', () => {
 		ui.proxyEdit = { id: '' };
 		ui.draw();
-	}, disabled || !!ui.proxyEdit));
+	}, disabled || !!ui.proxyEdit);
+	return section('Личные прокси', [
+		actionRow('Добавь свой прокси, чтобы выбрать его на вкладке «Сайты»', add),
+		...rows
+	]);
 }
 
 function connectionSettings(data, busy, ui) {

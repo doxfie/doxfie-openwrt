@@ -6,7 +6,7 @@
 'require doxfie.proxies as dxProxies';
 'require doxfie.api as dxApi';
 
-const { row, section, statusTransition } = dxComponents;
+const { row, actionRow, actionButton, section, statusTransition } = dxComponents;
 const { bridgeName, assets } = dxRouting;
 const { personalProxies, connectionSettings } = dxProxies;
 const { pollOperation, pingNode, operationMessages } = dxApi;
@@ -25,11 +25,13 @@ function servers(ui, pingButton, results, checking) {
 		updateLatency(latency, results.get(node.id), checking);
 		return row(label, latency, bridgeFlag(node));
 	});
-	if (!nodes.length)
+	if (nodes.length)
+		nodeRows.unshift(actionRow('Проверяет доступность серверов и показывает время ответа', pingButton));
+	else
 		nodeRows.push(row('В подписке пока нет серверов', ''));
 	nodeRows.push(E('div', { class: 'dx-server-ping-error' }, ui.errors('server_ping')));
 	return [
-		section('Серверы из подписки', nodeRows, nodes.length ? pingButton : null),
+		section('Серверы из подписки', nodeRows),
 		...(data.xray ? [connectionSettings(data, busy, ui)] : []),
 		personalProxies(data, busy, ui)
 	];
@@ -75,7 +77,8 @@ function createServersPage(ui) {
 	let checking = false;
 	const results = new Map();
 
-	const pingButton = E('button', { type: 'button', class: 'dx-ping', 'data-dx-action': 'server_ping' }, 'Проверить');
+	const pingButton = actionButton('Проверить', checkServers, false, 'dx-ping');
+	pingButton.dataset.dxAction = 'server_ping';
 
 	const syncPingRows = () => {
 		for (const value of ui.panel.querySelectorAll('.dx-server-latency')) {
@@ -88,7 +91,7 @@ function createServersPage(ui) {
 		if (container)
 			dom.content(container, ui.errors('server_ping'));
 	};
-	pingButton.addEventListener('click', async () => {
+	async function checkServers() {
 		if (checking)
 			return;
 		checking = true;
@@ -121,7 +124,7 @@ function createServersPage(ui) {
 			pingButton.textContent = 'Проверить';
 			syncPingRows();
 		}
-	});
+	}
 
 	return () => servers(ui, pingButton, results, checking);
 }

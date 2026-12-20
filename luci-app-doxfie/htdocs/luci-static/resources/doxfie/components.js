@@ -167,6 +167,13 @@ function switchMotion(button) {
 	};
 }
 
+function actionRow(description, button, attributes = {}) {
+	return E('div', { class: 'dx-row dx-check-intro' }, [
+		E('span', { class: 'dx-help dx-check-summary', ...attributes }, description),
+		button
+	]);
+}
+
 function section(title, rows, action) {
 	return E('section', { class: 'dx-section' }, [
 		E('div', { class: 'dx-section-head' }, [E('h2', {}, title), ...(action ? [action] : [])]),
@@ -296,7 +303,7 @@ function editKeys(field, input, accept, cancel) {
 
 return baseclass.extend({
 	switchButton, switchMotion, confirmDialog, control, copyButton, copyText, motionAllowed,
-	actionButton, editKeys, editButton, section, editInput, statusTransition, row, dot, linkRow,
+	actionButton, actionRow, editKeys, editButton, section, editInput, statusTransition, row, dot, linkRow,
 	checkedServices, confirmDeleteList, restartWarning, confirmRestart, labeled, switchRow,
 	connectionWarning, waitForMotion
 });
