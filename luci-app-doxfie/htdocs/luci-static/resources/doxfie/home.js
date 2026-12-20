@@ -6,7 +6,7 @@
 'require doxfie.subscription as dxSubscription';
 
 const {
-	switchButton, statusTransition, switchMotion, actionRow, section, row, dot, linkRow, checkedServices,
+	switchButton, statusTransition, switchMotion, actionRow, checkDescription, section, row, dot, linkRow, checkedServices,
 	confirmDialog
 } = dxComponents;
 const { needsProtectionCheck, passwall } = dxRouting;
@@ -72,7 +72,8 @@ function home(data, ui) {
 				`${passwall}/node_subscribe`)
 		]),
 		...(data.management ? [section('Проверка сервисов с роутера', [
-			actionRow(checkBlocked || 'Время до начала ответа по HTTPS',
+			actionRow(checkBlocked || checkDescription('Время до начала ответа по HTTPS',
+				'Время от начала HTTPS-запроса до первого байта ответа сервиса'),
 				ui.action('checks', 'Проверить', () => ui.run('checks', {}, ''),
 					ui.busy || !!checkBlocked || !L.hasViewPermission(), 'Проверяем…')),
 			...checkedServices(data.management.service_checks, ui, {

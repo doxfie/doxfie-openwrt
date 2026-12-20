@@ -6,7 +6,7 @@
 'require doxfie.proxies as dxProxies';
 'require doxfie.api as dxApi';
 
-const { row, actionRow, section, latencyValue } = dxComponents;
+const { row, actionRow, checkDescription, section, latencyValue } = dxComponents;
 const { bridgeName, assets } = dxRouting;
 const { personalProxies, connectionSettings } = dxProxies;
 const { pollOperation, pingNode, operationMessages } = dxApi;
@@ -27,7 +27,8 @@ function servers(ui, pingButton, results, checking) {
 		return row(label, latency, bridgeFlag(node));
 	});
 	if (nodes.length)
-		nodeRows.unshift(actionRow('Время HTTPS-запроса через каждый сервер', pingButton));
+		nodeRows.unshift(actionRow(checkDescription('Время HTTPS-запроса через каждый сервер',
+			'Полное время HTTPS-запроса к Google через каждый сервер'), pingButton));
 	else
 		nodeRows.push(row('В подписке пока нет серверов', ''));
 	nodeRows.push(E('div', { class: 'dx-server-ping-error' }, ui.errors('server_ping')));

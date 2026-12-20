@@ -672,6 +672,11 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx .dx-check-intro, .dx .dx-zapret-intro { margin: 0; min-height: 0; }
 .dx-check-summary { flex: 1; min-width: 0; text-wrap: balance; }
 .dx .dx-check-intro button { flex: none; }
+.dx-check-compact { display: none; }
+@media (max-width: 640px) {
+	.dx-check-compact { display: inline; }
+	.dx-check-full { display: none; }
+}
 .dx .dx-wizard-zone-row .dx-route-select { text-overflow: ellipsis; }
 @media (pointer: coarse) {
 	.dx .dx-wizard-field input.dx-input { font-size: 16px; }
