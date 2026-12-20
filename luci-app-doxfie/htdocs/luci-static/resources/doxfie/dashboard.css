@@ -670,7 +670,7 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx .dx-wizard-field .dx-action-error { display: block; padding: 0; border-top: 0; }
 .dx .dx-wizard-intro { margin: 0; min-height: 0; }
 .dx .dx-check-intro, .dx .dx-zapret-intro { margin: 0; min-height: 0; }
-.dx-check-summary { flex: 1; min-width: 0; }
+.dx-check-summary { flex: 1; min-width: 0; text-wrap: balance; }
 .dx .dx-check-intro button { flex: none; }
 .dx .dx-wizard-zone-row .dx-route-select { text-overflow: ellipsis; }
 @media (pointer: coarse) {
