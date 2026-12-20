@@ -27,7 +27,7 @@ function servers(ui, pingButton, results, checking) {
 		return row(label, latency, bridgeFlag(node));
 	});
 	if (nodes.length)
-		nodeRows.unshift(actionRow('Проверяет доступность серверов и показывает время выполнения HTTPS-запроса через каждый из них.', pingButton));
+		nodeRows.unshift(actionRow('Проверяет доступность серверов и показывает время выполнения HTTPS-запроса через каждый из них', pingButton));
 	else
 		nodeRows.push(row('В подписке пока нет серверов', ''));
 	nodeRows.push(E('div', { class: 'dx-server-ping-error' }, ui.errors('server_ping')));

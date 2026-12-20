@@ -48,7 +48,7 @@ function setupScreen(data, ui) {
 		return [header, wizardClock(data.management.router_clock, ui),
 			E('div', { class: 'dx-wizard-services' }, [
 				section(sitesAndServicesLabel, [
-					E('p', { class: 'dx-row dx-help dx-wizard-intro' }, 'Выбери сервер для каждого сервиса. Автовыбор использует доступный сервер с наименьшей задержкой.'),
+					E('p', { class: 'dx-row dx-help dx-wizard-intro' }, 'Выбери сервер для каждого сервиса. Автовыбор использует доступный сервер с наименьшей задержкой'),
 					...presetRows(data, ui, true)
 				]),
 				E('div', { class: 'dx-inline-actions dx-wizard-next' }, [
