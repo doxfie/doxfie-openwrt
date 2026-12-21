@@ -6,7 +6,7 @@
 'require doxfie.presets as dxPresets';
 
 const {
-	row, section, linkRow, actionButton, editButton, editInput, editKeys, control, confirmDeleteList,
+	row, section, linkRow, buttonControl, actionButton, editButton, editInput, editKeys, control, confirmDeleteList,
 	restartWarning, confirmDialog, confirmRestart
 } = dxComponents;
 const { routeLabel, modeLabel, passwall, sitesAndServicesLabel, siteChoices, defaultTarget } = dxRouting;
@@ -65,7 +65,7 @@ function listTag(entry, remove, disabled) {
 	const address = /^(?:\d{1,3}\.){3}\d{1,3}(?:\/\d+)?$|^[0-9a-f]*:[0-9a-f:]+(?:\/\d+)?$/i.test(entry);
 	const kind = category?.[1] || (address ? 'ip' : '');
 	const value = category ? entry.slice(category[0].length) : entry.replace(/^domain:/, '');
-	const button = actionButton('×', remove, disabled, 'dx-list-tag-remove');
+	const button = buttonControl('×', remove, disabled, 'dx-list-tag-remove');
 	button.setAttribute('aria-label', 'Удалить ' + entry.replace(/^domain:/, ''));
 	return E('div', { class: 'dx-list-tag' }, [
 		E('span', { class: 'dx-list-tag-value' }, kind ? [
@@ -211,7 +211,7 @@ function listCard(data, ui, list) {
 		return ui.saveList({ ...next, id: list.id, name: next.name.trim(), remove, accept_restart: acceptRestart,
 			revision: next.revision ?? data.management.lists_revision }, action, key);
 	};
-	const saveButton = ui.action(action, 'Сохранить список', () => save(false), disabled, 'Сохраняем…', 'dx-apply');
+	const saveButton = ui.action(action, 'Сохранить список', () => save(false), disabled, 'Сохраняем…', { variant: 'primary' });
 	const cancelButton = actionButton('Отменить', () => {
 		ui.listDrafts.delete(key);
 		ui.listView.delete(key);
@@ -224,7 +224,7 @@ function listCard(data, ui, list) {
 			const restart = !!data.enabled;
 			if (await confirmDeleteList(restart ? restartWarning : original.name))
 				save(true, restart);
-		}, disabled, 'dx-retry dx-danger dx-list-delete')] : [])
+		}, disabled, { variant: 'danger', className: 'dx-list-delete' })] : [])
 	]);
 	const syncTools = () => {
 		const dirty = ui.listDrafts.has(key);
@@ -245,7 +245,7 @@ function listCard(data, ui, list) {
 			'Часть категорий не удалось сверить. Отдельный адрес можно проверить выше')] : [])
 	]);
 	const body = E('div', { class: 'dx-list-body', id: 'dx-list-body-' + key }, [content]);
-	const toggle = actionButton('', () => {
+	const toggle = buttonControl('', () => {
 		if (view.open)
 			holdListPosition(card);
 		view.open = !view.open;
@@ -363,7 +363,7 @@ function listsSection(data, ui) {
 		E('div', { class: 'dx-row dx-search-tools' }, [
 			E('span', { class: 'dx-help dx-check-summary' },
 				'Создавайте свои списки сайтов и выбирайте, через какой сервер они будут открываться'),
-			actionButton('Новый список', () => ui.addEntryToList('new', null), ui.busy || !!create || !L.hasViewPermission(), 'dx-retry dx-list-new')
+			actionButton('Новый список', () => ui.addEntryToList('new', null), ui.busy || !!create || !L.hasViewPermission(), { className: 'dx-list-new' })
 		]),
 		...(create ? [listCard(data, ui, create)] : []),
 		...lists.map(list => listCard(data, ui, list))

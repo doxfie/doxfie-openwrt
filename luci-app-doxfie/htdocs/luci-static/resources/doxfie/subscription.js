@@ -4,7 +4,7 @@
 'require doxfie.api as dxApi';
 
 const {
-	copyButton, copyText, motionAllowed, actionButton, editKeys, editButton, section, editInput
+	copyButton, copyText, motionAllowed, buttonControl, actionButton, editKeys, editButton, section, editInput
 } = dxComponents;
 const { manage, send } = dxApi;
 
@@ -62,14 +62,14 @@ function subscriptionLinkRow(data, ui, canEdit, saveError) {
 	if (canEdit && ui.subscriptionEditing) {
 		const input = subscriptionInput(ui, true);
 		field.append(input);
-		const save = actionButton('', () => {
+		const save = buttonControl('', () => {
 			if (ui.busy || !input.value.trim())
 				return;
 			if (input.value.trim() === url)
 				return ui.cancelSubscriptionEdit();
 			ui.subscriptionUrl = input.value;
 			ui.connectSubscription();
-		}, ui.busy || !input.value.trim(), 'dx-retry dx-sub-edit dx-swap-icon dx-sub-save');
+		}, ui.busy || !input.value.trim(), 'dx-sub-edit dx-swap-icon dx-sub-save');
 		save.dataset.dxAction = 'subscription_save';
 		save.title = ui.pending('subscription_save') ? 'Обновляем подписку…' : 'Сохранить и обновить подписку';
 		save.setAttribute('aria-label', save.title);
@@ -147,11 +147,11 @@ function wizardSubscription(ui, connected) {
 	if (connected)
 		return E('section', { class: 'dx-card dx-row dx-wizard-sub-connected' }, [
 			E('span', { class: 'dx-label' }, 'Подписка подключена'),
-			actionButton('Далее', () => ui.goToWizardStep(2), ui.busy, 'dx-apply')
+			actionButton('Далее', () => ui.goToWizardStep(2), ui.busy, { variant: 'primary' })
 		]);
 	const input = subscriptionInput(ui);
 	input.setAttribute('aria-describedby', 'dx-wizard-sub-hint');
-	const next = ui.action('subscription_save', 'Далее', ui.connectSubscription, ui.busy, 'Подключаем…', 'dx-apply');
+	const next = ui.action('subscription_save', 'Далее', ui.connectSubscription, ui.busy, 'Подключаем…', { variant: 'primary' });
 	next.disabled = ui.busy || !ui.subscriptionUrl.trim();
 	input.addEventListener('input', () => { next.disabled = !input.value.trim(); });
 	input.addEventListener('keydown', event => {

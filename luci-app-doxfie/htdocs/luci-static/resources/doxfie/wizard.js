@@ -7,7 +7,7 @@
 'require doxfie.presets as dxPresets';
 'require doxfie.api as dxApi';
 
-const { actionButton, actionRow, section, row, statusTransition, checkedServices, control, confirmRestart } = dxComponents;
+const { buttonControl, actionButton, actionRow, section, row, statusTransition, checkedServices, control, confirmRestart } = dxComponents;
 const { wizardSubscription } = dxSubscription;
 const { supportCard } = dxSupport;
 const { sitesAndServicesLabel } = dxRouting;
@@ -28,7 +28,7 @@ function setupScreen(data, ui) {
 				E('span', {}, label)];
 			return E('li', { 'aria-current': current ? 'step' : null, class: complete ? 'dx-step-complete' : '' },
 				canEdit && !current && number <= reached ?
-					actionButton(title, () => ui.goToWizardStep(number), ui.busy, 'dx-step-link') :
+					buttonControl(title, () => ui.goToWizardStep(number), ui.busy, 'dx-step-link') :
 					E('span', { class: 'dx-step-link' }, title));
 		}));
 	const header = E('div', { class: 'dx-wizard-header' }, [heading, progress]);
@@ -44,7 +44,7 @@ function setupScreen(data, ui) {
 		])];
 	if (step === 2) {
 		const finish = ui.action('rules', 'Применить и проверить', () => ui.applyConfiguration(true),
-			ui.busy, 'Применяем…', 'dx-apply');
+			ui.busy, 'Применяем…', { variant: 'primary' });
 		return [header, wizardClock(data.management.router_clock, ui),
 			E('div', { class: 'dx-wizard-services' }, [
 				section(sitesAndServicesLabel, [
@@ -52,7 +52,7 @@ function setupScreen(data, ui) {
 					...presetRows(data, ui, true)
 				]),
 				E('div', { class: 'dx-inline-actions dx-wizard-next' }, [
-					actionButton('Назад', () => ui.goToWizardStep(1), ui.busy, 'dx-retry dx-wizard-back'), finish
+					actionButton('Назад', () => ui.goToWizardStep(1), ui.busy, { className: 'dx-wizard-back' }), finish
 				]),
 				...ui.errors('rules')
 			])];
@@ -78,12 +78,12 @@ function setupScreen(data, ui) {
 			...ui.errors('wizard_checks', 'wizard_restart')
 		]),
 		E('div', { class: 'dx-inline-actions dx-wizard-next' }, [
-			actionButton('Назад', () => ui.goToWizardStep(2), ui.busy, 'dx-retry dx-wizard-back'),
+			actionButton('Назад', () => ui.goToWizardStep(2), ui.busy, { className: 'dx-wizard-back' }),
 			...(off || notReady ? [ui.action('wizard_restart', off ? 'Включить VPN' : 'Перезапустить VPN',
 				() => ui.restartWizardVpn(!data.enabled), ui.busy, 'Запускаем…')] : []),
 			ui.action('wizard_finish', 'Завершить настройку',
 				() => ui.run('wizard_finish', { profile: data.shunt?.id }, 'Первая настройка завершена'),
-				ui.busy, 'Завершаем…', 'dx-apply')
+				ui.busy, 'Завершаем…', { variant: 'primary' })
 		]),
 		...ui.errors('wizard_finish')
 	])];

@@ -21,7 +21,7 @@ function serviceTab(data, ui) {
 		ui.action(action, label, async () => {
 			if (!confirmation || await confirmDialog(confirmation))
 				ui.run(action, {}, message);
-		}, disabled, pending, confirmation?.danger ? 'dx-retry dx-danger' : 'dx-retry');
+		}, disabled, pending, { variant: confirmation?.danger ? 'danger' : 'secondary' });
 	// The native file input is hidden; a button opens the file picker.
 	const file = E('input', { type: 'file', accept: '.conf,.uci,.txt', hidden: '', tabindex: '-1', 'aria-hidden': 'true' });
 	file.disabled = disabled;
@@ -91,13 +91,13 @@ function serviceTab(data, ui) {
 			...ui.errors('logs'),
 			log,
 			E('div', { class: 'dx-row dx-inline-actions' }, [
-				actionButton('Скопировать', () => ui.copyLog(), ui.busy || !ui.logs?.length, 'dx-retry dx-log-copy')
+				actionButton('Скопировать', () => ui.copyLog(), ui.busy || !ui.logs?.length, { className: 'dx-log-copy' })
 			])
 		]),
 		section('Резервная копия', [
 			E('div', { class: 'dx-row dx-inline-actions dx-fill' }, [
 				ui.action('backup', 'Скачать настройки', ui.downloadBackup, disabled, 'Готовим файл…'),
-				ui.action('restore', 'Восстановить из файла…', () => file.click(), disabled, 'Восстанавливаем…', 'dx-retry dx-danger'),
+				ui.action('restore', 'Восстановить из файла…', () => file.click(), disabled, 'Восстанавливаем…', { variant: 'danger' }),
 				make('Сбросить настройки', 'reset', 'Исходные настройки восстановлены', 'Сбрасываем…', {
 					title: 'Сбросить настройки VPN?',
 					text: 'Настройки вернутся к состоянию до настройки DoxfieVPN. Текущая конфигурация сохранится на роутере перед сбросом',

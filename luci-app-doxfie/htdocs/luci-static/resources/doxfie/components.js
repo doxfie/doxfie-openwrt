@@ -1,10 +1,46 @@
 'use strict';
 'require baseclass';
 
-function actionButton(title, callback, disabled, kind = 'dx-retry') {
-	const button = E('button', { type: 'button', class: kind }, title);
-	button.disabled = !!disabled;
-	button.addEventListener('click', callback);
+// All native buttons share creation and event wiring. Controls such as switches
+// supply their own geometry, while action variants differ only in color.
+function buttonControl(title, callback, disabled, className, attributes = {}) {
+	const button = E('button', { type: 'button', class: className, ...attributes }, title);
+	if (disabled)
+		button.disabled = true;
+	if (callback)
+		button.addEventListener('click', callback);
+	return button;
+}
+
+function actionButton(title, callback, disabled, { variant = 'secondary', className = '' } = {}) {
+	return buttonControl(title, callback, disabled, ('dx-button dx-button-' + variant + ' ' + className).trim());
+}
+
+function pendingButton(ui, key, title, callback, disabled, busyTitle, options) {
+	const label = E('span', {}, title);
+	const reserve = E('span', { class: 'dx-action-width', 'aria-hidden': 'true' }, busyTitle);
+	const button = actionButton([label, reserve], event => {
+		if (ui.pending(key) || button.getAttribute('aria-disabled') === 'true')
+			event.preventDefault();
+		else
+			callback?.(event);
+	}, false, options);
+	button.dataset.dxAction = key;
+	// Long-running checks update in place to preserve keyboard focus and scroll.
+	button.setPending = pending => {
+		button.disabled = !!disabled && !pending;
+		if (pending)
+			button.setAttribute('aria-disabled', 'true');
+		else
+			button.removeAttribute('aria-disabled');
+		const widthLabel = pending ? title : busyTitle;
+		if (reserve.textContent !== widthLabel)
+			reserve.textContent = widthLabel;
+		const text = pending ? busyTitle : title;
+		if (label.textContent !== text)
+			label.textContent = text;
+	};
+	button.setPending(ui.pending(key));
 	return button;
 }
 
@@ -19,10 +55,8 @@ function waitForMotion(element) {
 function confirmDialog({ title, text, confirm, danger, cancel = 'Отмена', content, onConfirm, onCancelButton, pending }) {
 	return new Promise(resolve => {
 		const previous = document.activeElement;
-		const cancelButton = E('button', { type: 'button', class: 'dx-modal-button' }, cancel);
-		const okButton = E('button', {
-			type: 'button', class: 'dx-modal-button ' + (danger ? 'dx-modal-danger' : 'dx-modal-primary')
-		}, confirm);
+		const cancelButton = actionButton(cancel);
+		const okButton = actionButton(confirm, null, false, { variant: danger ? 'danger' : 'primary' });
 		const box = E('div', {
 			class: 'dx-modal-box', role: content ? 'dialog' : 'alertdialog', 'aria-modal': 'true',
 			'aria-labelledby': 'dx-modal-title', ...(text ? { 'aria-describedby': 'dx-modal-text' } : {})
@@ -141,10 +175,9 @@ function switchRow(label, enabled, onChange, disabled, id, pending = false) {
 }
 
 function switchButton(label, attributes, small = false) {
-	return E('button', {
-		type: 'button', role: 'switch', class: small ? 'dx-switch dx-switch-small' : 'dx-switch',
-		'aria-label': label, ...attributes
-	}, [E('span', { class: 'dx-switch-knob', 'aria-hidden': 'true' })]);
+	return buttonControl([E('span', { class: 'dx-switch-knob', 'aria-hidden': 'true' })],
+		null, false, small ? 'dx-switch dx-switch-small' : 'dx-switch',
+		{ role: 'switch', 'aria-label': label, ...attributes });
 }
 
 function motionTiming(element) {
@@ -187,7 +220,7 @@ function switchMotion(button) {
 function segments(label, options, selected, onChange, { key, disabled, busy = false }) {
 	return E('div', { class: 'dx-support-modes', role: 'group', 'aria-label': label,
 		'aria-busy': String(busy) }, options.map(([value, title]) => {
-		const button = actionButton(title, () => {
+		const button = buttonControl(title, () => {
 			if (!busy && value !== selected)
 				onChange(value);
 		}, disabled(value), 'dx-support-segment');
@@ -340,7 +373,7 @@ function copyButton({ action, label, success, copy, disabled, code, feedbackMs }
 			button.title = label;
 			status.textContent = '';
 		}, feedbackMs);
-	}, disabled, 'dx-retry dx-copy ' + (code ? 'dx-support-copy' : 'dx-sub-copy ' + icon));
+	}, disabled, { className: 'dx-copy ' + (code ? 'dx-support-copy' : 'dx-sub-copy ' + icon) });
 	button.dataset.dxAction = action;
 	button.setAttribute('aria-label', label);
 	button.title = label;
@@ -348,7 +381,7 @@ function copyButton({ action, label, success, copy, disabled, code, feedbackMs }
 }
 
 function editButton(label, callback, disabled, extraClass = '') {
-	const button = actionButton('', callback, disabled, 'dx-retry dx-sub-edit' + extraClass);
+	const button = buttonControl('', callback, disabled, 'dx-sub-edit' + extraClass);
 	button.title = label;
 	button.setAttribute('aria-label', label);
 	return button;
@@ -377,7 +410,7 @@ function editKeys(field, input, accept, cancel) {
 
 return baseclass.extend({
 	switchButton, switchMotion, heightMotion, confirmDialog, control, copyButton, copyText, motionAllowed,
-	actionButton, actionRow, segments, checkDescription, editKeys, editButton, section, editInput, statusTransition, row, dot, linkRow,
+	buttonControl, actionButton, pendingButton, actionRow, segments, checkDescription, editKeys, editButton, section, editInput, statusTransition, row, dot, linkRow,
 	latencyValue, checkedServices, confirmDeleteList, restartWarning, confirmRestart, labeled, switchRow,
 	connectionWarning, waitForMotion
 });

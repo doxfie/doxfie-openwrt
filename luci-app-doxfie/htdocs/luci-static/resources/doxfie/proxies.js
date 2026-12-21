@@ -4,7 +4,7 @@
 'require doxfie.routing as dxRouting';
 
 const {
-	labeled, control, actionButton, actionRow, segments, row, dot, switchButton, switchMotion, heightMotion, section, confirmDialog, connectionWarning
+	labeled, control, buttonControl, actionButton, actionRow, segments, row, dot, switchButton, switchMotion, heightMotion, section, confirmDialog, connectionWarning
 } = dxComponents;
 const { proxyTypes, proxyTypeName } = dxRouting;
 
@@ -71,7 +71,7 @@ function startEditor(ui, proxy) {
 }
 
 function secretField(input, title, disabled) {
-	const toggle = actionButton('', () => {
+	const toggle = buttonControl('', () => {
 		const reveal = input.type === 'password';
 		input.type = reveal ? 'text' : 'password';
 		toggle.setAttribute('aria-label', (reveal ? 'Скрыть ' : 'Показать ') + title);
@@ -85,7 +85,7 @@ function secretField(input, title, disabled) {
 function proxyEditor(draft, busy, ui) {
 	const link = draft.mode === 'link';
 	const saveKey = 'proxy_save:' + draft.id;
-	const save = ui.action(saveKey, 'Сохранить', null, busy, 'Сохраняем…', 'dx-apply');
+	const save = ui.action(saveKey, 'Сохранить', null, busy, 'Сохраняем…', { variant: 'primary' });
 	save.type = 'submit';
 	const inputs = {};
 	const feedback = E('div', { class: 'dx-proxy-feedback', role: 'status' }, [
@@ -268,7 +268,7 @@ function personalProxies(data, busy, ui) {
 					ui.action('proxy_test:' + proxy.id, 'Проверить', () => ui.testProxy(proxy), disabled || !!ui.proxyEdit, 'Проверяем…'),
 					actionButton('Изменить', () => startEditor(ui, proxy), disabled || !!ui.proxyEdit),
 					ui.action('proxy_delete:' + proxy.id, 'Удалить', () => ui.deleteProxy(proxy),
-						disabled || !!ui.proxyEdit || !!references.length, 'Удаляем…', 'dx-retry dx-danger')
+						disabled || !!ui.proxyEdit || !!references.length, 'Удаляем…', { variant: 'danger' })
 				])
 			]),
 			...(references.length ? [E('ul', { class: 'dx-proxy-references dx-help' },

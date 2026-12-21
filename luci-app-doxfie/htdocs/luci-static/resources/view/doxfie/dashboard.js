@@ -66,9 +66,9 @@ return view.extend({
 			get activeTab() { return activeTab; },
 			draw: () => draw()
 		};
-		const retry = E('button', { type: 'button', class: 'dx-retry' }, 'Повторить');
-		const applyButton = E('button', { type: 'button', class: 'dx-apply' }, 'Применить');
-		const discardButton = E('button', { type: 'button', class: 'dx-retry' }, 'Отменить');
+		const retry = actionButton('Повторить');
+		const applyButton = actionButton('Применить', null, false, { variant: 'primary' });
+		const discardButton = actionButton('Отменить');
 		const applyNote = E('div', { class: 'dx-route-note', role: 'status' });
 		const dismissApply = actionButton('Закрыть', () => {
 			ui.setError('rules');
@@ -78,33 +78,7 @@ return view.extend({
 			applyNote, E('div', { class: 'dx-route-buttons' }, [dismissApply, discardButton, applyButton])
 		]);
 		ui.pending = key => pendingAction === key;
-		ui.action = (key, title, callback, disabled, busyTitle, kind) => {
-			const label = E('span', {}, title);
-			const reserve = E('span', { class: 'dx-action-width', 'aria-hidden': 'true' }, busyTitle);
-			const button = actionButton([label, reserve], event => {
-				if (ui.pending(key) || button.getAttribute('aria-disabled') === 'true')
-					event.preventDefault();
-				else
-					callback?.(event);
-			}, false, kind);
-			button.dataset.dxAction = key;
-			// Long-running checks update in place to preserve keyboard focus and scroll.
-			button.setPending = pending => {
-				button.disabled = !!disabled && !pending;
-				if (pending)
-					button.setAttribute('aria-disabled', 'true');
-				else
-					button.removeAttribute('aria-disabled');
-				const widthLabel = pending ? title : busyTitle;
-				if (reserve.textContent !== widthLabel)
-					reserve.textContent = widthLabel;
-				const text = pending ? busyTitle : title;
-				if (label.textContent !== text)
-					label.textContent = text;
-			};
-			button.setPending(ui.pending(key));
-			return button;
-		};
+		ui.action = dxComponents.pendingButton.bind(null, ui);
 		const focusAction = key => [...panel.querySelectorAll('[data-dx-action]')]
 			.find(button => button.dataset.dxAction === key)?.focus({ preventScroll: true });
 		ui.setError = (key, message) => {
