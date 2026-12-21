@@ -7,13 +7,17 @@
 'require doxfie.api as dxApi';
 
 const {
-	confirmDialog, section, connectionWarning, row, dot, linkRow, switchRow, actionButton,
+	confirmDialog, section, emptyList, connectionWarning, row, dot, linkRow, switchRow, actionButton,
 	copyText
 } = dxComponents;
 const { supportCard } = dxSupport;
 const { passwall } = dxRouting;
 const { refreshSubscriptionButton } = dxSubscription;
 const { readLogs, manage } = dxApi;
+
+function logContent(text, onlyErrors) {
+	return text || emptyList(onlyErrors ? 'В журнале нет ошибок' : 'Журнал пуст', { inline: true });
+}
 
 function serviceTab(data, ui) {
 	const disabled = ui.busy || !L.hasViewPermission();
@@ -53,7 +57,7 @@ function serviceTab(data, ui) {
 			file.value = '';
 		}
 	});
-	const log = E('pre', { class: 'dx-log', tabindex: '0' }, [ui.logs ? ui.logs.join('\n') || 'Журнал пуст' : 'Загружаем журнал…']);
+	const log = E('pre', { class: 'dx-log', tabindex: '0' }, [ui.logs ? logContent(ui.logs.join('\n'), ui.onlyErrors) : 'Загружаем журнал…']);
 	// Latest lines are at the end of the log.
 	window.requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
 	return [
@@ -300,7 +304,7 @@ function bindService(ui) {
 			// Open each filter at the latest line, then follow only while at the end.
 			const atEnd = !ui.logs || filterChanged || log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
 			ui.logs = lines;
-			log.textContent = text || 'Журнал пуст';
+			log.replaceChildren(logContent(text, onlyErrors));
 			if (atEnd)
 				log.scrollTop = log.scrollHeight;
 			const copy = ui.panel.querySelector('.dx-log-copy');

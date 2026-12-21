@@ -4,7 +4,7 @@
 'require doxfie.routing as dxRouting';
 'require doxfie.presets as dxPresets';
 
-const { section, row, linkRow, confirmRestart, control } = dxComponents;
+const { section, row, emptyList, linkRow, confirmRestart, control } = dxComponents;
 const { passwall, siteChoices } = dxRouting;
 const { proxyOverrideWarning } = dxPresets;
 
@@ -57,7 +57,7 @@ function devicesTab(data, ui) {
 		];
 	});
 	if (!rows.length)
-		rows.push(row('Нет активных DHCP-аренд', ''));
+		rows.push(emptyList('Нет устройств с активной DHCP-арендой'));
 	if (data.management.strict)
 		rows.push(E('p', { class: 'dx-note' }, 'Защита выбранных сервисов действует и для устройств с прямым маршрутом'));
 	return [section('Устройства', rows)];

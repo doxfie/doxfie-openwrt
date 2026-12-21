@@ -6,7 +6,7 @@
 'require doxfie.presets as dxPresets';
 
 const {
-	row, section, linkRow, buttonControl, actionButton, editButton, editInput, editKeys, control, confirmDeleteList,
+	row, section, emptyList, listIntro, linkRow, buttonControl, actionButton, editButton, editInput, editKeys, control, confirmDeleteList,
 	restartWarning, confirmDialog, confirmRestart
 } = dxComponents;
 const { routeLabel, modeLabel, passwall, sitesAndServicesLabel, siteChoices, defaultTarget } = dxRouting;
@@ -195,11 +195,9 @@ function listCard(data, ui, list) {
 		const query = view.search.trim().toLowerCase();
 		const filtered = current.entries.filter(entry => entry.toLowerCase().includes(query));
 		count.textContent = query ? `${filtered.length} из ${current.entries.length}` : `Записей: ${current.entries.length}`;
-		dom.content(entries, [
-			...filtered.map(entry => listTag(entry,
-				() => edit(next => { next.entries = next.entries.filter(value => value !== entry); }), disabled)),
-			...(query && !filtered.length ? [E('span', { class: 'dx-help' }, 'Совпадений нет')] : [])
-		]);
+		dom.content(entries, filtered.length ? filtered.map(entry => listTag(entry,
+			() => edit(next => { next.entries = next.entries.filter(value => value !== entry); }), disabled)) :
+			[emptyList(query ? 'Совпадений нет' : 'В списке пока нет записей', { inline: true })]);
 	};
 	search.addEventListener('input', () => { view.search = search.value; drawEntries(); });
 	if (view.open)
@@ -333,7 +331,7 @@ function geoCheck(data, ui) {
 		rows.push(selectList(result.category));
 		rows.push(...result.entries.map(entry => row(entry, '')));
 		if (!result.entries.length)
-			rows.push(row('Совпадений нет', ''));
+			rows.push(emptyList(result.search ? 'Совпадений нет' : 'В категории нет записей'));
 	} else if (result?.route) {
 		const route = result.route;
 		const via = data.proxies?.some(proxy => proxy.id === route.target) ? 'Через прокси «' + route.name + '»' :
@@ -359,12 +357,11 @@ function geoCheck(data, ui) {
 function listsSection(data, ui) {
 	const lists = data.management.lists;
 	const create = ui.listDrafts.get('new');
+	const add = actionButton('Новый список', () => ui.addEntryToList('new', null),
+		ui.busy || !!create || !L.hasViewPermission(), { className: 'dx-list-new' });
+	const hint = 'Создавайте свои списки сайтов и выбирайте, через какой сервер они будут открываться';
 	return [section('Свои списки', [
-		E('div', { class: 'dx-row dx-search-tools' }, [
-			E('span', { class: 'dx-help dx-check-summary' },
-				'Создавайте свои списки сайтов и выбирайте, через какой сервер они будут открываться'),
-			actionButton('Новый список', () => ui.addEntryToList('new', null), ui.busy || !!create || !L.hasViewPermission(), { className: 'dx-list-new' })
-		]),
+		listIntro(hint, add, lists.length || create),
 		...(create ? [listCard(data, ui, create)] : []),
 		...lists.map(list => listCard(data, ui, list))
 	])];

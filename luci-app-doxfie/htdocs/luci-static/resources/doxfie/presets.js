@@ -3,7 +3,7 @@
 'require doxfie.components as dxComponents';
 'require doxfie.routing as dxRouting';
 
-const { switchButton, switchMotion, confirmDialog, control } = dxComponents;
+const { switchButton, switchMotion, confirmDialog, control, emptyList } = dxComponents;
 const { sharedRoute, siteChoices, defaultTarget } = dxRouting;
 
 function presetSwitch(label, checked, onChange, disabled, id, protectionFor) {
@@ -132,7 +132,7 @@ function presetRows(data, ui, wizard) {
 		if (preset.enabled && !wizard)
 			rows.push(...proxyOverrideWarning(data, preset.target, ui));
 	}
-	return rows;
+	return rows.length ? rows : [emptyList('Нет доступных сайтов и сервисов')];
 }
 
 function draftRevision(data) {

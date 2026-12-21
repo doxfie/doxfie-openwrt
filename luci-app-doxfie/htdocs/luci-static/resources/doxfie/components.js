@@ -246,6 +246,16 @@ function actionRow(description, button, attributes = {}) {
 	]);
 }
 
+// Searches and the log already have a container with its own spacing.
+function emptyList(message, { inline = false } = {}) {
+	const text = E('span', { class: 'dx-help dx-empty-list' }, [message]);
+	return inline ? text : E('div', { class: 'dx-row' }, [text]);
+}
+
+function listIntro(message, button, hasItems) {
+	return actionRow(hasItems ? message : emptyList(message, { inline: true }), button);
+}
+
 function section(title, rows, action) {
 	return E('section', { class: 'dx-section' }, [
 		E('div', { class: 'dx-section-head' }, [E('h2', {}, title), ...(action ? [action] : [])]),
@@ -307,9 +317,11 @@ function latencyValue() {
 }
 
 function checkedServices(catalog, ui, { checking, blocked = false, placeholder = '' }) {
+	if (!catalog?.length)
+		return [emptyList('Нет сервисов для проверки')];
 	const curlErrors = { 6: 'Ошибка DNS', 7: 'Нет соединения', 28: 'Таймаут', 35: 'Ошибка TLS' };
 	const indicators = ui.serviceIndicators ??= new Map();
-	return (catalog ?? []).map(({ id, label }) => {
+	return catalog.map(({ id, label }) => {
 		if (!indicators.has(id)) {
 			const value = latencyValue();
 			const marker = dot('neutral');
@@ -410,7 +422,7 @@ function editKeys(field, input, accept, cancel) {
 
 return baseclass.extend({
 	switchButton, switchMotion, heightMotion, confirmDialog, control, copyButton, copyText, motionAllowed,
-	buttonControl, actionButton, pendingButton, actionRow, segments, checkDescription, editKeys, editButton, section, editInput, statusTransition, row, dot, linkRow,
+	buttonControl, actionButton, pendingButton, actionRow, emptyList, listIntro, segments, checkDescription, editKeys, editButton, section, editInput, statusTransition, row, dot, linkRow,
 	latencyValue, checkedServices, confirmDeleteList, restartWarning, confirmRestart, labeled, switchRow,
 	connectionWarning, waitForMotion
 });
