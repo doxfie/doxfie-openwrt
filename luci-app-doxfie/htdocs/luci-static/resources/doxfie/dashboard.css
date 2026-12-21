@@ -842,12 +842,20 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx .dx-list-toggle { position: absolute; inset: 0; display: flex; align-items: center; justify-content: flex-end; width: 100%; height: 100%; padding: 0 var(--row-gutter); margin: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; cursor: pointer; }
 .dx-list-toggle[aria-expanded="true"] .dx-chevron { transform: rotate(135deg); }
 .dx-list-caption { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; line-height: 18px; user-select: none; }
-.dx .dx-list-name { z-index: 1; pointer-events: none; flex: 0 1 auto; }
-.dx .dx-list-name:has(input) { flex: 1; }
-.dx .dx-list-name .dx-sub-display { display: block; padding: 6px 32px 6px 0; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dx .dx-list-name { z-index: 1; pointer-events: none; flex: 0 1 auto; margin-inline-start: -11px; }
+.dx .dx-list-name:has(input) { flex: 0 1 220px; }
+.dx .dx-list-name .dx-sub-link {
+	display: block;
+	height: var(--control-height);
+	margin: 0;
+	padding: 0 10px;
+	color: var(--text);
+	font: inherit;
+	line-height: 20px;
+}
+.dx .dx-list-name .dx-sub-display { background: transparent; border-color: transparent; padding-inline-end: 32px; }
 .dx .dx-list-name :is(input, button) { pointer-events: auto; }
-.dx .dx-list-name input { width: 100%; height: var(--control-height); padding: 0 6px; margin: 0; }
-.dx .dx-list-name .dx-sub-edit { right: 0; width: 32px; height: 32px; border: 0; }
+.dx .dx-list-name .dx-sub-edit { right: 0; width: 32px; height: 32px; }
 .dx-list-caption .dx-list-count { margin-inline-start: auto; margin-inline-end: 6px; }
 .dx .dx-list-head .dx-route-select { position: relative; z-index: 1; width: min(45%, 220px); text-overflow: ellipsis; }
 .dx-list-body { display: grid; grid-template-rows: 1fr; }
@@ -860,11 +868,12 @@ body:has(> .dx-modal) { overflow: hidden; }
 	.dx .dx-list-head:hover .dx-list-name .dx-sub-edit { opacity: 1; }
 }
 @media (prefers-reduced-motion: no-preference) {
+	.dx-list-fade { animation: dx-check-fade var(--motion-normal); }
 	.dx-list-body { transition: grid-template-rows var(--motion-normal); }
 	.dx-list-toggle .dx-chevron { transition: transform var(--motion-normal); }
 }
 @media (pointer: coarse) {
-	.dx .dx-list-name input { font-size: 16px; }
+	.dx .dx-list-name .dx-sub-link { font-size: 16px; }
 }
 .dx .dx-list-entries:not(:empty) { max-height: min(220px, 35vh); overflow-y: auto; overscroll-behavior-y: contain; display: flex; flex-wrap: wrap; gap: 4px; border-block: 1px solid var(--line); padding: 8px var(--row-gutter); }
 .dx-list-tag { display: grid; flex: none; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px; box-sizing: border-box; width: max-content; max-width: 100%; padding-inline-start: 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--row-hover); font-size: 13px; }
@@ -876,14 +885,14 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx .dx-list-tag-remove { display: grid; width: 28px; min-height: 28px; padding: 0; place-items: center; border: 0; border-radius: 5px; background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
 .dx .dx-list-tag-remove:hover:not(:disabled), .dx .dx-list-tag-remove:focus-visible { background: var(--danger-bg); color: var(--error); }
 @media (max-width: 540px) {
-	.dx-list-actions:has(.dx-list-delete:not([hidden])) .dx-inline-actions { width: 100%; justify-content: flex-end; }
 	.dx .dx-list-caption .dx-list-count { display: none; }
-	.dx .dx-list-name .dx-sub-display { white-space: normal; overflow-wrap: anywhere; padding-inline-end: 28px; }
+	.dx .dx-list-name .dx-sub-display { height: auto; min-height: var(--control-height); padding-block: 6px; white-space: normal; overflow-wrap: anywhere; padding-inline-end: 28px; }
 	.dx .dx-list-name .dx-sub-edit { width: 28px; }
 	.dx .dx-list-actions { padding-inline: 10px; }
 }
 @media (max-width: 440px) {
 	.dx .dx-list-head { padding-inline: 9px 33px; gap: 4px; }
+	.dx .dx-list-name { margin-inline-start: -3px; }
 	.dx .dx-list-toggle { padding-inline-end: 11px; }
 	.dx .dx-list-head .dx-route-select { width: max(50%, 132px); padding-inline: 5px 20px; background-position: right 6px center; font-size: 13px; }
 	.dx .dx-search-tools { padding-inline: 9px; gap: 6px; }

@@ -82,35 +82,6 @@ function listTag(entry, remove, disabled) {
 	]);
 }
 
-// Keep the document tall enough to avoid scroll clamping at the bottom of the page.
-// Release the temporary space as the user scrolls back up.
-function holdListPosition(card) {
-	const section = card.closest('.dx-lists');
-	const root = document.scrollingElement;
-	const slack = root.scrollHeight - root.clientHeight - root.scrollTop;
-	if (slack >= card.offsetHeight)
-		return;
-	section.releaseListSpace?.();
-	const top = section.getBoundingClientRect().top + root.scrollTop;
-	let height = Math.max(0, root.scrollTop + root.clientHeight - top);
-	const reserve = () => {
-		const next = root.scrollTop + root.clientHeight - top;
-		if (!section.isConnected || next <= section.lastElementChild.getBoundingClientRect().bottom - section.getBoundingClientRect().top) {
-			section.releaseListSpace();
-		} else if (next < height) {
-			height = next;
-			section.style.minHeight = height + 'px';
-		}
-	};
-	section.releaseListSpace = () => {
-		section.style.minHeight = '';
-		window.removeEventListener('scroll', reserve);
-		delete section.releaseListSpace;
-	};
-	section.style.minHeight = height + 'px';
-	window.addEventListener('scroll', reserve, { passive: true });
-}
-
 const listLimit = 500;
 const entryForms = new Intl.PluralRules('ru');
 function entryCount(total) {
@@ -159,7 +130,7 @@ function listCard(data, ui, list) {
 	};
 	const field = E('div', { class: 'dx-sub-field dx-list-name' });
 	const titleId = 'dx-list-name-' + key;
-	const display = E('span', { class: 'dx-sub-display' });
+	const display = E('span', { class: 'dx-input dx-sub-link dx-sub-display' });
 	const pencil = editButton('Редактировать название списка', () => startEdit(true), disabled);
 	const showName = () => {
 		display.textContent = (ui.listDrafts.get(key) ?? list).name || 'Новый список';
@@ -170,7 +141,9 @@ function listCard(data, ui, list) {
 	};
 	const startEdit = focus => {
 		const previous = (ui.listDrafts.get(key) ?? list).name;
-		const title = editInput(titleId, 'Название списка', previous, { maxlength: 40, placeholder: 'Название списка' });
+		const title = editInput(titleId, 'Название списка', previous, {
+			class: 'dx-input dx-sub-link', maxlength: 40, placeholder: 'Название списка'
+		});
 		title.disabled = disabled;
 		title.addEventListener('input', () => {
 			edit(next => { next.name = title.value; }, false);
@@ -286,7 +259,7 @@ function listCard(data, ui, list) {
 		}
 		ui.listDrafts.delete(key);
 		if (list.id)
-			ui.listView.set(key, { open: view.open, input: '', search: '' });
+			ui.listView.set(key, { open: view.open, input: '', search: '', dirty: true });
 		else
 			ui.listView.delete(key);
 		ui.setError(action);
@@ -305,13 +278,21 @@ function listCard(data, ui, list) {
 	]);
 	const syncTools = () => {
 		const dirty = ui.listDrafts.has(key);
+		const changed = view.dirty !== undefined && view.dirty !== dirty;
+		const resize = changed && card.isConnected && heightMotion(card);
+		view.dirty = dirty;
 		actions.hidden = !dirty;
 		if (remove)
-			remove.hidden = !view.open;
+			remove.hidden = dirty;
 		const parent = dirty ? card : content;
 		if (tools.parentElement !== parent)
 			parent.append(tools);
 		saveButton.disabled = disabled || !(ui.listDrafts.get(key)?.name.trim());
+		if (changed) {
+			(dirty ? actions : remove)?.classList.add('dx-list-fade');
+			if (resize)
+				resize(card);
+		}
 	};
 	const content = E('div', { class: 'dx-list-content' }, [
 		...(current.entries.length > 10 || view.search ? [E('div', { class: 'dx-row dx-list-search' }, [search])] : []),
@@ -326,8 +307,6 @@ function listCard(data, ui, list) {
 	]);
 	const body = E('div', { class: 'dx-list-body', id: 'dx-list-body-' + key }, [content]);
 	const toggle = buttonControl('', () => {
-		if (view.open)
-			holdListPosition(card);
 		view.open = !view.open;
 		if (view.open && !entries.childElementCount)
 			drawEntries();
