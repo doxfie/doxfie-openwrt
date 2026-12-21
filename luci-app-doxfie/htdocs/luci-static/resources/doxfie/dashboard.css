@@ -345,6 +345,7 @@ body:has(> .dx-modal) { overflow: hidden; }
 		.dx .dx-route-select::picker-icon { display: none; }
 		.dx .dx-route-select::picker(select) {
 			position-try-order: normal;
+			overscroll-behavior-y: contain;
 			max-block-size: min(320px, 50dvh);
 			margin-block: 4px;
 			padding: 4px;
