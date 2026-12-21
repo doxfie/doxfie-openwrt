@@ -70,6 +70,12 @@ function proxyOverrideWarning(data, target, ui) {
 	])];
 }
 
+function presetIntro(wizard = false) {
+	const hint = 'Автовыбор использует доступный сервер с наименьшей задержкой';
+	return E('div', { class: 'dx-row dx-help dx-check-intro' },
+		wizard ? 'Выбери сервер для каждого сервиса. ' + hint : hint);
+}
+
 function presetRows(data, ui, wizard) {
 	const view = ui.configDraft ?? ui.configuration(wizard);
 	const disabled = ui.busy || !L.hasViewPermission();
@@ -79,7 +85,8 @@ function presetRows(data, ui, wizard) {
 		const id = preset.id;
 		const presetDisabled = disabled || !current.owned;
 		const toggleId = 'dx-p-' + id;
-		const toggle = presetSwitch(current.name, preset.enabled, async enabled => {
+		const name = id === 'github' ? 'GitHub и обновления' : current.name;
+		const toggle = presetSwitch(name, preset.enabled, async enabled => {
 			if (id === 'github' && !enabled) {
 				if (!await confirmDialog({
 					title: 'Выключить GitHub и обновления роутера?',
@@ -117,7 +124,7 @@ function presetRows(data, ui, wizard) {
 			if (blocked)
 				values.unshift(['_blackhole', 'Доступ закрыт']);
 			const selected = values.some(([value]) => value === preset.target) ? preset.target : '';
-			const [serverLabel, select] = control('Сервер для ' + current.name, values, selected,
+			const [serverLabel, select] = control('Сервер для ' + name, values, selected,
 				target => ui.editConfig(config => { config.presets.find(row => row.id === id).target = target; }, wizard),
 				presetDisabled, 'dx-p-target-' + id, 'Выбрать сервер');
 			select.setAttribute('aria-label', serverLabel.textContent);
@@ -190,4 +197,4 @@ function bindPresets(ui) {
 	};
 }
 
-return baseclass.extend({ presetRows, proxyOverrideWarning, draftRevision, bindPresets });
+return baseclass.extend({ presetIntro, presetRows, proxyOverrideWarning, draftRevision, bindPresets });

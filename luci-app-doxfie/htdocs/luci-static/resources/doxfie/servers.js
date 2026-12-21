@@ -7,7 +7,7 @@
 'require doxfie.api as dxApi';
 
 const { row, emptyList, actionRow, checkDescription, section, latencyValue } = dxComponents;
-const { bridgeName, assets } = dxRouting;
+const { bridgeName, bridgeFlag } = dxRouting;
 const { personalProxies, connectionSettings } = dxProxies;
 const { pollOperation, pingNode, operationMessages } = dxApi;
 
@@ -37,16 +37,6 @@ function servers(ui, pingButton, results, checking) {
 		...(data.xray ? [connectionSettings(data, busy, ui)] : []),
 		personalProxies(data, busy, ui)
 	];
-}
-
-const countries = {
-	'Финляндия': 'FI', 'Германия': 'DE', 'Польша': 'PL',
-	'Нидерланды': 'NL', 'Австрия': 'AT', 'США': 'US', 'Казахстан': 'KZ'
-};
-
-function bridgeFlag(node) {
-	const country = Object.keys(countries).find(name => bridgeName(node).includes(name));
-	return country ? E('img', { class: 'dx-flag', src: `${assets}/flags/${countries[country]}.svg`, alt: '' }) : null;
 }
 
 function updateLatency(value, result, checking) {

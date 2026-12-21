@@ -14,6 +14,21 @@ function bridgeName(node) {
 		.replace(/\s*\[RU-bridge\]/g, ' · мост').trim() || node.name;
 }
 
+const countries = {
+	'Финляндия': 'FI', 'Германия': 'DE', 'Польша': 'PL',
+	'Нидерланды': 'NL', 'Австрия': 'AT', 'США': 'US', 'Казахстан': 'KZ'
+};
+
+function flagUrl(label) {
+	const country = Object.keys(countries).find(name => label.includes(name));
+	return country ? `${assets}/flags/${countries[country]}.svg` : null;
+}
+
+function bridgeFlag(node) {
+	const src = flagUrl(bridgeName(node));
+	return src ? E('img', { class: 'dx-flag', src, alt: '' }) : null;
+}
+
 function modeLabel(data) {
 	switch (data.mode) {
 	case 'auto': return 'Автовыбор';
@@ -27,7 +42,15 @@ function modeLabel(data) {
 }
 
 function serverOptions(nodes) {
-	return nodes.map(node => [node.id, bridgeName(node)]);
+	const servers = [], bridges = [];
+	for (const node of nodes) {
+		const name = bridgeName(node);
+		const bridge = name.endsWith(' · мост');
+		(bridge ? bridges : servers).push([node.id, name, {
+			group: bridge ? 'Мосты' : 'Серверы из подписки', flag: flagUrl(name)
+		}]);
+	}
+	return [...servers, ...bridges];
 }
 
 function defaultTarget(data) {
@@ -38,7 +61,7 @@ function siteChoices(data, sharedAvailable) {
 	return [
 		...(sharedAvailable ? [[sharedRoute, 'Автовыбор']] : []),
 		...serverOptions(data.nodes),
-		...(data.proxies ?? []).map(proxy => [proxy.id, 'Прокси · ' + proxy.name + ' · ' + proxyTypeName[proxy.kind]])
+		...(data.proxies ?? []).map(proxy => [proxy.id, 'Прокси · ' + proxy.name + ' · ' + proxyTypeName[proxy.kind], { group: 'Личные прокси' }])
 	];
 }
 
@@ -61,5 +84,5 @@ function needsProtectionCheck(data) {
 
 return baseclass.extend({
 	sharedRoute, siteChoices, needsProtectionCheck, passwall, routeLabel, modeLabel,
-	sitesAndServicesLabel, bridgeName, assets, serverOptions, defaultTarget, proxyTypes, proxyTypeName
+	sitesAndServicesLabel, bridgeName, bridgeFlag, assets, serverOptions, defaultTarget, proxyTypes, proxyTypeName
 });

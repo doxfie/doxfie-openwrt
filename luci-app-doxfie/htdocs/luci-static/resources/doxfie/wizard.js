@@ -11,7 +11,7 @@ const { buttonControl, actionButton, actionRow, section, row, statusTransition, 
 const { wizardSubscription } = dxSubscription;
 const { supportCard } = dxSupport;
 const { sitesAndServicesLabel } = dxRouting;
-const { presetRows, draftRevision } = dxPresets;
+const { presetIntro, presetRows, draftRevision } = dxPresets;
 const { applyRoutes, fetchOverview } = dxApi;
 
 function setupScreen(data, ui) {
@@ -48,7 +48,7 @@ function setupScreen(data, ui) {
 		return [header, wizardClock(data.management.router_clock, ui),
 			E('div', { class: 'dx-wizard-services' }, [
 				section(sitesAndServicesLabel, [
-					E('p', { class: 'dx-row dx-help dx-wizard-intro' }, 'Выбери сервер для каждого сервиса. Автовыбор использует доступный сервер с наименьшей задержкой'),
+					presetIntro(true),
 					...presetRows(data, ui, true)
 				]),
 				E('div', { class: 'dx-inline-actions dx-wizard-next' }, [

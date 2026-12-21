@@ -6,23 +6,30 @@
 'require doxfie.presets as dxPresets';
 
 const {
-	row, section, emptyList, listIntro, linkRow, buttonControl, actionButton, editButton, editInput, editKeys, control, confirmDeleteList,
+	row, section, emptyList, listIntro, buttonControl, actionButton, editButton, editInput, editKeys, control, confirmDeleteList,
 	restartWarning, confirmDialog, confirmRestart
 } = dxComponents;
-const { routeLabel, modeLabel, passwall, sitesAndServicesLabel, siteChoices, defaultTarget } = dxRouting;
-const { presetRows, proxyOverrideWarning } = dxPresets;
+const { routeLabel, modeLabel, sitesAndServicesLabel, siteChoices, defaultTarget } = dxRouting;
+const { presetIntro, presetRows, proxyOverrideWarning } = dxPresets;
 
 function sites(data, ui) {
 	const shunt = data.shunt;
 	const summary = shunt ? row('Остальные сайты', routeLabel(shunt.fallback)) :
 		row('Маршрут для сайтов', modeLabel(data));
-	const sections = [section('Маршрутизация', [
-		summary, linkRow('Настроить правила в PassWall2', passwall + '/settings')
-	])];
-	if (shunt && data.management && shunt.shared) {
-		sections.push(section(sitesAndServicesLabel, presetRows(data, ui, false)));
-		sections.push(geoCheck(data, ui), ...listsSection(data, ui));
+	const sections = [];
+	const rules = shunt?.shared && data.management;
+	if (rules) {
+		sections.push(section(sitesAndServicesLabel, [
+			...(shunt.shared.auto_available ? [presetIntro()] : []),
+			...presetRows(data, ui, false)
+		]), ...listsSection(data, ui));
 	}
+	const routing = [summary];
+	if (shunt?.fallback?.kind === 'direct')
+		routing.push(E('p', { class: 'dx-note dx-help' }, 'Сайты без отдельных правил открываются без VPN'));
+	sections.push(section('Маршрутизация', routing));
+	if (rules)
+		sections.push(geoCheck(data, ui));
 	return sections;
 }
 

@@ -151,13 +151,43 @@ function labeled(label, input) {
 }
 
 function control(label, values, selected, onChange, disabled, id, placeholder) {
-	const options = values.map(([value, text]) => E('option', { value }, [text]));
+	const options = [];
+	let group;
+	for (const [value, text, meta] of values) {
+		const option = E('option', { value }, [text]);
+		if (meta?.flag) {
+			option.classList.add('dx-has-flag');
+			option.style.setProperty('--route-flag', 'url("' + meta.flag + '")');
+		}
+		if (meta?.group) {
+			if (group?.label !== meta.group) {
+				group = E('optgroup', { label: meta.group });
+				options.push(group);
+			}
+			group.append(option);
+		} else {
+			group = null;
+			options.push(option);
+		}
+	}
 	if (placeholder && !values.some(([value]) => value === selected))
 		options.unshift(E('option', { value: '', disabled: '' }, [placeholder]));
 	const select = E('select', { id, class: 'dx-route-select' }, options);
+	// In customizable selects, constrain the closed label without clipping the picker.
+	if (window.HTMLSelectedContentElement && select.querySelector('optgroup'))
+		select.prepend(buttonControl([E('selectedcontent')], null, false, 'dx-selected-label'));
 	select.value = selected;
 	select.disabled = !!disabled;
-	select.addEventListener('change', () => onChange(select.value));
+	const syncFlag = () => {
+		const flag = select.selectedOptions[0]?.style.getPropertyValue('--route-flag');
+		select.classList.toggle('dx-has-flag', !!flag);
+		select.style.setProperty('--route-flag', flag || '');
+	};
+	syncFlag();
+	select.addEventListener('change', () => {
+		syncFlag();
+		onChange(select.value);
+	});
 	return labeled(label, select);
 }
 
