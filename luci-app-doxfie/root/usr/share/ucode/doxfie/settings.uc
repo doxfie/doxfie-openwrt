@@ -644,10 +644,7 @@ function prepare_auto(ctx, active, plan) {
 	});
 }
 
-function list_change(ctx, active, data, allowed, shared_target) {
-	if (!active || active.protocol != '_shunt' || active.type != 'Xray' || active['.name'] != data.profile ||
-		data.revision != rules_revision() || length(ctx.changes(conf) ?? {}))
-		return { state: 'conflict' };
+function stage_list(ctx, active, data, allowed, shared_target, pending) {
 	let id = data.id;
 	const old = id ? ctx.get_all(conf, id) : null;
 	if (id && (!list_rule(old) || old.group != active.shunt_group))
@@ -715,7 +712,10 @@ function list_change(ctx, active, data, allowed, shared_target) {
 	}
 	if (length(values) && data.target == '@shared')
 		push(linked, id);
-	const collisions = overlaps(ctx, active, id, added);
+	// A batch must check overlaps against the final contents of all lists.
+	if (pending)
+		push(pending, { id, added });
+	const collisions = pending ? { warnings: [], partial: false } : overlaps(ctx, active, id, added);
 	// The catalog reads above can take several seconds on the router.
 	if (data.revision != rules_revision())
 		return { state: 'conflict' };
@@ -734,6 +734,13 @@ function list_change(ctx, active, data, allowed, shared_target) {
 	};
 	const saved = set_options(ctx, conf, data.profile, mappings) && sync_rule_fakedns(ctx, data.profile);
 	return { state: saved ? 'valid' : 'failed', id, warnings: collisions.warnings, warnings_partial: collisions.partial };
+}
+
+function list_change(ctx, active, data, allowed, shared_target) {
+	if (!active || active.protocol != '_shunt' || active.type != 'Xray' || active['.name'] != data.profile ||
+		data.revision != rules_revision() || length(ctx.changes(conf) ?? {}))
+		return { state: 'conflict' };
+	return stage_list(ctx, active, data, allowed, shared_target);
 }
 
 function dhcp_devices(ctx) {
@@ -1151,6 +1158,62 @@ function device_route(ctx, active, data, nodes, shared) {
 	return { state: 'valid' };
 }
 
+function valid_list(data) {
+	if (type(data) != 'object')
+		return false;
+	if (type(data.id) != 'string' || (data.id != '' && !match(data.id, /^dx_(custom|other|list_[a-z0-9_]{1,32})$/)) ||
+		type(data.remove) != 'bool' || (data.accept_overlap != null && type(data.accept_overlap) != 'bool') ||
+		(data.accept_restart != null && type(data.accept_restart) != 'bool') ||
+		type(data.name) != 'string' || length(data.name) > 160 ||
+		type(data.target) != 'string' || length(data.target) > 80 || type(data.strict) != 'bool' ||
+		type(data.entries) != 'array' || length(data.entries) > 500 ||
+		length(filter(data.entries, value => type(value) != 'string' || length(value) > 260)))
+		return false;
+	return true;
+}
+
+// Work on one clean cursor. Only the worker commits, after every change validates.
+function sites_change(ctx, data) {
+	const active = active_profile(ctx);
+	if (!active || active.protocol != '_shunt' || active.type != 'Xray' || active['.name'] != data.profile ||
+		!data.lists_revision || data.lists_revision != rules_revision() || length(ctx.changes(conf) ?? {}))
+		return { state: 'conflict' };
+	const targets = route_nodes(ctx);
+	const nodes = [...targets.nodes, ...targets.proxies];
+	if (data.presets != null) {
+		const rules = configured_routes(ctx, active, { presets: data.presets }, nodes, data.shared);
+		if (rules.state != 'valid')
+			return rules;
+	}
+	const seen = {}, pending = [], results = [], warnings = [];
+	for (let item in data.lists) {
+		if (!valid_list(item) || (item.id && seen[item.id]) || item.revision != data.lists_revision)
+			return { state: 'conflict' };
+		seen[item.id] = true;
+		const allowed = item.target == '@shared' ? !!data.shared.plan :
+			!!length(filter(nodes, node => node['.name'] == item.target));
+		const result = stage_list(ctx, active_profile(ctx), {
+			...item, profile: data.profile, auto: true
+		}, allowed, data.shared.plan?.id, pending);
+		if (result.state != 'valid')
+			return result;
+	}
+	const final_profile = active_profile(ctx);
+	for (let item in pending) {
+		const check = overlaps(ctx, final_profile, item.id, item.added);
+		if (length(check.warnings) || check.partial)
+			push(results, { id: item.id, warnings: check.warnings, warnings_partial: check.partial });
+		for (let warning in check.warnings)
+			if (length(warnings) < 4)
+				push(warnings, warning);
+	}
+	if (data.lists_revision != rules_revision() || length(cursor().changes(conf) ?? {}))
+		return { state: 'conflict' };
+	if (length(warnings) && !data.accept_overlap)
+		return { state: 'list_overlap', warnings };
+	return { state: 'valid', results };
+}
+
 function action(name, data, ctx, active, nodes, shared) {
 	if (type(data) != 'object')
 		return { state: 'invalid' };
@@ -1167,13 +1230,7 @@ function action(name, data, ctx, active, nodes, shared) {
 		const revision = rules_revision();
 		if (!active || active['.name'] != data.profile || !shared || !revision || data.revision != revision)
 			return { state: 'conflict' };
-		if (type(data.id) != 'string' || (data.id != '' && !match(data.id, /^dx_(custom|other|list_[a-z0-9_]{1,32})$/)) ||
-			type(data.remove) != 'bool' || (data.accept_overlap != null && type(data.accept_overlap) != 'bool') ||
-			(data.accept_restart != null && type(data.accept_restart) != 'bool') ||
-			type(data.name) != 'string' || length(data.name) > 160 ||
-			type(data.target) != 'string' || length(data.target) > 80 || type(data.strict) != 'bool' ||
-			type(data.entries) != 'array' || length(data.entries) > 500 ||
-			length(filter(data.entries, value => type(value) != 'string' || length(value) > 260)))
+		if (!valid_list(data))
 			return { state: 'invalid' };
 		const allowed = data.target == '@shared' ? !!shared.plan :
 			!!length(filter(nodes, node => node['.name'] == data.target));
@@ -1235,6 +1292,16 @@ function action(name, data, ctx, active, nodes, shared) {
 		result = { state: ctx.set(conf, '@global[0]', 'enabled', data.enabled ? '1' : '0') ? 'valid' : 'failed' };
 	} else if (active.protocol != '_shunt' || active.type != 'Xray' || !shared || data.revision != shared.revision) {
 		return { state: 'conflict' };
+	} else if (name == 'sites_save') {
+		if (data.profile != active['.name'] || !data.lists_revision || data.lists_revision != rules_revision())
+			return { state: 'conflict' };
+		if (type(data.lists) != 'array' || !length(data.lists) ||
+			length(filter(data.lists, item => !valid_list(item))) ||
+			(data.presets != null && type(data.presets) != 'array'))
+			return { state: 'invalid' };
+		return launch(name, { profile: data.profile, shared, presets: data.presets,
+			lists: data.lists, lists_revision: data.lists_revision,
+			accept_overlap: data.accept_overlap === true, accept_restart: data.accept_restart === true });
 	} else if (name == 'rules') {
 		result = configured_routes(ctx, active, data, nodes, shared);
 	} else if (name == 'device') {
@@ -1277,7 +1344,7 @@ export { hostname, catalog, presets, state, finish, route_apply_file, route_appl
 export { is_personal_proxy, proxy_public, proxy_host, proxy_kind, proxy_sni, proxy_node, proxy_references,
 	valid_proxy_auth, proxy_draft, save_proxy, delete_proxy, configure_xray };
 
-export { list_rule, list_change, rule_entries, reconcile_catalog, fakedns_options, sync_rule_fakedns, sync_profile_fakedns };
+export { list_rule, list_change, sites_change, rule_entries, reconcile_catalog, fakedns_options, sync_rule_fakedns, sync_profile_fakedns };
 export { device_route, dhcp_devices, auto_plan, prepare_auto, auto_used_elsewhere };
 export { active_profile, route_nodes, is_server, auto_group, auto_peer, renewed_server, service_checks };
 export { supports_strict_shared, passwall_snapshot, restore_passwall, commit_apply };

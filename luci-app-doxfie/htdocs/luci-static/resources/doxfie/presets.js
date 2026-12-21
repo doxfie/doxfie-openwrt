@@ -172,6 +172,16 @@ function bindPresets(ui) {
 			ui.wizardDraftRevision = draftRevision(ui.data);
 		ui.configDraft ??= ui.configuration(wizard);
 		edit(ui.configDraft);
+		if (!wizard) {
+			const baseline = ui.configuration(false);
+			if (ui.configDraft.presets.every((item, i) => {
+				const saved = baseline.presets[i];
+				return item.id === saved?.id && item.enabled === saved.enabled &&
+					(!item.enabled || (item.strict === saved.strict && item.target === saved.target));
+			}))
+				ui.configDraft = null;
+			ui.setError('rules');
+		}
 		if (ui.invalidPresets?.size) {
 			ui.invalidPresets = null;
 			ui.setError('rules');

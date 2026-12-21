@@ -125,6 +125,32 @@ function preset(pid, target, strict, want, stored) {
 }
 const first = cursor(), start = settings.active_profile(first), pool = settings.route_nodes(first).nodes;
 const wizardPlan = settings.auto_plan(first, start, pool);
+// A mixed Sites save validates against one snapshot and never commits a partial draft.
+const batchList = { ...listdata, remove: false };
+const batchNew = { ...batchList, id: '', name: 'New', strict: false, target: '@shared', entries: ['domain:new.example.net'] };
+const batchData = {
+	profile: 'profile', lists_revision: listdata.revision,
+	presets: preset_entries('telegram', 'srv', false),
+	shared: { linked: [], plan: wizardPlan, auto_id: wizardPlan.id },
+	lists: [batchList, batchNew]
+};
+const batchCtx = cursor();
+const batchResult = settings.sites_change(batchCtx, batchData);
+expect(batchResult.state == 'valid' && batchCtx.get(conf, 'profile', 'dx_telegram') == 'srv' &&
+	batchCtx.get(conf, listid, 'remarks') == 'Changed' && batchCtx.get(conf, 'profile', 'dx_list_2') == wizardPlan.id,
+	'mixed sites batch ' + batchResult.state);
+expect(list_save(batchData, true).state == 'list_restart_confirmation' &&
+	original == readfile('/etc/config/passwall2'), 'one restart confirmation, no early commit');
+expect(list_save({ ...batchData, lists: [batchList, { ...batchNew, name: '' }] }, true).state == 'invalid' &&
+	original == readfile('/etc/config/passwall2'), 'invalid later list cancels all edits');
+expect(settings.sites_change(cursor(), { ...batchData, lists_revision: 'stale' }).state == 'conflict', 'batch stale revision');
+expect(settings.sites_change(cursor(), { ...batchData, lists: [batchList, batchList] }).state == 'conflict', 'batch duplicate id');
+const duplicateBatch = { ...batchData, presets: null, lists: [batchNew, { ...batchNew, name: 'Other' }] };
+expect(settings.sites_change(cursor(), duplicateBatch).state == 'list_overlap', 'batch detects overlap between new lists');
+expect(settings.sites_change(cursor(), { ...duplicateBatch, accept_overlap: true }).state == 'valid', 'batch accepts confirmed overlaps');
+const deleted = cursor();
+expect(settings.sites_change(deleted, { ...batchData, lists: [{ ...batchList, remove: true }] }).state == 'valid' &&
+	!deleted.get(conf, listid), 'batch stages deletion');
 const wizardResult = settings.configured_routes(first, start,
 	{wizard: true, presets: preset_entries('claude', '@shared', true)}, pool,
 	{linked: [], plan: wizardPlan, auto_id: wizardPlan.id});
@@ -183,6 +209,13 @@ expect(list_save(listdata).state == 'list_restart_confirmation', 'restart confir
 expect(list_save({...listdata, accept_restart: true}).state == 'list_restored' &&
 	original == readfile('/etc/config/passwall2'), 'list rollback');
 c = cursor();
+unlink('/tmp/restarted');
+const failedBatch = list_save({ ...batchData, accept_restart: true }, true);
+expect(failedBatch.state == 'failed' && original == readfile('/etc/config/passwall2'), 'batch rollback on failed restart');
+expect(list_save({ ...batchData, accept_restart: true }, true).state == 'done' &&
+	cursor().get(conf, listid, 'remarks') == 'Changed' && cursor().get(conf, 'profile', 'dx_telegram') == 'srv',
+	'batch persists lists and routes');
+expect(settings.restore_passwall(original), 'restore after batch');
 let entries = preset_entries('claude', 'proxy1', true);
 let nodes = settings.route_nodes(c);
 expect(settings.configured_routes(c, settings.active_profile(c), {presets: entries},

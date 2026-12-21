@@ -67,8 +67,8 @@ return view.extend({
 			draw: () => draw()
 		};
 		const retry = actionButton('Повторить');
-		const applyButton = actionButton('Применить', null, false, { variant: 'primary' });
-		const discardButton = actionButton('Отменить');
+		const applyButton = actionButton('Сохранить', null, false, { variant: 'primary' });
+		const discardButton = actionButton('Отмена');
 		const applyNote = E('div', { class: 'dx-route-note', role: 'status' });
 		const dismissApply = actionButton('Закрыть', () => {
 			ui.setError('rules');
@@ -97,18 +97,26 @@ return view.extend({
 					focusAction(key);
 				})
 			]));
-		const hasDrafts = () => !!ui.configDraft;
+		const hasDrafts = () => !!ui.configDraft || ui.listDrafts.size > 0;
 		const drawBar = () => {
+			const hint = panel.querySelector('.dx-geo-saved');
+			if (hint)
+				hint.hidden = !hasDrafts();
 			const error = errors.get('rules');
 			const saving = ui.pending('rules');
-			bar.hidden = !!data?.management?.setup || (!hasDrafts() && !saving && !error);
+			bar.hidden = activeTab !== 'sites' || !!data?.management?.setup || (!hasDrafts() && !saving && !error);
 			applyNote.textContent = error || 'Есть несохраненные изменения';
-			applyButton.textContent = saving ? 'Применяем…' : 'Применить';
+			applyNote.classList.toggle('dx-route-error', !!error);
+			applyButton.textContent = saving ? 'Сохраняем…' : 'Сохранить';
 			applyButton.hidden = !hasDrafts() && !saving;
 			discardButton.hidden = !hasDrafts();
 			dismissApply.hidden = !error;
 			applyButton.disabled = saving || ui.busy;
 			discardButton.disabled = saving || ui.busy;
+		};
+		ui.updateSitesBar = () => {
+			ui.setError('rules');
+			drawBar();
 		};
 		let closingPicker;
 		let pickerDeadline = 0;
@@ -208,13 +216,13 @@ return view.extend({
 			offerUpdate();
 		};
 		discardButton.addEventListener('click', () => {
-			ui.configDraft = null;
+			ui.discardSites();
 			ui.setError('rules');
 			draw();
 		});
 		applyButton.addEventListener('click', () => {
 			if (!ui.busy && hasDrafts())
-				ui.applyConfiguration(false);
+				ui.saveSites();
 		});
 		retry.addEventListener('click', async () => {
 			retry.disabled = true;
@@ -260,9 +268,13 @@ return view.extend({
 			}
 			if (reply.dns)
 				ui.dns = reply.dns;
-			if (reply.geo)
-				ui.geoResult = reply.geo;
-			if (reply.state === 'done' && ['rules', 'vpn', 'subscription_refresh', 'restore', 'reset'].includes(action))
+			const resizeGeo = action === 'geo_lookup' && dxComponents.heightMotion(panel.querySelector('.dx-geo-result'));
+			if (action === 'geo_lookup') {
+				ui.geoExpanded = false;
+				ui.geoResult = reply.geo ?? null;
+			}
+			if (reply.state === 'done' && ((['rules', 'sites_save'].includes(action) && ui.geoResult?.route) ||
+				['vpn', 'subscription_refresh', 'restore', 'reset'].includes(action)))
 				ui.geoResult = null;
 			let updated = refresh && await fetchOverview();
 			if (key === 'vpn' && reply.state === 'done') {
@@ -305,6 +317,8 @@ return view.extend({
 				ui.setError(key, reply.message || message);
 			}
 			draw();
+			if (resizeGeo)
+				resizeGeo(panel.querySelector('.dx-geo-result'));
 			return reply;
 		};
 

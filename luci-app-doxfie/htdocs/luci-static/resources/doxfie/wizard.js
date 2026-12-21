@@ -196,6 +196,7 @@ function bindWizard(ui) {
 			}
 			ui.draw();
 		}
+		return reply;
 	};
 
 	if (ui.data?.management?.setup) {

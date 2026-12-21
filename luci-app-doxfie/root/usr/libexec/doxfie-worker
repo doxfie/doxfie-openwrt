@@ -562,12 +562,13 @@ function sync_presets() {
 	return next.version > (curated?.version ?? 0) ? apply_catalog(next, true) : { state: 'done' };
 }
 
-function list_save(data) {
+function list_save(data, batch) {
 	const ctx = cursor();
 	const previous = settings.passwall_snapshot();
 	if (!previous)
 		return { state: 'failed' };
-	const result = settings.list_change(ctx, settings.active_profile(ctx), data, data.allowed, data.shared_target);
+	const result = batch ? settings.sites_change(ctx, data) :
+		settings.list_change(ctx, settings.active_profile(ctx), data, data.allowed, data.shared_target);
 	if (result.state != 'valid')
 		return result;
 	if (!length(ctx.changes(conf) ?? {}))
@@ -577,8 +578,15 @@ function list_save(data) {
 		return { state: 'list_restart_confirmation' };
 	if (!ctx.commit(conf))
 		return { state: 'failed' };
-	if (needs_restart && !restart()) {
-		const restored = settings.restore_passwall(previous) && restart();
+	const rules = batch && data.presets != null;
+	const protected_ok = !rules || protection(cursor());
+	if (!protected_ok || (needs_restart && !restart())) {
+		const restored = settings.restore_passwall(previous) && (!rules || protection(cursor())) &&
+			(!needs_restart || restart());
+		if (batch)
+			return { state: 'failed', message: restored ?
+				'Изменения не применены. Предыдущие настройки восстановлены' :
+				'Не удалось восстановить настройки VPN. Проверь PassWall2' };
 		return { state: restored ? 'list_restored' : 'restart_failed' };
 	}
 	return { ...result, state: 'done' };
@@ -664,8 +672,8 @@ function geo_lookup(data) {
 function perform(action, data) {
 	if (action == 'geo_lookup')
 		return geo_lookup(data);
-	if (action == 'list_save')
-		return list_save(data);
+	if (action == 'list_save' || action == 'sites_save')
+		return list_save(data, action == 'sites_save');
 	if (action == 'proxy_test' || action == 'proxy_preview')
 		return test_proxy(data);
 	if (action == 'proxy_delete')
