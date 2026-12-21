@@ -373,7 +373,14 @@ body:has(> .dx-modal) { overflow: hidden; }
 		}
 		.dx .dx-route-select option.dx-has-flag::before {
 			content: '';
-			background: var(--route-flag) center / cover;
+			background: var(--route-icon) center / cover;
+		}
+		.dx .dx-route-select option.dx-has-icon::before {
+			color-scheme: light dark;
+			content: '';
+			flex: 0 0 22px;
+			height: 18px;
+			background: var(--route-icon) center / contain no-repeat;
 		}
 		.dx .dx-route-select option {
 			color: var(--text);
@@ -875,15 +882,20 @@ body:has(> .dx-modal) { overflow: hidden; }
 	.dx-list-tag { padding-inline-start: 5px; font-size: 12px; }
 }
 @media (forced-colors: none) {
-	.dx .dx-route-select.dx-has-flag {
-		background-image: var(--select-arrow), var(--route-flag);
-		background-size: 12px 12px, 22px 15px;
+	.dx .dx-route-select.dx-has-icon {
+		color-scheme: light dark;
+		--icon-size: 22px 18px;
+	}
+	.dx .dx-route-select:is(.dx-has-flag, .dx-has-icon) {
+		background-image: var(--select-arrow), var(--route-icon);
+		background-size: 12px 12px, var(--icon-size, 22px 15px);
 		background-position: right 10px center, left 9px center;
 		padding-inline-start: 39px;
 	}
 	@media (max-width: 560px) {
-		.dx .dx-route-select.dx-has-flag {
-			background-size: 12px 12px, 18px 12px;
+		.dx .dx-route-select.dx-has-icon { --icon-size: 18px 18px; }
+		.dx .dx-route-select:is(.dx-has-flag, .dx-has-icon) {
+			background-size: 12px 12px, var(--icon-size, 18px 12px);
 			background-position: right 6px center, left 6px center;
 			padding-inline-start: 30px;
 		}

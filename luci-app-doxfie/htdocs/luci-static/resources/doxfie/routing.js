@@ -59,7 +59,7 @@ function defaultTarget(data) {
 
 function siteChoices(data, sharedAvailable) {
 	return [
-		...(sharedAvailable ? [[sharedRoute, 'Автовыбор']] : []),
+		...(sharedAvailable ? [[sharedRoute, 'Автовыбор', { icon: assets + '/gauge.svg' }]] : []),
 		...serverOptions(data.nodes),
 		...(data.proxies ?? []).map(proxy => [proxy.id, 'Прокси · ' + proxy.name + ' · ' + proxyTypeName[proxy.kind], { group: 'Личные прокси' }])
 	];

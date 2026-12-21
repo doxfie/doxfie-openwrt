@@ -155,9 +155,10 @@ function control(label, values, selected, onChange, disabled, id, placeholder) {
 	let group;
 	for (const [value, text, meta] of values) {
 		const option = E('option', { value }, [text]);
-		if (meta?.flag) {
-			option.classList.add('dx-has-flag');
-			option.style.setProperty('--route-flag', 'url("' + meta.flag + '")');
+		const icon = meta?.flag || meta?.icon;
+		if (icon) {
+			option.classList.add(meta.flag ? 'dx-has-flag' : 'dx-has-icon');
+			option.style.setProperty('--route-icon', 'url("' + icon + '")');
 		}
 		if (meta?.group) {
 			if (group?.label !== meta.group) {
@@ -180,14 +181,15 @@ function control(label, values, selected, onChange, disabled, id, placeholder) {
 		select.prepend(buttonControl([E('selectedcontent')], null, false, 'dx-selected-label'));
 	select.value = selected;
 	select.disabled = !!disabled;
-	const syncFlag = () => {
-		const flag = select.selectedOptions[0]?.style.getPropertyValue('--route-flag');
-		select.classList.toggle('dx-has-flag', !!flag);
-		select.style.setProperty('--route-flag', flag || '');
+	const syncIcon = () => {
+		const option = select.selectedOptions[0];
+		for (const type of ['dx-has-flag', 'dx-has-icon'])
+			select.classList.toggle(type, !!option?.classList.contains(type));
+		select.style.setProperty('--route-icon', option?.style.getPropertyValue('--route-icon') || '');
 	};
-	syncFlag();
+	syncIcon();
 	select.addEventListener('change', () => {
-		syncFlag();
+		syncIcon();
 		onChange(select.value);
 	});
 	return labeled(label, select);
