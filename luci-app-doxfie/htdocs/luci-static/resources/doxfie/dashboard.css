@@ -355,11 +355,21 @@ body:has(> .dx-modal) { overflow: hidden; }
 			box-shadow: var(--shadow);
 		}
 		.dx .dx-route-select optgroup {
-			padding: 6px 0 0;
-			margin-top: 4px;
-			border-top: 1px solid var(--line);
+			margin-top: 6px;
+			padding: 0;
+		}
+		.dx .dx-route-select optgroup > legend {
+			box-sizing: border-box;
+			width: 100%;
+			margin: 0 0 4px;
+			padding: 6px 8px;
+			border: 0;
+			border-radius: 5px;
+			background: var(--btn);
 			color: var(--muted);
-			font-size: 13px;
+			font: 600 11px/16px var(--panel-font);
+			letter-spacing: .06em;
+			text-transform: uppercase;
 		}
 		.dx .dx-route-select option.dx-has-flag::before {
 			content: '';

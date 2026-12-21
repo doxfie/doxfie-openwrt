@@ -162,6 +162,8 @@ function control(label, values, selected, onChange, disabled, id, placeholder) {
 		if (meta?.group) {
 			if (group?.label !== meta.group) {
 				group = E('optgroup', { label: meta.group });
+				if (window.HTMLSelectedContentElement)
+					group.append(E('legend', {}, meta.group));
 				options.push(group);
 			}
 			group.append(option);

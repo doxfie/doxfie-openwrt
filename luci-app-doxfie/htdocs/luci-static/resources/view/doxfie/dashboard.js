@@ -332,7 +332,8 @@ return view.extend({
 					draw();
 				}
 			});
-		const version = initial?.management?.versions?.doxfie;
+		// Follow LuCI's JS cache key even when the package version stays unchanged.
+		const version = L.env?.resource_version || initial?.management?.versions?.doxfie;
 		const stylesheet = `${assets}/dashboard.css${version ? `?v=${encodeURIComponent(version)}` : ''}`;
 		return E('div', { class: 'dx' }, [
 			E('link', { rel: 'stylesheet', href: stylesheet, load: () => {
