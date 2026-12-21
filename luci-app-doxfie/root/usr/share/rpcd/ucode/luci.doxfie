@@ -192,21 +192,12 @@ function apply_routes(request) {
 	if (configure_auto && settings.auto_used_elsewhere(ctx, profile, shared.auto_id, linked, validated))
 		return { state: 'shared_conflict' };
 	const enabled = ctx.get(config_name, '@global[0]', 'enabled') == '1';
-	if (shared_target) {
-		let devices_ok = true;
+	// Device routes are independent. Only reload devices using this exact balancer.
+	if (configure_auto)
 		ctx.foreach(config_name, 'acl_rule', acl => {
-			if (acl.doxfie_owner != '1' || acl.enabled != '1' || acl.mode != '1')
-				return;
-			if (acl.node != shared_target) {
-				devices_ok = ctx.set(config_name, acl['.name'], 'node', shared_target) && devices_ok;
+			if (acl.enabled == '1' && acl.mode == '1' && acl.node == shared_target)
 				device_restart = true;
-			} else if (configure_auto) {
-				device_restart = true;
-			}
 		});
-		if (!devices_ok)
-			return { state: 'failed' };
-	}
 	let restart = device_restart || length(validated) || (configure_auto && length(linked_ids));
 	if (enabled && restart && !apply_prefs && !access('/etc/init.d/passwall2'))
 		return { state: 'failed' };

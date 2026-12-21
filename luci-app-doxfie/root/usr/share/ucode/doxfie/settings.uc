@@ -737,6 +737,7 @@ function list_change(ctx, active, data, allowed, shared_target) {
 }
 
 function dhcp_devices(ctx) {
+	const auto_id = 'doxfie_auto_' + ctx.get(conf, '@global[0]', 'node');
 	const leasefile = ctx.get('dhcp', '@dnsmasq[0]', 'leasefile') || '/tmp/dhcp.leases';
 	const list = {};
 	for (let line in split(readfile(leasefile, 65536) ?? '', '\n')) {
@@ -746,13 +747,14 @@ function dhcp_devices(ctx) {
 		const mac = lc(fields[1]);
 		if (!match(mac, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/))
 			continue;
-		list[mac] = { mac, ip: fields[2], name: fields[3] == '*' ? fields[2] : fields[3], mode: 'normal' };
+		list[mac] = { mac, ip: fields[2], name: fields[3] == '*' ? fields[2] : fields[3], target: '@normal' };
 	}
 	ctx.foreach(conf, 'acl_rule', rule => {
 		const mac = rule.doxfie_mac;
 		if (rule.doxfie_owner == '1' && mac) {
 			list[mac] ??= { mac, name: mac, ip: '' };
-			list[mac].mode = rule.mode == '0' ? 'direct' : 'vpn';
+			list[mac].target = rule.mode == '0' ? '@direct' :
+				rule.node == auto_id ? '@shared' : (rule.node ?? '');
 		}
 	});
 	return values(list);
@@ -1112,28 +1114,37 @@ function configured_routes(ctx, shunt, data, nodes, shared) {
 	return { state: 'valid' };
 }
 
-function device_route(ctx, data, nodes, shared) {
+function device_route(ctx, active, data, nodes, shared) {
 	const mac = data.mac;
 	if (type(mac) != 'string' || !match(mac, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/) ||
-		index(['normal', 'direct', 'vpn'], data.mode) < 0)
+		type(data.target) != 'string' || !length(data.target) || length(data.target) > 80)
 		return { state: 'invalid' };
 	const entry = filter(dhcp_devices(ctx), device => device.mac == mac)[0];
-	if (!entry || data.expected != entry.mode)
+	if (!entry || data.expected !== entry.target || data.profile != active['.name'])
 		return { state: 'conflict' };
 	const id = 'dx_mac_' + replace(mac, /:/g, '');
 	const old = ctx.get_all(conf, id);
-	if (old && old.doxfie_owner != '1')
+	if (old && (old['.type'] != 'acl_rule' || old.doxfie_owner != '1' || old.doxfie_mac != mac))
 		return { state: 'conflict' };
-	if (data.mode == 'normal')
+	if (data.target == '@normal')
 		return { state: !old || ctx.delete(conf, id) ? 'valid' : 'failed' };
-	// Keep the target of an existing manually configured device profile.
-	const target = shared.stored_target;
-	if (data.mode == 'vpn' && !target)
-		return { state: 'choose_shared' };
+
+	let target = null;
+	if (data.target == '@shared') {
+		if (!shared.plan)
+			return { state: 'choose_shared' };
+		if (!prepare_auto(ctx, active, shared.plan))
+			return { state: 'shared_conflict' };
+		target = shared.plan.id;
+	} else if (data.target != '@direct') {
+		if (!length(filter(nodes, node => node['.name'] == data.target)))
+			return { state: 'conflict' };
+		target = data.target;
+	}
 	if ((!old && !ctx.set(conf, id, 'acl_rule')) ||
 		!set_options(ctx, conf, id, {
 			enabled: '1', remarks: 'Doxfie ' + mac, sources: [mac],
-			mode: data.mode == 'direct' ? '0' : '1', node: data.mode == 'vpn' ? target : null,
+			mode: target ? '1' : '0', node: target,
 			doxfie_owner: '1', doxfie_mac: mac
 		}) || !ctx.set(conf, '@global[0]', 'acl_enable', '1'))
 		return { state: 'failed' };
@@ -1227,7 +1238,7 @@ function action(name, data, ctx, active, nodes, shared) {
 	} else if (name == 'rules') {
 		result = configured_routes(ctx, active, data, nodes, shared);
 	} else if (name == 'device') {
-		result = device_route(ctx, data, nodes, shared);
+		result = device_route(ctx, active, data, nodes, shared);
 	} else {
 		return { state: 'invalid' };
 	}
@@ -1267,6 +1278,6 @@ export { is_personal_proxy, proxy_public, proxy_host, proxy_kind, proxy_sni, pro
 	valid_proxy_auth, proxy_draft, save_proxy, delete_proxy, configure_xray };
 
 export { list_rule, list_change, rule_entries, reconcile_catalog, fakedns_options, sync_rule_fakedns, sync_profile_fakedns };
-export { auto_plan, prepare_auto, auto_used_elsewhere };
+export { device_route, dhcp_devices, auto_plan, prepare_auto, auto_used_elsewhere };
 export { active_profile, route_nodes, is_server, auto_group, auto_peer, renewed_server, service_checks };
 export { supports_strict_shared, passwall_snapshot, restore_passwall, commit_apply };

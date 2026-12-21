@@ -2,9 +2,11 @@
 'require baseclass';
 'require doxfie.components as dxComponents';
 'require doxfie.routing as dxRouting';
+'require doxfie.presets as dxPresets';
 
 const { section, row, linkRow, confirmRestart, control } = dxComponents;
-const { passwall } = dxRouting;
+const { passwall, siteChoices } = dxRouting;
+const { proxyOverrideWarning } = dxPresets;
 
 function dnsTab(data, ui) {
 	const dns = data.management.dns;
@@ -27,24 +29,30 @@ function dnsTab(data, ui) {
 }
 
 function devicesTab(data, ui) {
+	const shared = data.shunt?.shared;
+	const choices = [
+		['@normal', 'По правилам сайтов'], ['@direct', 'Все напрямую'],
+		...siteChoices(data, shared?.auto_available)
+	];
 	const rows = data.management.devices.flatMap(device => {
 		const key = 'device:' + device.mac;
-		const onChange = async mode => {
-			if (mode !== device.mode && (!data.enabled || await confirmRestart('Изменить маршрут устройства?', 'Изменить'))) {
-				ui.run('device', {
-					mac: device.mac, expected: device.mode, mode,
-					profile: data.shunt?.id, revision: data.shunt?.shared?.revision
-				}, 'Маршрут устройства сохранен', { key });
-			} else {
-				ui.draw();
-			}
+		const onChange = async target => {
+			if (target === device.target || (data.enabled && !await confirmRestart('Изменить маршрут устройства?', 'Изменить')))
+				return ui.draw();
+			ui.run('device', {
+				mac: device.mac, expected: device.target, target,
+				profile: data.shunt.id, revision: shared.revision
+			}, 'Маршрут устройства сохранен', { key });
 		};
-		const label = device.name + (device.ip ? ' · ' + device.ip : '') + ' · ' + device.mac;
+		const [label, select] = control(device.name, choices, device.target, onChange,
+			ui.busy || !shared || !L.hasViewPermission(), 'dx-dev-' + device.mac.replace(/:/g, ''), 'Сервер недоступен');
+		const info = [device.ip, device.mac].filter(value => value && value !== device.name);
+		if (ui.pending(key))
+			info.push('Сохраняем…');
+		label.append(E('span', { class: 'dx-help' }, info.join(' · ')));
 		return [
-			E('div', { class: 'dx-row', 'aria-busy': String(ui.pending(key)) }, control(
-				label + (ui.pending(key) ? ' · Сохраняем…' : ''), [
-					['normal', 'Как настроено'], ['direct', 'Все напрямую'], ['vpn', 'Все через VPN']
-				], device.mode, onChange, ui.busy || !data.shunt?.shared || !L.hasViewPermission(), 'dx-dev-' + device.mac.replace(/:/g, ''))),
+			E('div', { class: 'dx-row dx-device-row', 'aria-busy': String(ui.pending(key)) }, [label, select]),
+			...proxyOverrideWarning(data, device.target, ui),
 			...ui.errors(key)
 		];
 	});

@@ -41,7 +41,7 @@ function servers(ui, pingButton, results, checking) {
 
 const countries = {
 	'Финляндия': 'FI', 'Германия': 'DE', 'Польша': 'PL',
-	'Нидерланды': 'NL', 'Австрия': 'AT', 'США': 'US'
+	'Нидерланды': 'NL', 'Австрия': 'AT', 'США': 'US', 'Казахстан': 'KZ'
 };
 
 function bridgeFlag(node) {
