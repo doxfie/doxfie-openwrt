@@ -94,7 +94,7 @@ function listCard(data, ui, list) {
 	const key = list.id || 'new';
 	const action = 'list:' + key;
 	const draft = ui.listDrafts.get(key);
-	const current = draft ?? list;
+	let current = draft ?? list;
 	const view = ui.listView.get(key) ?? { search: '', input: '', open: false };
 	ui.listView.set(key, view);
 	const disabled = ui.busy || !L.hasViewPermission();
@@ -107,7 +107,7 @@ function listCard(data, ui, list) {
 		choices.push([current.target, 'Сервер недоступен']);
 	const count = E('span', { class: 'dx-help dx-list-count' });
 	const card = E('div', { class: 'dx-card dx-list-card', id: 'dx-list-' + key });
-	const edit = (change, redraw = true) => {
+	const edit = change => {
 		const next = ui.listDrafts.get(key) ?? {
 			...current, entries: [...current.entries], revision: data.management.lists_revision
 		};
@@ -117,16 +117,7 @@ function listCard(data, ui, list) {
 			ui.listDrafts.delete(key);
 		else
 			ui.listDrafts.set(key, next);
-		if (redraw) {
-			const resize = heightMotion(card);
-			const scroll = entries.scrollTop;
-			ui.draw();
-			const updated = document.getElementById(card.id);
-			if (updated && updated !== card) {
-				resize?.(updated);
-				updated.querySelector('.dx-list-entries').scrollTop = scroll;
-			}
-		}
+		current = ui.listDrafts.get(key) ?? list;
 	};
 	const field = E('div', { class: 'dx-sub-field dx-list-name' });
 	const titleId = 'dx-list-name-' + key;
@@ -146,7 +137,7 @@ function listCard(data, ui, list) {
 		});
 		title.disabled = disabled;
 		title.addEventListener('input', () => {
-			edit(next => { next.name = title.value; }, false);
+			edit(next => { next.name = title.value; });
 			syncTools();
 		});
 		title.addEventListener('blur', showName, { once: true });
@@ -155,7 +146,7 @@ function listCard(data, ui, list) {
 			pencil.focus({ preventScroll: true });
 		};
 		editKeys(title, title, finish, () => {
-			edit(next => { next.name = previous; }, false);
+			edit(next => { next.name = previous; });
 			syncTools();
 			finish();
 		});
@@ -207,10 +198,10 @@ function listCard(data, ui, list) {
 			input.select();
 			return;
 		}
-		view.input = '';
-		view.search = '';
-		edit(next => { next.entries = [...unique]; });
-		document.getElementById(input.id)?.focus({ preventScroll: true });
+		view.input = input.value = '';
+		view.search = search.value = '';
+		updateEntries([...unique]);
+		input.focus({ preventScroll: true });
 	};
 	input.addEventListener('keydown', event => {
 		if (event.key === 'Enter' && !event.isComposing) {
@@ -220,19 +211,37 @@ function listCard(data, ui, list) {
 	});
 	const search = E('input', { class: 'dx-input', type: 'search', placeholder: 'Поиск',
 		'aria-label': 'Поиск по списку', value: view.search });
+	const searchRow = E('div', { class: 'dx-row dx-list-search' }, [search]);
 	const entries = E('div', { class: 'dx-list-entries' });
+	const addButton = actionButton('Добавить', add, disabled);
+	addButton.addEventListener('mousedown', event => {
+		if (event.button === 0 && document.activeElement === input)
+			event.preventDefault();
+	});
+	// Keep the input mounted and focused while editing the draft.
+	const updateEntries = values => {
+		const resize = heightMotion(card);
+		const scroll = entries.scrollTop;
+		edit(next => { next.entries = values; });
+		feedback.textContent = view.feedback;
+		drawEntries();
+		entries.scrollTop = scroll;
+		syncTools(false);
+		resize?.(card);
+	};
 	const updateCount = found => {
 		const total = current.entries.length;
 		count.textContent = found == null ? entryCount(total) : 'Найдено ' + found + ' из ' + total;
 	};
 	const drawEntries = () => {
+		searchRow.hidden = current.entries.length <= 10 && !view.search;
 		const query = view.search.trim().toLowerCase();
 		const filtered = current.entries.filter(entry => entry.toLowerCase().includes(query));
 		updateCount(query ? filtered.length : null);
 		dom.content(entries, filtered.length ? filtered.map(entry => listTag(entry,
 			() => {
 				view.feedback = '';
-				edit(next => { next.entries = next.entries.filter(value => value !== entry); });
+				updateEntries(current.entries.filter(value => value !== entry));
 			}, disabled)) :
 			[emptyList(query ? 'Совпадений нет' : 'В списке пока нет записей', { inline: true })]);
 	};
@@ -240,7 +249,17 @@ function listCard(data, ui, list) {
 	if (view.open)
 		drawEntries();
 	const [, target] = control('Сервер', choices, current.target,
-		value => edit(next => { next.target = value; }), disabled, 'dx-list-target-' + key, 'Выбрать сервер');
+		value => {
+			const resize = heightMotion(card);
+			const scroll = entries.scrollTop;
+			edit(next => { next.target = value; });
+			ui.draw();
+			const updated = document.getElementById(card.id);
+			if (updated && updated !== card) {
+				resize?.(updated);
+				updated.querySelector('.dx-list-entries').scrollTop = scroll;
+			}
+		}, disabled, 'dx-list-target-' + key, 'Выбрать сервер');
 	const save = (remove, acceptRestart = false) => {
 		const next = ui.listDrafts.get(key) ?? current;
 		return ui.saveList({ ...next, id: list.id, name: next.name.trim(), remove, accept_restart: acceptRestart,
@@ -276,10 +295,10 @@ function listCard(data, ui, list) {
 	const tools = E('div', { class: 'dx-row dx-list-tools dx-list-actions' }, [
 		...(remove ? [remove] : []), actions
 	]);
-	const syncTools = () => {
+	const syncTools = (animateHeight = true) => {
 		const dirty = ui.listDrafts.has(key);
 		const changed = view.dirty !== undefined && view.dirty !== dirty;
-		const resize = changed && card.isConnected && heightMotion(card);
+		const resize = animateHeight && changed && card.isConnected && heightMotion(card);
 		view.dirty = dirty;
 		actions.hidden = !dirty;
 		if (remove)
@@ -295,9 +314,9 @@ function listCard(data, ui, list) {
 		}
 	};
 	const content = E('div', { class: 'dx-list-content' }, [
-		...(current.entries.length > 10 || view.search ? [E('div', { class: 'dx-row dx-list-search' }, [search])] : []),
+		searchRow,
 		entries,
-		E('div', { class: 'dx-row dx-search-tools dx-list-add' }, [input, actionButton('Добавить', add, disabled)]),
+		E('div', { class: 'dx-row dx-search-tools dx-list-add' }, [input, addButton]),
 		feedback,
 		...(current.strict ? [E('p', { class: 'dx-note' }, 'Пока VPN включен, недоступный сервер закрывает доступ по этому списку')] : []),
 		...(ui.listWarnings.get(key)?.items ?? []).map(warning => E('p', { class: 'dx-note', role: 'status' },
