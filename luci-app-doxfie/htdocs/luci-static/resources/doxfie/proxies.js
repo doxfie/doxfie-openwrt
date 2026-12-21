@@ -115,7 +115,7 @@ function proxyEditor(draft, busy, ui) {
 			}
 		});
 		const [label] = labeled(title, input);
-		const control = type === 'password' ? secretField(input, key === 'url' ? 'ссылку' : 'пароль', busy) : input;
+		const control = type === 'password' ? secretField(input, 'пароль', busy) : input;
 		return E('div', { class: 'dx-row dx-proxy-field' }, [label, control]);
 	};
 	const change = values => {
@@ -139,7 +139,7 @@ function proxyEditor(draft, busy, ui) {
 		field('name', 'Название', 'Например, Мой прокси', 'text', { maxlength: 80 })
 	];
 	if (link) {
-		rows.push(field('url', 'Ссылка', 'socks5://логин:пароль@адрес:порт', 'password', { maxlength: 4096, required: '' }));
+		rows.push(field('url', 'Ссылка', 'socks5://логин:пароль@адрес:порт', 'text', { inputmode: 'url', autocapitalize: 'none', autocorrect: 'off', maxlength: 4096, required: '' }));
 		const hint = E('div', { class: 'dx-note', role: 'status' });
 		const describe = () => {
 			const parts = fromLink();
