@@ -838,7 +838,6 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx .dx-search-tools > input { box-sizing: border-box; height: var(--button-height); margin: 0; padding-block: 0; }
 .dx .dx-search-tools > button { flex: none; white-space: nowrap; }
 .dx .dx-list-head { position: relative; gap: 8px; padding-block: 7px; padding-inline-end: 46px; }
-.dx .dx-list-head:has(.dx-list-toggle:hover) { background: var(--row-hover); }
 .dx .dx-list-toggle { position: absolute; inset: 0; display: flex; align-items: center; justify-content: flex-end; width: 100%; height: 100%; padding: 0 var(--row-gutter); margin: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; cursor: pointer; }
 .dx-list-toggle[aria-expanded="true"] .dx-chevron { transform: rotate(135deg); }
 .dx-list-caption { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; line-height: 18px; user-select: none; }
@@ -865,9 +864,11 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx .dx-list-search input.dx-input { height: var(--control-height); margin: 0; }
 .dx-list-count { font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) {
+	.dx .dx-list-head:hover { background: var(--row-hover); }
 	.dx .dx-list-head:hover .dx-list-name .dx-sub-edit { opacity: 1; }
 }
 @media (prefers-reduced-motion: no-preference) {
+	.dx .dx-list-head { transition: background-color var(--motion-fast); }
 	.dx-list-fade { animation: dx-check-fade var(--motion-normal); }
 	.dx-list-body { transition: grid-template-rows var(--motion-normal); }
 	.dx-list-toggle .dx-chevron { transition: transform var(--motion-normal); }
