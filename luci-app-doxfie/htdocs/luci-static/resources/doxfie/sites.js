@@ -6,7 +6,7 @@
 'require doxfie.presets as dxPresets';
 
 const {
-	row, section, emptyList, listIntro, buttonControl, actionButton, editButton, editInput, editKeys, control, confirmDeleteList,
+	row, section, emptyList, listIntro, checkDescription, heightMotion, motionAllowed, buttonControl, actionButton, editButton, editInput, editKeys, control, confirmDeleteList,
 	restartWarning, confirmDialog, confirmRestart
 } = dxComponents;
 const { routeLabel, modeLabel, sitesAndServicesLabel, siteChoices, defaultTarget } = dxRouting;
@@ -22,7 +22,7 @@ function sites(data, ui) {
 		sections.push(section(sitesAndServicesLabel, [
 			...(shunt.shared.auto_available ? [presetIntro()] : []),
 			...presetRows(data, ui, false)
-		]), ...listsSection(data, ui));
+		]), listsSection(data, ui));
 	}
 	const routing = [summary];
 	if (shunt?.fallback?.kind === 'direct')
@@ -37,7 +37,7 @@ const listHostname = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,
 
 function listEntry(input) {
 	const text = input.trim().toLowerCase();
-	if (!text || text.length > 260)
+	if (!text || (text.length > 260 && !/^https?:\/\//.test(text)))
 		return null;
 	if (/^(geoip|geosite):[a-z0-9][a-z0-9._!-]{0,63}$/.test(text))
 		return text;
@@ -85,7 +85,7 @@ function listTag(entry, remove, disabled) {
 // Keep the document tall enough to avoid scroll clamping at the bottom of the page.
 // Release the temporary space as the user scrolls back up.
 function holdListPosition(card) {
-	const section = card.closest('.dx-section');
+	const section = card.closest('.dx-lists');
 	const root = document.scrollingElement;
 	const slack = root.scrollHeight - root.clientHeight - root.scrollTop;
 	if (slack >= card.offsetHeight)
@@ -95,7 +95,7 @@ function holdListPosition(card) {
 	let height = Math.max(0, root.scrollTop + root.clientHeight - top);
 	const reserve = () => {
 		const next = root.scrollTop + root.clientHeight - top;
-		if (!section.isConnected || next <= section.lastElementChild.offsetHeight) {
+		if (!section.isConnected || next <= section.lastElementChild.getBoundingClientRect().bottom - section.getBoundingClientRect().top) {
 			section.releaseListSpace();
 		} else if (next < height) {
 			height = next;
@@ -109,6 +109,13 @@ function holdListPosition(card) {
 	};
 	section.style.minHeight = height + 'px';
 	window.addEventListener('scroll', reserve, { passive: true });
+}
+
+const listLimit = 500;
+const entryForms = new Intl.PluralRules('ru');
+function entryCount(total) {
+	const noun = { one: 'запись', few: 'записи' }[entryForms.select(total)] || 'записей';
+	return total >= listLimit * .9 ? total + ' из ' + listLimit + ' записей' : total + ' ' + noun;
 }
 
 function listCard(data, ui, list) {
@@ -127,9 +134,8 @@ function listCard(data, ui, list) {
 		choices.unshift([current.target, current.target === '_direct' ? 'Напрямую' : 'Маршрут PassWall2']);
 	if (current.target && !choices.some(([id]) => id === current.target))
 		choices.push([current.target, 'Сервер недоступен']);
-	const unsaved = E('span', { class: 'dx-list-draft' }, 'Не сохранено');
-	const count = E('span', { class: 'dx-help dx-list-count' }, 'Записей: ' + current.entries.length);
-	const card = E('div', { class: 'dx-list-card' });
+	const count = E('span', { class: 'dx-help dx-list-count' });
+	const card = E('div', { class: 'dx-card dx-list-card', id: 'dx-list-' + key });
 	const edit = (change, redraw = true) => {
 		const next = ui.listDrafts.get(key) ?? {
 			...current, entries: [...current.entries], revision: data.management.lists_revision
@@ -140,8 +146,16 @@ function listCard(data, ui, list) {
 			ui.listDrafts.delete(key);
 		else
 			ui.listDrafts.set(key, next);
-		if (redraw)
+		if (redraw) {
+			const resize = heightMotion(card);
+			const scroll = entries.scrollTop;
 			ui.draw();
+			const updated = document.getElementById(card.id);
+			if (updated && updated !== card) {
+				resize?.(updated);
+				updated.querySelector('.dx-list-entries').scrollTop = scroll;
+			}
+		}
 	};
 	const field = E('div', { class: 'dx-sub-field dx-list-name' });
 	const titleId = 'dx-list-name-' + key;
@@ -149,6 +163,7 @@ function listCard(data, ui, list) {
 	const pencil = editButton('Редактировать название списка', () => startEdit(true), disabled);
 	const showName = () => {
 		display.textContent = (ui.listDrafts.get(key) ?? list).name || 'Новый список';
+		display.title = display.textContent;
 		field.replaceChildren(display, ...(L.hasViewPermission() ? [pencil] : []));
 		target.setAttribute('aria-label', 'Сервер для списка «' + display.textContent + '»');
 		toggle.setAttribute('aria-label', 'Записи списка «' + display.textContent + '»');
@@ -178,32 +193,74 @@ function listCard(data, ui, list) {
 		}
 	};
 
-	const input = E('textarea', { class: 'dx-input dx-list-input', rows: 2,
-		placeholder: 'example.com, geosite:youtube, 192.0.2.0/24', 'aria-label': 'Записи списка' });
-	input.value = view.input;
+	const input = editInput('dx-list-input-' + key, 'Записи списка', view.input, {
+		placeholder: window.matchMedia('(max-width: 540px)').matches ? 'example.com' : 'example.com, geosite:youtube, 192.0.2.0/24',
+		autocapitalize: 'none', autocorrect: 'off'
+	});
 	input.disabled = disabled;
-	input.addEventListener('input', () => { view.input = input.value; input.setCustomValidity(''); });
+	const feedback = E('p', { class: 'dx-note dx-help dx-list-feedback', role: 'status' }, view.feedback || '');
+	input.addEventListener('input', () => {
+		view.input = input.value;
+		view.feedback = feedback.textContent = '';
+		input.setCustomValidity('');
+	});
+	// A single-line input strips newlines. Keep pasted domains separated.
+	input.addEventListener('paste', event => {
+		const text = event.clipboardData?.getData('text/plain');
+		if (!text || !/[\r\n]/.test(text))
+			return;
+		event.preventDefault();
+		input.setRangeText(text.replace(/[\r\n]+/g, ' '), input.selectionStart, input.selectionEnd, 'end');
+		input.dispatchEvent(new Event('input'));
+	});
 	const add = () => {
-		const values = view.input.trim().split(/[\s,]+/).filter(Boolean);
-		const entries = values.map(listEntry);
-		if (!entries.length || entries.includes(null) || new Set([...current.entries, ...entries]).size > 500) {
-			input.setCustomValidity('Проверь записи. В списке может быть до 500 записей.');
+		// Preserve commas inside a URL path or query while accepting comma-separated hosts.
+		const values = view.input.trim().split(/\s+|,(?=https?:\/\/)/i).flatMap(token =>
+			/^https?:\/\/[^/?#,]+[/?#]/i.test(token) ? [token] : token.split(',')).filter(Boolean);
+		const parsed = values.map(listEntry);
+		const unique = new Set([...current.entries, ...parsed]);
+		if (!parsed.length || parsed.includes(null) || unique.size > listLimit) {
+			input.setCustomValidity(unique.size > listLimit ? 'В списке может быть до 500 записей' :
+				'Проверь домен, IP-адрес или код категории');
 			input.reportValidity();
+			return;
+		}
+		const duplicates = current.entries.length + parsed.length - unique.size;
+		view.feedback = !duplicates ? '' : parsed.length === 1 ? 'Эта запись уже есть в списке' :
+			'Пропущено повторов: ' + duplicates;
+		if (unique.size === current.entries.length) {
+			feedback.textContent = view.feedback;
+			input.focus({ preventScroll: true });
+			input.select();
 			return;
 		}
 		view.input = '';
 		view.search = '';
-		edit(next => { next.entries = [...new Set([...next.entries, ...entries])]; });
+		edit(next => { next.entries = [...unique]; });
+		document.getElementById(input.id)?.focus({ preventScroll: true });
 	};
+	input.addEventListener('keydown', event => {
+		if (event.key === 'Enter' && !event.isComposing) {
+			event.preventDefault();
+			add();
+		}
+	});
 	const search = E('input', { class: 'dx-input', type: 'search', placeholder: 'Поиск',
 		'aria-label': 'Поиск по списку', value: view.search });
 	const entries = E('div', { class: 'dx-list-entries' });
+	const updateCount = found => {
+		const total = current.entries.length;
+		count.textContent = found == null ? entryCount(total) : 'Найдено ' + found + ' из ' + total;
+	};
 	const drawEntries = () => {
 		const query = view.search.trim().toLowerCase();
 		const filtered = current.entries.filter(entry => entry.toLowerCase().includes(query));
-		count.textContent = query ? `${filtered.length} из ${current.entries.length}` : `Записей: ${current.entries.length}`;
+		updateCount(query ? filtered.length : null);
 		dom.content(entries, filtered.length ? filtered.map(entry => listTag(entry,
-			() => edit(next => { next.entries = next.entries.filter(value => value !== entry); }), disabled)) :
+			() => {
+				view.feedback = '';
+				edit(next => { next.entries = next.entries.filter(value => value !== entry); });
+			}, disabled)) :
 			[emptyList(query ? 'Совпадений нет' : 'В списке пока нет записей', { inline: true })]);
 	};
 	search.addEventListener('input', () => { view.search = search.value; drawEntries(); });
@@ -216,24 +273,41 @@ function listCard(data, ui, list) {
 		return ui.saveList({ ...next, id: list.id, name: next.name.trim(), remove, accept_restart: acceptRestart,
 			revision: next.revision ?? data.management.lists_revision }, action, key);
 	};
-	const saveButton = ui.action(action, 'Сохранить список', () => save(false), disabled, 'Сохраняем…', { variant: 'primary' });
-	const cancelButton = actionButton('Отменить', () => {
+	const saveButton = ui.action(action, 'Сохранить', () => save(false), disabled, 'Сохраняем…', { variant: 'primary' });
+	const cancelButton = actionButton('Отмена', async () => {
+		if (!list.id) {
+			const slot = card.closest('.dx-list-editor');
+			const resize = heightMotion(slot);
+			if (resize) {
+				slot.inert = true;
+				slot.style.height = '0px';
+				await resize(slot)?.finished.catch(() => {});
+			}
+		}
 		ui.listDrafts.delete(key);
-		ui.listView.delete(key);
+		if (list.id)
+			ui.listView.set(key, { open: view.open, input: '', search: '' });
+		else
+			ui.listView.delete(key);
 		ui.setError(action);
 		ui.draw();
+		const focus = list.id ? document.getElementById(target.id) : ui.panel.querySelector('.dx-list-new');
+		focus?.focus({ preventScroll: true });
 	}, disabled);
-	const tools = E('div', { class: 'dx-row dx-list-tools' }, [
-		saveButton, cancelButton,
-		...(list.id ? [actionButton('Удалить список', async () => {
-			const restart = !!data.enabled;
-			if (await confirmDeleteList(restart ? restartWarning : original.name))
-				save(true, restart);
-		}, disabled, { variant: 'danger', className: 'dx-list-delete' })] : [])
+	const remove = list.id && actionButton('Удалить список', async () => {
+		const restart = !!data.enabled;
+		if (await confirmDeleteList('«' + original.name + '»' + (restart ? '. ' + restartWarning : '')))
+			save(true, restart);
+	}, disabled, { variant: 'danger', className: 'dx-list-delete' });
+	const actions = E('div', { class: 'dx-inline-actions' }, [cancelButton, saveButton]);
+	const tools = E('div', { class: 'dx-row dx-list-tools dx-list-actions' }, [
+		...(remove ? [remove] : []), actions
 	]);
 	const syncTools = () => {
 		const dirty = ui.listDrafts.has(key);
-		unsaved.hidden = saveButton.hidden = cancelButton.hidden = !dirty;
+		actions.hidden = !dirty;
+		if (remove)
+			remove.hidden = !view.open;
 		const parent = dirty ? card : content;
 		if (tools.parentElement !== parent)
 			parent.append(tools);
@@ -242,12 +316,13 @@ function listCard(data, ui, list) {
 	const content = E('div', { class: 'dx-list-content' }, [
 		...(current.entries.length > 10 || view.search ? [E('div', { class: 'dx-row dx-list-search' }, [search])] : []),
 		entries,
-		E('div', { class: 'dx-row dx-list-add' }, [input, actionButton('Добавить', add, disabled)]),
+		E('div', { class: 'dx-row dx-search-tools dx-list-add' }, [input, actionButton('Добавить', add, disabled)]),
+		feedback,
 		...(current.strict ? [E('p', { class: 'dx-note' }, 'Пока VPN включен, недоступный сервер закрывает доступ по этому списку')] : []),
 		...(ui.listWarnings.get(key)?.items ?? []).map(warning => E('p', { class: 'dx-note', role: 'status' },
 			warning.value.replace(/^domain:/, '') + ' уже входит в правило «' + warning.name + '»')),
 		...(ui.listWarnings.get(key)?.partial ? [E('p', { class: 'dx-note', role: 'status' },
-			'Часть категорий не удалось сверить. Отдельный адрес можно проверить выше')] : [])
+			'Часть категорий не удалось сверить. Отдельный адрес можно проверить ниже')] : [])
 	]);
 	const body = E('div', { class: 'dx-list-body', id: 'dx-list-body-' + key }, [content]);
 	const toggle = buttonControl('', () => {
@@ -260,16 +335,19 @@ function listCard(data, ui, list) {
 	}, false, 'dx-list-toggle');
 	toggle.setAttribute('aria-controls', body.id);
 	toggle.append(E('span', { class: 'dx-chevron', 'aria-hidden': 'true' }));
+	const caption = E('div', { class: 'dx-list-caption' }, [field]);
 	const syncOpen = () => {
 		toggle.setAttribute('aria-expanded', String(view.open));
 		body.inert = !view.open;
-		count.textContent = view.open && view.search.trim()
-			? entries.querySelectorAll('.dx-list-tag').length + ' из ' + current.entries.length
-			: 'Записей: ' + current.entries.length;
+		if (view.open)
+			tools.prepend(count);
+		else
+			caption.append(count);
+		updateCount(view.open && view.search.trim() ? entries.querySelectorAll('.dx-list-tag').length : null);
 		syncTools();
 	};
 	card.append(E('div', { class: 'dx-row dx-list-head' }, [
-		E('div', { class: 'dx-list-caption' }, [field, count, unsaved]), target, toggle
+		caption, target, toggle
 	]), ...proxyOverrideWarning(data, current.target, ui), body, ...ui.errors(action));
 	showName();
 	if (!list.id && !current.name && L.hasViewPermission())
@@ -364,14 +442,14 @@ function geoCheck(data, ui) {
 function listsSection(data, ui) {
 	const lists = data.management.lists;
 	const create = ui.listDrafts.get('new');
-	const add = actionButton('Новый список', () => ui.addEntryToList('new', null),
+	const add = actionButton('Добавить', () => ui.addEntryToList('new', null),
 		ui.busy || !!create || !L.hasViewPermission(), { className: 'dx-list-new' });
-	const hint = 'Создавайте свои списки сайтов и выбирайте, через какой сервер они будут открываться';
-	return [section('Свои списки', [
-		listIntro(hint, add, lists.length || create),
-		...(create ? [listCard(data, ui, create)] : []),
-		...lists.map(list => listCard(data, ui, list))
-	])];
+	const hint = checkDescription('Выбери сервер для группы доменов', 'Объедини домены в список и выбери для них общий сервер');
+	const block = section('Мои списки', [listIntro(hint, add, lists.length || create)]);
+	block.classList.add('dx-lists');
+	block.append(E('div', { class: 'dx-list-editor' }, create ? [listCard(data, ui, create)] : []),
+		...lists.map(list => listCard(data, ui, list)));
+	return block;
 }
 
 function bindLists(ui) {
@@ -386,19 +464,30 @@ function bindLists(ui) {
 			...(source ?? { id: '', name: '', strict: false, target: defaultTarget(ui.data) }),
 			entries: [...(source?.entries ?? [])], revision: ui.data.management.lists_revision
 		};
-		if (value && !draft.entries.includes(value)) {
-			if (draft.entries.length >= 500) {
+		const duplicate = value && draft.entries.includes(value);
+		if (value && !duplicate) {
+			if (draft.entries.length >= listLimit) {
 				ui.setError('list:' + key, 'В списке уже 500 записей.');
 			} else {
 				draft.entries.push(value);
 			}
 		}
 		ui.listDrafts.set(key, draft);
-		ui.listView.set(key, { input: '', ...ui.listView.get(key), search: '', open: true });
+		ui.listView.set(key, { input: '', ...ui.listView.get(key), search: '', open: true,
+			feedback: duplicate ? 'Эта запись уже есть в списке' : '' });
+		const slot = () => ui.panel.querySelector('.dx-list-editor');
+		const resize = key === 'new' && heightMotion(slot());
 		ui.draw();
+		const editor = slot();
+		if (resize && editor) {
+			resize(editor);
+			editor.firstElementChild?.classList.add('dx-tab-enter');
+		}
 		if (key === 'new')
 			document.getElementById('dx-list-name-new')?.focus({ preventScroll: true });
-		document.getElementById('dx-list-target-' + key)?.scrollIntoView({ block: 'center' });
+		const head = document.getElementById('dx-list-target-' + key);
+		if (head && (value || head.getBoundingClientRect().bottom > window.innerHeight - 80))
+			head.scrollIntoView({ block: 'nearest', behavior: motionAllowed.matches ? 'smooth' : 'instant' });
 	};
 	ui.saveList = async (list, key, draftId) => {
 		const payload = { ...list, profile: ui.data.shunt.id };
