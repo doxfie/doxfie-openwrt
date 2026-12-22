@@ -252,16 +252,16 @@ body:has(> .dx-modal) { overflow: hidden; }
 	}
 }
 .dx .dx-note { margin: -3px var(--row-gutter) 15px; }
-.dx button.dx-dns-choice {
+.dx button.dx-link-row {
+	--button-border: var(--line);
 	width: 100%; margin: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent;
 	font: var(--body-font); text-align: left; cursor: pointer; appearance: none;
 }
-.dx .dx-row + button.dx-dns-choice { border-top: 1px solid var(--line); }
-.dx button.dx-dns-choice:disabled { opacity: 1; cursor: default; }
-.dx button.dx-dns-choice:enabled:is(:hover, :focus-visible) { background: var(--row-hover); }
-.dx .dx-dns-mark { color: var(--accent); margin-left: 8px; font-weight: 600; }
+.dx .dx-row + button.dx-link-row { border-top: 1px solid var(--line); }
+.dx button.dx-link-row:disabled { opacity: 1; cursor: default; }
+.dx .dx-link-row .dx-step-check { display: inline-block; vertical-align: middle; width: 16px; height: 16px; margin-inline-start: 6px; }
 .dx .dx-link-row { color: var(--text); text-decoration: none; }
-.dx .dx-link-row:hover, .dx .dx-link-row:focus { color: var(--text); background: var(--row-hover); text-decoration: none; }
+.dx .dx-link-row:not(:disabled):is(:hover, :focus-visible), .dx a.dx-link-row:focus { color: var(--text); background: var(--row-hover); text-decoration: none; }
 .dx .dx-link-row:hover .dx-chevron { border-color: var(--muted); }
 .dx-dot { flex: 0 0 8px; height: 8px; border-radius: 50%; background: var(--chevron); }
 .dx-hero-status .dx-dot { flex-basis: 10px; height: 10px; }
@@ -272,7 +272,7 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx .dx-list-tag-remove:disabled { opacity: .65; cursor: default; }
 /* Use the panel's borders and keyboard focus rings in place of LuCI's hover/focus border. */
 :is(.dx, .dx-modal) button:is(:hover, :focus) { box-shadow: none; }
-:is(.dx, .dx-modal) button:is(.dx-button, .dx-support-segment, .dx-step-link):is(:hover, :focus) { border-color: var(--button-border, transparent) !important; }
+:is(.dx, .dx-modal) button:is(.dx-button, .dx-support-segment, .dx-step-link, .dx-link-row):is(:hover, :focus) { border-color: var(--button-border, transparent) !important; }
 .dx .dx-tab:focus:not(:focus-visible), :is(.dx, .dx-modal) button:focus:not(:focus-visible) { outline: none; }
 .dx .dx-route-select { width: min(52%, 220px); height: var(--control-height); padding: 0 8px; }
 .dx-route-actions:not([hidden]) { position: sticky; bottom: 12px; z-index: 4; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-height: 54px; padding: 8px 12px; margin-top: 16px; box-shadow: 0 4px 18px #0002; }
@@ -814,8 +814,8 @@ body:has(> .dx-modal) { overflow: hidden; }
 @media (hover: hover) {
 	.dx button.dx-step-link:hover:not(:disabled) { color: var(--text); text-decoration: underline; }
 }
-.dx-step-link .dx-step-check { margin-block-start: .33em; }
-.dx-step-check { flex: 0 0 12px; height: 12px; background: currentColor; mask: var(--check-icon) center / contain no-repeat; }
+.dx-step-link .dx-step-check { margin-block-start: .33em; background: currentColor; }
+.dx-step-check { flex: 0 0 12px; height: 12px; mask: var(--check-icon) center / contain no-repeat; }
 .dx .dx-wizard-sub-connected { justify-content: space-between; }
 .dx-wizard-field { display: grid; gap: 8px; padding: 20px clamp(14px, 3.5vw, 24px) 18px; }
 .dx .dx-wizard-field label { justify-self: start; color: var(--text); }

@@ -67,10 +67,10 @@ function dnsCard(ui, checking) {
 		updateLatency(value, result, testing);
 		const label = E('span', { class: 'dx-label' }, p.name);
 		if (selected)
-			label.append(E('span', { class: 'dx-dns-mark', 'aria-label': 'Выбран' }, '✓'));
+			label.append(E('span', { class: 'dx-step-check dx-good', 'aria-hidden': 'true' }));
 		const same = selected && !dns.legacy;
 		rows.push(buttonControl([label, E('span', { class: 'dx-value' }, value)], () => chooseDns(ui, dns, p.id),
-			disabled || !!dns.reason || same, 'dx-row dx-dns-choice', {
+			disabled || !!dns.reason || same, 'dx-row dx-link-row', {
 				'aria-pressed': String(selected)
 			}));
 	}
