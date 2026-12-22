@@ -20,7 +20,7 @@ const { actionButton, row, section } = dxComponents;
 const { assets } = dxRouting;
 const { setupScreen, bindWizard } = dxWizard;
 const { sites, bindLists } = dxSites;
-const { dnsTab, devicesTab } = dxNetwork;
+const { devicesTab } = dxNetwork;
 const { serviceTab, offerPanelUpdate, bindService } = dxService;
 const { home, bindHome } = dxHome;
 const { subscriptionMotion, bindSubscription } = dxSubscription;
@@ -33,7 +33,6 @@ const tabs = [
 	{ id: 'home', label: 'Главная', icon: 'home' },
 	{ id: 'servers', label: 'Серверы', icon: 'servers' },
 	{ id: 'sites', label: 'Сайты', icon: 'sites' },
-	{ id: 'dns', label: 'DNS', icon: 'dns' },
 	{ id: 'devices', label: 'Устройства', icon: 'devices' },
 	{ id: 'service', label: 'Обслуживание', icon: 'service' }
 ];
@@ -152,12 +151,14 @@ return view.extend({
 			const focusedAction = panel.contains(document.activeElement) ? document.activeElement?.dataset.dxAction : null;
 			const focusedOverride = document.activeElement?.id === 'dx-xray-destination';
 			const visibleTabs = data?.management ? tabs : tabs.slice(0, 3);
+			if (window.location.hash === '#dns')
+				window.history.replaceState(null, '', '#servers');
 			const id = visibleTabs.find(tab => tab.id === window.location.hash.slice(1))?.id ?? 'home';
 			navigation.hidden = !!data?.management?.setup;
 			heading.hidden = navigation.hidden;
 			links.forEach((link, i) => { link.hidden = i >= visibleTabs.length; });
 			const animate = activeTab != null && activeTab !== id;
-			const editorScroll = !animate && (id === 'sites' || (id === 'servers' && ui.proxyEdit)) ? window.scrollY : null;
+			const editorScroll = !animate && (id === 'sites' || (id === 'servers')) ? window.scrollY : null;
 			activeTab = id;
 			syncSubscriptionLink(id === 'home' && data?.configured && !navigation.hidden &&
 				data.has_subscription && data.management?.subscription.refreshable && L.hasViewPermission());
@@ -180,8 +181,6 @@ return view.extend({
 				content = renderServers();
 			} else if (id === 'sites') {
 				content = sites(data, ui);
-			} else if (id === 'dns') {
-				content = dnsTab(data, ui);
 			} else if (id === 'devices') {
 				content = devicesTab(data, ui);
 			} else if (id === 'service') {
@@ -251,7 +250,10 @@ return view.extend({
 				ui.serviceCheckState = null;
 			}
 			draw();
-			const progress = action === 'checks' ? reply => {
+			const progress = action === 'dns_change' ? reply => {
+				if (reply.phase)
+					ui.dnsProgress?.(reply.phase);
+			} : action === 'checks' ? reply => {
 				if (!reply.services)
 					return;
 				ui.services = reply.services;
@@ -271,6 +273,8 @@ return view.extend({
 			}
 			if (reply.dns)
 				ui.dns = reply.dns;
+			if (action === 'dns_change' && reply.state !== 'preview')
+				ui.dns = null;
 			if (reply.state === 'done' && ((['rules', 'sites_save'].includes(action) && ui.geoResult?.route) ||
 				['vpn', 'subscription_refresh', 'restore', 'reset'].includes(action)))
 				ui.geoResult = null;

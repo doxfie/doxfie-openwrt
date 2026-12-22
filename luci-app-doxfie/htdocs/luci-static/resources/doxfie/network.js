@@ -4,29 +4,9 @@
 'require doxfie.routing as dxRouting';
 'require doxfie.presets as dxPresets';
 
-const { section, row, emptyList, linkRow, confirmRestart, control } = dxComponents;
-const { passwall, sharedRoute, bridgeName } = dxRouting;
+const { section, row, emptyList, confirmRestart, control } = dxComponents;
+const { sharedRoute, bridgeName } = dxRouting;
 const { proxyOverrideWarning } = dxPresets;
-
-function dnsTab(data, ui) {
-	const dns = data.management.dns;
-	return [
-		section('Резолверы', [
-			row('DoH', dns.doh.length ? dns.doh.map(value => {
-				try { return new URL(value).hostname; } catch { return value; }
-			}).join(', ') : 'Не настроен'),
-			row('DNS для прямого трафика', dns.direct || 'По умолчанию'),
-			row('DNS для VPN', dns.remote || 'По умолчанию'),
-			row('FakeDNS для правил', dns.fake ? 'Включен' : 'Выключен'),
-			linkRow('Настройки DNS в PassWall2', passwall + '/settings')
-		]),
-		section('Проверка DNS с роутера', [
-			row('Локальный DNS', ui.dns ? ui.dns.lan ? 'Отвечает' : 'Нет ответа' : '—'),
-			row('Резолвер прямого трафика', ui.dns ? ui.dns.direct ? 'Отвечает' : 'Нет ответа' : '—'),
-			...ui.errors('dns_check')
-		], ui.action('dns_check', 'Проверить DNS', () => ui.run('dns_check', {}, ''), ui.busy || !L.hasViewPermission(), 'Проверяем…'))
-	];
-}
 
 function deviceRouteName(data, target) {
 	if (target === sharedRoute)
@@ -79,4 +59,4 @@ function devicesTab(data, ui) {
 	return [section('Устройства', rows)];
 }
 
-return baseclass.extend({ dnsTab, devicesTab });
+return baseclass.extend({ devicesTab });

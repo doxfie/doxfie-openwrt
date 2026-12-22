@@ -2,6 +2,7 @@
 
 import { access, open, rename, readfile, writefile, glob, popen, stat, unlink } from 'fs';
 import { cursor } from 'uci';
+import * as dns from 'doxfie.dns';
 import * as geo from 'doxfie.geo';
 import * as updates from 'doxfie.updates';
 
@@ -834,20 +835,6 @@ function delete_proxy(ctx, data) {
 	return { state: ctx.delete(conf, data.id) && ctx.commit(conf) ? 'done' : 'failed' };
 }
 
-function dns_details(ctx) {
-	const global = ctx.get_all(conf, '@global[0]');
-	const doh = [];
-	ctx.foreach('https-dns-proxy', 'https-dns-proxy', proxy => {
-		if (proxy.resolver_url)
-			push(doh, proxy.resolver_url);
-	});
-	return {
-		doh, direct: global?.direct_dns ?? '',
-		remote: global?.remote_dns_protocol == 'doh' ? global.remote_dns_doh : global?.remote_dns,
-		fake: ctx.get(conf, global?.node ?? 'rulenode', 'fakedns') == '1'
-	};
-}
-
 function build_info() {
 	const result = {};
 	const proc = popen('apk list --installed luci-app-doxfie luci-app-passwall2 xray-core 2>/dev/null', 'r');
@@ -936,7 +923,7 @@ function details(ctx, active, shunt, has_subscription) {
 		lists: custom_lists(ctx, active, rules),
 		lists_revision: rules_revision(),
 		devices: dhcp_devices(ctx),
-		dns: dns_details(ctx),
+		dns: dns.details(ctx),
 		versions,
 		update: release_info(versions.doxfie),
 		previous: previous_release(versions.doxfie),
@@ -1252,6 +1239,12 @@ function action(name, data, ctx, active, nodes, shared) {
 			port: data.port, kind: data.kind, sni: data.sni, auth: data.auth,
 			offer_override: data.offer_override, override_destination: data.override_destination,
 			...(data.auth == 'set' ? { username: data.username, password: data.password } : {}) });
+	}
+	if (name == 'dns_change') {
+		if (type(data.id) != 'string' || (data.id != 'previous' && !length(filter(dns.providers, p => p.id == data.id))) ||
+			type(data.revision) != 'string' || length(data.revision) != 192)
+			return { state: 'invalid' };
+		return launch(name, { id: data.id, revision: data.revision, include_tax: data.include_tax === true });
 	}
 	if (name == 'xray_settings')
 		return launch(name, { enabled: data.enabled, expected: data.expected });

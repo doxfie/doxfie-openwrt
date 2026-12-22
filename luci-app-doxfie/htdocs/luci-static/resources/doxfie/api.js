@@ -33,6 +33,10 @@ async function pollOperation(reply, limit, { read = operation, action, progress,
 }
 
 const operationMessages = {
+	dns_unavailable: 'Выбранный DNS-сервер не ответил. Настройки не изменены',
+	dns_restored: 'Проверка не прошла. Прежний DNS возвращен',
+	dns_restored_offline: 'Прежние настройки возвращены, но DNS не отвечает',
+	dns_recovery_failed: 'Не удалось вернуть DNS. Проверьте настройки HTTPS DNS Proxy',
 	busy: 'На роутере уже выполняется операция',
 	failed: 'Операция не завершилась',
 	conflict: 'Настройки изменились. Обнови страницу перед повторной попыткой',
@@ -65,7 +69,7 @@ async function send(action, payload, start, progress) {
 		const initial = start ? await start() : await manage(action, payload);
 		const reply = await pollOperation(initial, action === 'zapret_install' ? 840 : 190, {
 			action, progress,
-			reconnect: ['panel_update', 'panel_rollback', 'zapret_install'].includes(action)
+			reconnect: ['dns_change', 'panel_update', 'panel_rollback', 'zapret_install'].includes(action)
 		});
 		return reply.state === 'running' ? { state: 'unknown' } : reply;
 	} catch {

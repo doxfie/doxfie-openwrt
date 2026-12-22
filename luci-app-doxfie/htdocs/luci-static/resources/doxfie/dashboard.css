@@ -252,6 +252,14 @@ body:has(> .dx-modal) { overflow: hidden; }
 	}
 }
 .dx .dx-note { margin: -3px var(--row-gutter) 15px; }
+.dx button.dx-dns-choice {
+	width: 100%; margin: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent;
+	font: var(--body-font); text-align: left; cursor: pointer; appearance: none;
+}
+.dx .dx-row + button.dx-dns-choice { border-top: 1px solid var(--line); }
+.dx button.dx-dns-choice:disabled { opacity: 1; cursor: default; }
+.dx button.dx-dns-choice:enabled:is(:hover, :focus-visible) { background: var(--row-hover); }
+.dx .dx-dns-mark { color: var(--accent); margin-left: 8px; font-weight: 600; }
 .dx .dx-link-row { color: var(--text); text-decoration: none; }
 .dx .dx-link-row:hover, .dx .dx-link-row:focus { color: var(--text); background: var(--row-hover); text-decoration: none; }
 .dx .dx-link-row:hover .dx-chevron { border-color: var(--muted); }
@@ -852,7 +860,6 @@ body:has(> .dx-modal) { overflow: hidden; }
 	.dx-nav { gap: 1px; }
 	.dx-tab-service { font-size: 0 !important; }
 	.dx-tab-service::after { content: 'Сервис'; font-size: var(--size-mini); }
-	.dx-tab-dns { --icon: url('dns.svg'); }
 	.dx-tab-devices { --icon: url('devices.svg'); }
 	.dx-tab-service { --icon: url('service.svg'); }
 	.dx .dx-preset-row { gap: 7px; padding-inline: 12px; }

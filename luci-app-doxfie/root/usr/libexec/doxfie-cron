@@ -60,6 +60,10 @@ case "${1:-}" in
 		exit 0
 		;;
 	--loop)
+		# Recover an interrupted DNS switch through the same job lock as LuCI.
+		if [ -f /etc/doxfie-dns.pending ]; then
+			/usr/bin/ucode -e 'import * as app from "doxfie.settings"; app.launch("dns_recover", {});'
+		fi
 		delay=
 		trap '[ -z "$delay" ] || kill "$delay" 2>/dev/null; exit 0' TERM INT
 		# Check now, then at the start of each minute. A missing init script

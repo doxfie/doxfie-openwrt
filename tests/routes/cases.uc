@@ -7,6 +7,20 @@ function expect(ok, name) {
 	print('ok ', name, '\n');
 }
 
+// An HTTP 200 or a local FakeDNS address alone is not a DNS measurement.
+const dnsQuery = dns.question('example.com');
+const dnsAnswer = b64dec('AACBgAABAAIAAAAAB2V4YW1wbGUDY29tAAABAAHADAABAAEAAAAZAASsQpPzwAwAAQABAAAAGQAEaBQXmg==');
+const dnsEmpty = '\x00\x00\x81\x80\x00\x01\x00\x00\x00\x00\x00\x00' + substr(dnsQuery, 12);
+expect(dns.valid(dnsAnswer, dnsQuery, false), 'DoH valid A record');
+expect(!dns.valid(dnsAnswer, dns.question('example.net'), false), 'DoH wrong question');
+expect(!dns.valid(substr(dnsAnswer, 0, 38), dnsQuery, false), 'DoH truncated answer');
+expect(!dns.valid(dnsEmpty, dnsQuery, false), 'DoH empty answer');
+expect(dns.valid(dnsEmpty, dnsQuery, true), 'local fresh negative control');
+expect(!dns.valid('\x00\x00\x81\x82' + substr(dnsEmpty, 4), dnsQuery, true), 'local SERVFAIL');
+expect(!dns.valid(substr(dnsAnswer, 0, 41) + '\xc6\x12\x01\x02', dnsQuery, false), 'reject synthetic address');
+expect(!dns.valid('<html>blocked</html>', dnsQuery, false), 'reject HTML');
+expect(!dns.details(cursor()).current, 'no DNS selection for unknown layout');
+
 // A failed request must never beat a successful one, even if it ended sooner.
 const slowProbe = { ok: true, ms: 590 }, fastProbe = { ok: true, ms: 135 }, failedProbe = { ok: false, ms: null };
 expect(best_probe(slowProbe, fastProbe).ms == 135 && best_probe(fastProbe, slowProbe).ms == 135, 'best service time in either order');

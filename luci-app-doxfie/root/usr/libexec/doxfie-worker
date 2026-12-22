@@ -5,6 +5,7 @@ import { access, readfile, writefile, popen, unlink, stat } from 'fs';
 import { cursor } from 'uci';
 import { addrinfo, SOCK_STREAM } from 'socket';
 import * as settings from 'doxfie.settings';
+import * as dns from 'doxfie.dns';
 import * as geo from 'doxfie.geo';
 import * as updates from 'doxfie.updates';
 
@@ -479,11 +480,6 @@ function test_proxy(data) {
 	} };
 }
 
-function dns_probe(host, port) {
-	const result = run('/usr/bin/timeout 5 nslookup ' + (port ? '-port=' + port + ' ' : '') + host + ' 127.0.0.1 2>/dev/null');
-	return match(result, /Name:[^\n]*\n(Address:[^\n]*\n)?Address/) != null;
-}
-
 function with_backup(payload, reset) {
 	let snapshot = reset ? readfile(baseline, 1048576) : payload;
 	if (type(snapshot) != 'string' || !length(snapshot) || length(snapshot) > 1048576 ||
@@ -742,7 +738,11 @@ function perform(action, data) {
 	if (action == 'checks')
 		return check_services();
 	if (action == 'dns_check')
-		return { state: 'done', dns: { lan: dns_probe('example.com', null), direct: dns_probe('example.com', '5053') } };
+		return { state: 'done', dns: dns.probe(dns.providers, 'example.com') };
+	if (action == 'dns_change')
+		return dns.change(data, phase => settings.finish({ action, state: 'running', phase }));
+	if (action == 'dns_recover')
+		return dns.recover(true);
 	if (action == 'geo') {
 		if (!access('/usr/share/passwall2/rule_update.lua'))
 			return { state: 'failed' };

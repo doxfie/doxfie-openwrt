@@ -6,10 +6,99 @@
 'require doxfie.proxies as dxProxies';
 'require doxfie.api as dxApi';
 
-const { row, emptyList, actionRow, checkDescription, section, latencyValue } = dxComponents;
+const { buttonControl, actionButton, confirmDialog, linkRow, row, emptyList, actionRow, checkDescription, section, latencyValue } = dxComponents;
 const { bridgeName, bridgeFlag } = dxRouting;
 const { personalProxies, connectionSettings } = dxProxies;
 const { pollOperation, pingNode, operationMessages } = dxApi;
+
+const phases = {
+	probe: 'Проверяем новый DNS-сервер…',
+	switch: 'Меняем DNS-сервер…',
+	verify: 'Проверяем работу DNS…',
+	restore: 'Возвращаем прежний DNS-сервер…'
+};
+
+async function chooseDns(ui, dns, id) {
+	const undo = id === 'previous';
+	const name = dns.providers.find(p => p.id === (undo ? dns.previous : id))?.name;
+	const migrate = !undo && id === dns.current && dns.legacy;
+	const title = undo ? 'Вернуть прежний DNS?' : migrate ? 'Обновить адрес Cloudflare?' : 'Выбрать ' + name + '?';
+	const note = {
+		quad9: 'Quad9 блокирует вредоносные сайты. ',
+		adguard: 'AdGuard блокирует рекламу. '
+	};
+	const text = undo ? 'Будут возвращены прежние настройки DNS (' + name + ')' :
+		migrate ? 'Роутер будет подключаться к Cloudflare по IP, даже если имя сервера не удается определить' :
+		(note[id] || '') + 'Смена DNS для сайтов без VPN обычно занимает до 25 секунд';
+	if (!await confirmDialog({ title, text, confirm: undo ? 'Вернуть' : migrate ? 'Обновить' : 'Выбрать' }))
+		return;
+	const data = { id, revision: dns.revision };
+	const change = () => {
+		ui.setError('dns_check');
+		ui.dnsPhase = 'probe';
+		return ui.run('dns_change', data, undo ? 'Прежний DNS возвращен' : 'Выбран ' + name);
+	};
+	const reply = await change();
+	if (reply?.state === 'preview' && reply.tax && await confirmDialog({
+		title: 'Сменить DNS и для сайтов налоговой?',
+		text: 'Google не отвечает. Для сайтов налоговой тоже будет использоваться ' + name,
+		confirm: 'Сменить'
+	})) {
+		data.include_tax = true;
+		await change();
+	}
+}
+
+function dnsCard(ui, checking) {
+	const dns = ui.data.management?.dns;
+	if (!dns?.providers) return [];
+	const disabled = ui.busy || !L.hasViewPermission();
+	const testing = ui.pending('dns_check');
+	const check = ui.action('dns_check', 'Проверить', () => {
+		ui.setError('dns_change');
+		ui.dns = null;
+		ui.run('dns_check', {}, '', { refresh: false });
+	}, disabled, 'Проверяем…');
+	const rows = [actionRow('Время ответа каждого DNS-сервера', check)];
+	for (const p of dns.providers) {
+		const selected = p.id === dns.current;
+		const value = latencyValue();
+		const result = ui.dns?.[p.id];
+		updateLatency(value, result, testing);
+		const label = E('span', { class: 'dx-label' }, p.name);
+		if (selected)
+			label.append(E('span', { class: 'dx-dns-mark', 'aria-label': 'Выбран' }, '✓'));
+		const same = selected && !dns.legacy;
+		rows.push(buttonControl([label, E('span', { class: 'dx-value' }, value)], () => chooseDns(ui, dns, p.id),
+			disabled || !!dns.reason || same, 'dx-row dx-dns-choice', {
+				'aria-pressed': String(selected)
+			}));
+	}
+	if (dns.reason) {
+		const messages = {
+			config: 'На роутере другие настройки DNS или есть несохраненные изменения. Доступна только проверка',
+			path: 'Не удалось определить путь DNS. Проверьте, запущен ли VPN',
+			recovery: 'Смена DNS не завершена. Проверьте состояние DNS на роутере'
+		};
+		rows.push(emptyList(messages[dns.reason]), linkRow('Настройки PassWall2', dxRouting.passwall + '/settings'));
+	}
+	if (ui.pending('dns_change')) {
+		const status = E('span', { role: 'status', class: 'dx-help' }, phases[ui.dnsPhase]);
+		ui.dnsProgress = phase => {
+			ui.dnsPhase = phase;
+			status.textContent = phases[phase];
+		};
+		rows.push(E('div', { class: 'dx-row' }, status));
+	} else if (dns.previous) {
+		rows.push(E('div', { class: 'dx-row' }, actionButton('Вернуть прежний DNS',
+			() => chooseDns(ui, dns, 'previous'), disabled)));
+	}
+	rows.push(...ui.errors('dns_check'), ...ui.errors('dns_change'));
+	const card = section('DNS для сайтов без VPN', rows);
+	card.dataset.dnsCard = '';
+	card.inert = checking;
+	return [card];
+}
 
 function servers(ui, pingButton, results, checking) {
 	const { data, busy } = ui;
@@ -34,6 +123,7 @@ function servers(ui, pingButton, results, checking) {
 	nodeRows.push(E('div', { class: 'dx-server-ping-error' }, ui.errors('server_ping')));
 	return [
 		section('Серверы из подписки', nodeRows),
+		...dnsCard(ui, checking),
 		...(data.xray ? [connectionSettings(data, busy, ui)] : []),
 		personalProxies(data, busy, ui)
 	];
@@ -41,7 +131,7 @@ function servers(ui, pingButton, results, checking) {
 
 function updateLatency(value, result, checking) {
 	const ok = result?.state === 'ok' && Number.isFinite(result.ms);
-	const error = !result || ok ? '' : result.state === 'timeout' ? 'Нет ответа' :
+	const error = !result || ok ? '' : ['timeout', 'error'].includes(result.state) ? 'Нет ответа' :
 		result.state === 'http_error' ? 'HTTP ' + result.code : 'Нет замера';
 	value.update({ ms: ok ? result.ms : null, error, waiting: checking && !result });
 }
@@ -64,9 +154,10 @@ function createServersPage(ui) {
 			dom.content(container, ui.errors('server_ping'));
 	};
 	async function checkServers() {
-		if (checking)
+		if (checking || ui.busy)
 			return;
 		checking = true;
+		ui.panel.querySelector('[data-dns-card]')?.setAttribute('inert', '');
 		setPingError();
 		results.clear();
 		const total = ui.data.nodes.length;
@@ -89,11 +180,15 @@ function createServersPage(ui) {
 		} finally {
 			checking = false;
 			pingButton.setPending(false);
+			ui.panel.querySelector('[data-dns-card]')?.removeAttribute('inert');
 			syncPingRows();
 		}
 	}
 
-	return () => servers(ui, pingButton, results, checking);
+	return () => {
+		pingButton.disabled = ui.busy;
+		return servers(ui, pingButton, results, checking);
+	};
 }
 
 return baseclass.extend({ createServersPage });
