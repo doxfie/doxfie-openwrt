@@ -21,6 +21,39 @@ expect(!dns.valid(substr(dnsAnswer, 0, 41) + '\xc6\x12\x01\x02', dnsQuery, false
 expect(!dns.valid('<html>blocked</html>', dnsQuery, false), 'reject HTML');
 expect(!dns.details(cursor()).current, 'no DNS selection for unknown layout');
 
+// Only the two supported modes may manage the same four DoH listeners.
+function dnsFixture(force, update, second, missing) {
+	const listeners = ['127.0.0.1#5053', '127.0.0.1#5054', '127.0.0.53#53', '127.0.0.1#5055'];
+	let proxy = "config main 'config'\n option force_dns '" + force + "'\n option dnsmasq_config_update '" +
+		update + "'\n option notrack_dns '1'\n";
+	let dhcp = "config dnsmasq\n option noresolv '1'\n option doh_backup_noresolv '-1'\n list doh_backup_server '8.8.8.8'\n";
+	for (let key in listeners) {
+		const parts = split(key, '#');
+		proxy += "config https-dns-proxy\n option listen_addr '" + parts[0] + "'\n option listen_port '" +
+			parts[1] + "'\n option resolver_url 'https://1.1.1.1/dns-query'\n";
+		dhcp += " list server '" + key + "'\n list doh_server '" + key + "'\n";
+	}
+	for (let rule in ['/nalog.ru/127.0.0.1#5055', '/nalog.gov.ru/127.0.0.1#5055',
+		'/mask.icloud.com/', '/mask-h2.icloud.com/', '/use-application-dns.net/'])
+		if (rule != missing) dhcp += " list server '" + rule + "'\n";
+	writefile('/etc/config/https-dns-proxy', proxy);
+	writefile('/etc/config/dhcp', dhcp + (second ? 'config dnsmasq\n' : ''));
+	return dns.details(cursor());
+}
+expect(dnsFixture('0', '0').current == 'cf', 'installer DNS layout');
+expect(dnsFixture('1', '*').current == 'cf', 'single forced DNS layout');
+expect(dnsFixture('1', '0').reason == 'config', 'reject mixed forced DNS layout');
+expect(dnsFixture('0', '*').reason == 'config', 'reject mixed wildcard DNS layout');
+expect(dnsFixture('1', '*', true).reason == 'config', 'reject wildcard with multiple dnsmasq instances');
+expect(dnsFixture('1', '*', false, '/mask.icloud.com/').reason == 'config', 'reject implicit canary changes');
+expect(dnsFixture('1', '*', false, '/nalog.ru/127.0.0.1#5055').reason == 'config', 'require tax split for forced DNS');
+dnsFixture('1', '*');
+const dnsPending = cursor();
+dnsPending.set('dhcp', '@dnsmasq[0]', 'localttl', '30');
+expect(dns.details(dnsPending).reason == 'unsaved', 'reject uncommitted DHCP edits');
+unlink('/etc/config/https-dns-proxy');
+unlink('/etc/config/dhcp');
+
 // A failed request must never beat a successful one, even if it ended sooner.
 const slowProbe = { ok: true, ms: 590 }, fastProbe = { ok: true, ms: 135 }, failedProbe = { ok: false, ms: null };
 expect(best_probe(slowProbe, fastProbe).ms == 135 && best_probe(fastProbe, slowProbe).ms == 135, 'best service time in either order');

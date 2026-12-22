@@ -6,7 +6,7 @@
 'require doxfie.proxies as dxProxies';
 'require doxfie.api as dxApi';
 
-const { buttonControl, actionButton, confirmDialog, linkRow, row, emptyList, actionRow, checkDescription, section, latencyValue } = dxComponents;
+const { buttonControl, actionButton, confirmDialog, row, emptyList, actionRow, checkDescription, section, latencyValue } = dxComponents;
 const { bridgeName, bridgeFlag } = dxRouting;
 const { personalProxies, connectionSettings } = dxProxies;
 const { pollOperation, pingNode, operationMessages } = dxApi;
@@ -77,11 +77,12 @@ function dnsCard(ui, checking) {
 	}
 	if (dns.reason) {
 		const messages = {
-			config: 'На роутере другие настройки DNS или есть несохраненные изменения. Доступна только проверка',
+			config: 'Текущая конфигурация DNS не поддерживает смену сервера. Доступна только проверка',
+			unsaved: 'В LuCI есть несохраненные изменения. Примени или отмени их и обнови страницу',
 			path: 'Не удалось определить путь DNS. Проверьте, запущен ли VPN',
 			recovery: 'Смена DNS не завершена. Проверьте состояние DNS на роутере'
 		};
-		rows.push(emptyList(messages[dns.reason]), linkRow('Настройки PassWall2', dxRouting.passwall + '/settings'));
+		rows.push(emptyList(messages[dns.reason] || messages.config));
 	}
 	if (ui.pending('dns_change')) {
 		const status = E('span', { role: 'status', class: 'dx-help' }, phases[ui.dnsPhase]);

@@ -63,8 +63,10 @@ function revision() {
 // Identify listeners by address and role, never by UCI section order.
 function layout(ctx) {
 	const urls = {}, sections = {};
-	let safe = ctx.get(pkg, 'config', 'force_dns') == '0' &&
-		ctx.get(pkg, 'config', 'dnsmasq_config_update') == '0' &&
+	const force = ctx.get(pkg, 'config', 'force_dns');
+	const update = ctx.get(pkg, 'config', 'dnsmasq_config_update');
+	const forced = force === '1' && update === '*';
+	let safe = (forced || (force === '0' && update === '0')) &&
 		ctx.get(pkg, 'config', 'notrack_dns') == '1' &&
 		!ctx.get(pkg, 'config', 'proxy_server') &&
 		!ctx.get(pkg, 'config', 'ca_certs_file') &&
@@ -79,6 +81,14 @@ function layout(ctx) {
 	});
 	const dhcp = ctx.get_all('dhcp', '@dnsmasq[0]');
 	const servers = dhcp?.server ?? [];
+	// With '*' the init script updates every dnsmasq instance and can insert
+	// canary domains on reload. Only accept an already provisioned single instance.
+	if (forced && (ctx.get('dhcp', '@dnsmasq[1]') || dhcp?.noresolv != '1' ||
+		!dhcp?.doh_backup_noresolv || !dhcp?.doh_backup_server ||
+		(ctx.get(pkg, 'config', 'canary_domains_icloud') != '0' &&
+			(index(servers, '/mask.icloud.com/') < 0 || index(servers, '/mask-h2.icloud.com/') < 0)) ||
+		(ctx.get(pkg, 'config', 'canary_domains_mozilla') != '0' && index(servers, '/use-application-dns.net/') < 0)))
+		safe = false;
 	const expected = [main, backup, local, tax];
 	if (type(servers) != 'array' || type(dhcp?.doh_server) != 'array' ||
 		join(',', filter(servers, s => substr(s, 0, 1) != '/')) != join(',', expected) ||
@@ -90,8 +100,9 @@ function layout(ctx) {
 		if (substr(s, 0, 1) == '/' && index(s, '127.') >= 0 &&
 			s != '/nalog.ru/' + tax && s != '/nalog.gov.ru/' + tax)
 			safe = false;
+	let unsaved = false;
 	for (let name in [pkg, 'dhcp', 'passwall2'])
-		if (length(ctx.changes(name) ?? {})) safe = false;
+		if (length(ctx.changes(name) ?? {})) unsaved = true;
 	const enabled = ctx.get('passwall2', '@global[0]', 'enabled') == '1';
 	const conf = readfile(acl + 'acl_default_dnsmasq.conf') ?? '';
 	const port = match('\n' + conf, /\nport=([0-9]+)\n/)?.[1];
@@ -99,7 +110,7 @@ function layout(ctx) {
 	const upstreams = filter(split(direct, '\n'), s => index(s, 'server=') == 0);
 	const path = !enabled || (port && int(port) > 0 && int(port) <= 65535 &&
 		length(upstreams) == 1 && upstreams[0] == 'server=' + main);
-	return { urls, sections, safe, path, port: enabled ? int(port) : 53, enabled };
+	return { urls, sections, safe: safe && !unsaved, unsaved, path, port: enabled ? int(port) : 53, enabled };
 }
 
 // The undo record stays valid after unrelated PassWall2 edits. For applying a
@@ -112,7 +123,8 @@ function details(ctx) {
 	const l = layout(ctx);
 	const version = revision();
 	const prev = read(journal);
-	const reason = access(pending) ? 'recovery' : !l.safe || !version ? 'config' : !l.path ? 'path' : null;
+	const reason = access(pending) ? 'recovery' : l.unsaved ? 'unsaved' :
+		!l.safe || !version ? 'config' : !l.path ? 'path' : null;
 	return {
 		providers, revision: version, reason,
 		current: l.safe ? provider(l.urls[main]) : null,
