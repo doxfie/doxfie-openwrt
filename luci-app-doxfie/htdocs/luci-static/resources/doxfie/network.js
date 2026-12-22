@@ -49,7 +49,9 @@ function devicesTab(data, ui) {
 		const info = [device.ip, device.mac].filter(value => value && value !== device.name);
 		if (ui.pending(key))
 			info.push('Сохраняем…');
-		label.append(E('span', { class: 'dx-help' }, info.join(' · ')));
+		const details = select.id + '-details';
+		label.append(E('span', { class: 'dx-help', id: details }, info.join(' · ')));
+		select.setAttribute('aria-describedby', details);
 		return [
 			E('div', { class: 'dx-row dx-device-row', 'aria-busy': String(ui.pending(key)) }, [label, select]),
 			...proxyOverrideWarning(data, device.target, ui),

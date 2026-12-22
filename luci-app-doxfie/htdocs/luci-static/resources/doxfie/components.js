@@ -147,7 +147,8 @@ function confirmDeleteList(text = restartWarning) {
 }
 
 function labeled(label, input) {
-	return [E('label', { class: 'dx-label', for: input.id }, [label]), input];
+	// The layout slot can grow, but only the caption should activate the control.
+	return [E('span', { class: 'dx-label' }, [E('label', { for: input.id }, [label])]), input];
 }
 
 function control(label, values, selected, onChange, disabled, id, placeholder) {

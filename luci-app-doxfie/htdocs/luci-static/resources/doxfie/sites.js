@@ -1,5 +1,6 @@
 'use strict';
 'require baseclass';
+'require doxfie.api as dxApi';
 'require dom';
 'require doxfie.components as dxComponents';
 'require doxfie.routing as dxRouting';
@@ -351,37 +352,44 @@ async function revealGeo(element) {
 		getComputedStyle(nav).position === 'fixed' ? nav.getBoundingClientRect().top : window.innerHeight;
 	const area = element.getBoundingClientRect();
 	const extra = Math.min(area.bottom - bottom + 12, area.top - 12);
-	if (extra > 0)
+	if (extra > 0 && area.top < window.innerHeight)
 		window.scrollBy({ top: extra, behavior: motionAllowed.matches ? 'smooth' : 'instant' });
 }
 
 function geoCheck(data, ui) {
-	const result = ui.geoResult;
 	const disabled = ui.busy || !L.hasViewPermission();
 	const input = editInput('dx-geo-input', 'Домен, IP или код категории', ui.geoInput, {
 		placeholder: window.matchMedia('(max-width: 440px)').matches ? 'Домен или IP' : 'Домен, IP, geosite: или geoip:',
 		autocapitalize: 'none', autocorrect: 'off'
 	});
 	input.disabled = disabled;
-	const output = E('div', { class: 'dx-list-content', 'aria-live': 'polite' }, ui.errors('geo_lookup'));
+	const output = E('div', { class: 'dx-list-content', 'aria-live': 'polite' });
 	const panel = E('div', { class: 'dx-list-body dx-geo-result' }, [output]);
 	input.addEventListener('input', () => {
 		ui.geoInput = input.value;
 		input.setCustomValidity('');
+		ui.cancelGeo();
+		check.setPending(false);
 		ui.geoResult = null;
 		ui.setError('geo_lookup');
 		panel.inert = true;
 	});
-	const lookup = (value, offset = 0, search = '') => {
+	const lookup = value => {
+		if (disabled || (ui.geoJob?.kind === 'check' && value === ui.geoInput))
+			return;
 		const entry = listEntry(value);
 		if (!entry || entry.startsWith('full:') || entry.includes('/')) {
 			input.setCustomValidity('Введи домен, IP-адрес или код категории.');
 			input.reportValidity();
 			return;
 		}
-		ui.geoInput = entry.replace(/^domain:/, '');
-		ui.run('geo_lookup', { value: entry, offset, search }, '', { refresh: false })
-			.then(() => revealGeo(ui.panel.querySelector('.dx-geo-result')));
+		if (value !== ui.geoInput) {
+			ui.geoResult = null;
+			panel.inert = true;
+		}
+		input.setCustomValidity('');
+		input.value = ui.geoInput = entry.replace(/^domain:/, '');
+		ui.requestGeo(entry);
 	};
 	input.addEventListener('keydown', event => {
 		if (event.key === 'Enter' && !event.isComposing) {
@@ -391,15 +399,44 @@ function geoCheck(data, ui) {
 	});
 	const categoryTag = value => actionButton([tagValue(value, true)], () => lookup(value), disabled,
 		{ className: 'dx-list-tag dx-geo-tag' });
+	const check = ui.action('geo_lookup', 'Проверить', () => lookup(input.value), disabled, 'Проверяем…');
 	const header = [
-		E('div', { class: 'dx-row dx-search-tools' }, [
-			input, ui.action('geo_lookup', 'Проверить', () => lookup(input.value), disabled, 'Проверяем…')
-		]),
+		E('div', { class: 'dx-row dx-search-tools' }, [input, check]),
 		E('div', { class: 'dx-note dx-help dx-geo-examples' }, [
 			E('span', {}, 'Примеры'), categoryTag('geosite:anthropic'), categoryTag('geoip:telegram')
 		]),
 		E('p', { class: 'dx-note dx-help dx-geo-saved' }, 'Проверка учитывает только сохраненные изменения')
 	];
+	const view = ui.geoView = { panel, check };
+	const render = () => {
+		view.updatePage = null;
+		output.replaceChildren(...ui.errors('geo_lookup'), ...geoRows(data, ui, view, categoryTag, disabled));
+	};
+	view.update = (kind, error) => {
+		check.setPending(ui.geoJob?.kind === 'check');
+		if ((kind === 'page' || kind === 'search') && view.updatePage) {
+			view.updatePage(error);
+			return;
+		}
+		if (ui.geoJob)
+			return;
+		const resize = heightMotion(panel);
+		panel.inert = false;
+		render();
+		resize?.(panel);
+		for (const child of output.children)
+			child.classList.add('dx-geo-fade');
+		if (kind === 'check')
+			revealGeo(panel);
+	};
+	render();
+	if (ui.geoJob)
+		view.update(ui.geoJob.kind);
+	return [...header, panel];
+}
+
+function geoRows(data, ui, view, categoryTag, disabled) {
+	const result = ui.geoResult;
 	const rows = [];
 	const selectList = value => {
 		const lists = [...data.management.lists.map(list => ui.listDrafts.get(list.id) ?? list),
@@ -413,32 +450,64 @@ function geoCheck(data, ui) {
 		}, disabled)]);
 	};
 	if (result?.category) {
-		const search = E('input', { class: 'dx-input', type: 'search', value: result.search,
-			placeholder: 'Поиск по категории', 'aria-label': 'Поиск по категории' });
-		const applySearch = () => lookup(result.category, 0, search.value);
+		const count = E('span', { role: 'status' });
+		const search = editInput('dx-geo-search', 'Поиск по записям', ui.geoJob?.search ?? result.search, {
+			type: 'search', placeholder: 'Поиск по записям', maxlength: 160
+		});
 		search.disabled = disabled;
+		const matches = E('div', { class: 'dx-list-content' });
+		const renderPage = page => {
+			const resize = matches.isConnected && heightMotion(matches);
+			count.textContent = page.search ? 'Найдено ' + page.matched + ' из ' + page.total : entryCount(page.total, false);
+			matches.replaceChildren(page.entries.length ? E('div', { class: 'dx-list-entries' }, page.entries.map(entry =>
+				E('span', { class: 'dx-list-tag dx-geo-tag' }, [E('span', { class: 'dx-list-tag-value' }, entry)]))) :
+				emptyList(page.search ? 'Совпадений нет' : 'В категории нет записей'));
+			if (page.matched > 50 || page.offset) {
+				matches.append(E('div', { class: 'dx-row dx-geo-pages' }, [
+					actionButton('Назад', () => ui.requestGeo(page.category, 'page', page.offset - 50, page.search), disabled || !page.offset),
+					E('span', { class: 'dx-value' }, (page.offset + 1) + '–' + (page.offset + page.entries.length) +
+						' из ' + page.matched),
+					actionButton('Далее', () => ui.requestGeo(page.category, 'page', page.offset + 50, page.search),
+						disabled || page.offset + page.entries.length >= page.matched)
+				]));
+			}
+			if (resize) {
+				resize(matches);
+				matches.firstElementChild.classList.add('dx-geo-fade');
+			}
+		};
+		view.updatePage = error => {
+			if (ui.geoJob) {
+				matches.querySelectorAll('button').forEach(button => { button.disabled = true; });
+				if (ui.geoJob.kind === 'search')
+					count.textContent = 'Ищем…';
+				return;
+			}
+			renderPage(ui.geoResult);
+			if (error)
+				count.textContent = error;
+		};
+		const schedule = delay => {
+			const query = search.value.trim().toLowerCase();
+			if (query === ui.geoResult.search) {
+				ui.cancelGeo();
+				view.updatePage();
+				return;
+			}
+			ui.requestGeo(result.category, 'search', 0, query, delay);
+		};
+		search.addEventListener('input', () => schedule(300));
 		search.addEventListener('keydown', event => {
-			if (event.key === 'Enter') {
+			if (event.key === 'Enter' && !event.isComposing) {
 				event.preventDefault();
-				applySearch();
+				schedule(0);
 			}
 		});
-		const count = result.search ? 'Найдено ' + result.matched + ' из ' + result.total : entryCount(result.total, false);
 		rows.push(row('Категория', count));
-		if (result.total > 10 || result.search)
-			rows.push(E('div', { class: 'dx-row dx-search-tools' }, [search, actionButton('Найти', applySearch, disabled)]));
-		rows.push(result.entries.length ? E('div', { class: 'dx-list-entries' }, result.entries.map(entry =>
-			E('span', { class: 'dx-list-tag dx-geo-tag' }, [E('span', { class: 'dx-list-tag-value' }, entry)]))) :
-			emptyList(result.search ? 'Совпадений нет' : 'В категории нет записей'));
-		if (result.matched > 50 || result.offset) {
-			rows.push(E('div', { class: 'dx-row dx-geo-pages' }, [
-				actionButton('Назад', () => lookup(result.category, result.offset - 50, result.search), disabled || !result.offset),
-				E('span', { class: 'dx-value' }, (result.offset + 1) + '–' + (result.offset + result.entries.length) +
-					' из ' + result.matched),
-				actionButton('Далее', () => lookup(result.category, result.offset + 50, result.search),
-					disabled || result.offset + result.entries.length >= result.matched)
-			]));
-		}
+		if (result.total > 50 || result.search)
+			rows.push(E('div', { class: 'dx-row dx-list-search' }, [search]));
+		renderPage(result);
+		rows.push(matches);
 		rows.push(selectList(result.category));
 	} else if (result?.route) {
 		const route = result.route;
@@ -471,8 +540,7 @@ function geoCheck(data, ui) {
 		if (!route.rule)
 			rows.push(selectList(listEntry(result.value)));
 	}
-	output.append(...rows);
-	return [...header, panel];
+	return rows;
 }
 
 function newLists(ui) {
@@ -497,6 +565,47 @@ function bindLists(ui) {
 	ui.listView = new Map();
 	ui.listWarnings = new Map();
 	ui.geoInput = '';
+	let geoTimer;
+	ui.cancelGeo = () => {
+		clearTimeout(geoTimer);
+		ui.geoJob = null;
+	};
+	ui.requestGeo = (value, kind = 'check', offset = 0, search = '', delay = 0) => {
+		if (ui.busy || !L.hasViewPermission())
+			return;
+		ui.cancelGeo();
+		const job = ui.geoJob = { kind, search };
+		ui.setError('geo_lookup');
+		ui.geoView?.update(kind);
+		const run = async () => {
+			// A single router worker handles reads and saves. Discard superseded requests.
+			if (ui.geoSearchTask)
+				await ui.geoSearchTask;
+			if (job !== ui.geoJob)
+				return;
+			ui.geoSearchTask = dxApi.send('geo_lookup', { value, offset, search });
+			const reply = await ui.geoSearchTask;
+			ui.geoSearchTask = null;
+			if (job !== ui.geoJob)
+				return;
+			ui.geoJob = null;
+			const fullCheck = kind === 'check' || kind === 'refresh';
+			const error = reply.geo && (fullCheck || reply.geo.category === value) ? null :
+				dxApi.operationMessages[reply.state] || 'Не удалось выполнить проверку';
+			if (fullCheck) {
+				ui.geoExpanded = false;
+				ui.setError('geo_lookup', error);
+			}
+			if (!error || fullCheck)
+				ui.geoResult = reply.geo ?? null;
+			if (ui.geoView?.panel.isConnected)
+				ui.geoView.update(kind, error);
+		};
+		if (delay)
+			geoTimer = setTimeout(run, delay);
+		else
+			return run();
+	};
 
 	let sequence = 0;
 	ui.addEntryToList = (key, value) => {
@@ -545,8 +654,8 @@ function bindLists(ui) {
 		ui.listDrafts.clear();
 	};
 	ui.saveSites = async () => {
-		const checked = ui.geoResult?.route && listEntry(ui.geoInput);
-		const refreshRoute = () => checked && ui.run('geo_lookup', { value: checked, offset: 0, search: '' }, '', { refresh: false });
+		const checked = (ui.geoResult?.route || ui.geoJob?.kind === 'check') && listEntry(ui.geoInput);
+		const refreshRoute = () => checked && ui.requestGeo(checked, 'refresh');
 		if (!ui.listDrafts.size) {
 			const reply = await ui.applyConfiguration(false);
 			if (reply?.state === 'done')

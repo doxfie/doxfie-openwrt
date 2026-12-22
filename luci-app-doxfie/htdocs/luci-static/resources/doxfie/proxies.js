@@ -306,9 +306,7 @@ function connectionSettings(data, busy, ui) {
 		}
 	});
 	return section('Настройки подключения', [
-		E('div', { class: 'dx-row', 'aria-busy': String(ui.pending('xray_settings')) }, [
-			E('label', { class: 'dx-label', for: id }, label), button
-		]),
+		E('div', { class: 'dx-row', 'aria-busy': String(ui.pending('xray_settings')) }, labeled(label, button)),
 		E('p', { class: 'dx-note', id: id + '-help' },
 			'Если роутер распознает домен, он передает его серверу вместо IP-адреса. Это помогает приложениям вроде Claude на ПК работать через серверы без IPv6. Настройка действует на все маршруты Xray'),
 		...ui.errors('xray_settings')

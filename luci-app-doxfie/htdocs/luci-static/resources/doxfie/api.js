@@ -17,7 +17,7 @@ const readLogs = declareRpc('logs', ['only_errors']);
 async function pollOperation(reply, limit, { read = operation, action, progress, reconnect = false } = {}) {
 	progress?.(reply);
 	for (let attempt = 0; reply.state === 'running' && attempt < limit; attempt++) {
-		await new Promise(resolve => window.setTimeout(resolve, 1000));
+		await new Promise(resolve => window.setTimeout(resolve, action === 'geo_lookup' && attempt === 0 ? 200 : 1000));
 		try {
 			reply = await read();
 		} catch (error) {

@@ -200,6 +200,7 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx .dx-action-error, .dx .dx-update, .dx .dx-list-search { border-top: 1px solid var(--line); }
 .dx .dx-empty-list { font-family: var(--panel-font); line-height: 1.45; overflow-wrap: anywhere; text-wrap: balance; }
 .dx-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.dx .dx-label > label { display: inline; margin: 0; padding: 0; color: inherit; }
 .dx-value { min-width: 0; color: var(--muted); font-size: 14px; text-align: right; overflow-wrap: anywhere; }
 .dx-value:empty { display: none; }
 .dx-bridge { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 6px; background: var(--btn); color: var(--text); font-size: 12px; line-height: 18px; vertical-align: middle; }
@@ -769,7 +770,7 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx-step-check { flex: 0 0 12px; height: 12px; background: currentColor; mask: var(--check-icon) center / contain no-repeat; }
 .dx .dx-wizard-sub-connected { justify-content: space-between; }
 .dx-wizard-field { display: grid; gap: 8px; padding: 20px clamp(14px, 3.5vw, 24px) 18px; }
-.dx .dx-wizard-field label { color: var(--text); font-weight: 600; }
+.dx .dx-wizard-field label { justify-self: start; color: var(--text); font-weight: 600; }
 .dx .dx-wizard-field input.dx-input {
 	width: 100%;
 	min-height: var(--button-height);
@@ -780,7 +781,7 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx-check-swap > span { grid-area: 1 / 1; }
 .dx-check-outgoing { display: none; }
 @media (prefers-reduced-motion: no-preference) {
-	.dx-check-outgoing, .dx-check-incoming { animation: dx-check-fade var(--motion-fast) both; }
+	.dx-check-outgoing, .dx-check-incoming, .dx-geo-fade { animation: dx-check-fade var(--motion-fast) both; }
 	.dx-check-outgoing { display: block; pointer-events: none; animation-direction: reverse; }
 	@keyframes dx-check-fade { from { opacity: 0; } to { opacity: 1; } }
 }

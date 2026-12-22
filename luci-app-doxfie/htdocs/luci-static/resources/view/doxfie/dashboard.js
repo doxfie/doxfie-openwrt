@@ -240,6 +240,7 @@ return view.extend({
 		ui.run = async (action, payload, success, { refresh = true, key = action, start } = {}) => {
 			if (ui.busy)
 				return null;
+			ui.cancelGeo();
 			ui.busy = true;
 			pendingAction = key;
 			ui.setError(key);
@@ -257,6 +258,8 @@ return view.extend({
 				for (const [id, check] of Object.entries(reply.services))
 					ui.serviceIndicators?.get(id)?.update(check, false);
 			} : undefined;
+			if (ui.geoSearchTask)
+				await ui.geoSearchTask;
 			let reply = await send(action, payload, start, progress);
 			if (reply.services)
 				ui.services = reply.services;
@@ -268,11 +271,6 @@ return view.extend({
 			}
 			if (reply.dns)
 				ui.dns = reply.dns;
-			const resizeGeo = action === 'geo_lookup' && dxComponents.heightMotion(panel.querySelector('.dx-geo-result'));
-			if (action === 'geo_lookup') {
-				ui.geoExpanded = false;
-				ui.geoResult = reply.geo ?? null;
-			}
 			if (reply.state === 'done' && ((['rules', 'sites_save'].includes(action) && ui.geoResult?.route) ||
 				['vpn', 'subscription_refresh', 'restore', 'reset'].includes(action)))
 				ui.geoResult = null;
@@ -317,8 +315,6 @@ return view.extend({
 				ui.setError(key, reply.message || message);
 			}
 			draw();
-			if (resizeGeo)
-				resizeGeo(panel.querySelector('.dx-geo-result'));
 			return reply;
 		};
 
