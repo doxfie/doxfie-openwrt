@@ -43,39 +43,51 @@ expect(settings.proxy_draft(cursor(), { ...retained, revision: 'stale' }).state 
 // Validate the RPC inputs independently of LuCI.
 const original = readfile('/etc/config/passwall2');
 
-// Exercise the same choices as Sites, including a router with no saved default.
+// New device routes never start a dedicated proxy. Seed legacy ACLs directly.
 const deviceCtx = cursor();
 const deviceMac = '02:00:00:00:00:01', aclId = 'dx_mac_020000000001';
 writefile('/tmp/dhcp.leases', '0 ' + deviceMac + ' 192.0.2.15 * *\n');
-for (let key in ['mode', 'target', 'name', 'group'])
-	deviceCtx.delete(conf, 'profile', 'doxfie_shared_' + key);
-function deviceChange(expected, target, wanted, noAuto) {
-	const active = settings.active_profile(deviceCtx);
-	const available = settings.route_nodes(deviceCtx);
-	const plan = noAuto ? null : settings.auto_plan(deviceCtx, active, available.nodes);
-	const result = settings.device_route(deviceCtx, active, { mac: deviceMac, expected, target, profile: 'profile' },
-		[...available.nodes, ...available.proxies], { plan });
+function deviceChange(expected, target, wanted) {
+	const before = sprintf('%J', deviceCtx.get_all(conf));
+	const result = settings.device_route(deviceCtx, settings.active_profile(deviceCtx),
+		{ mac: deviceMac, expected, target, profile: 'profile' });
 	expect(result.state == wanted, 'device ' + expected + ' to ' + target + ' ' + wanted);
 	if (wanted == 'valid')
 		expect(settings.dhcp_devices(deviceCtx)[0].target == target, 'read device target ' + target);
+	else {
+		expect(before == sprintf('%J', deviceCtx.get_all(conf)), 'rejected device route leaves UCI intact');
+		if (wanted == 'invalid')
+			expect(length(result.message) > 0, 'old client receives explanation');
+	}
 }
-deviceChange('@normal', '@shared', 'choose_shared', true);
-deviceChange('@normal', 'profile', 'conflict');
-deviceChange('@normal', '@shared', 'valid');
-expect(deviceCtx.get(conf, aclId, 'node') == 'doxfie_auto_profile' &&
-	deviceCtx.get(conf, 'doxfie_auto_profile', 'protocol') == '_balancing', 'device initializes auto');
-deviceChange('@normal', 'srv', 'conflict');
-deviceChange('@shared', 'srv', 'valid');
-expect(deviceCtx.get(conf, aclId, 'node') == 'srv' && deviceCtx.get(conf, 'profile', 'dx_list_1') == 'proxy1',
-	'device is independent from site rules');
-deviceChange('srv', 'proxy1', 'valid');
-expect(length(settings.proxy_references(deviceCtx, ['proxy1']).proxy1) > 1, 'device retains proxy reference');
-deviceChange('proxy1', '@direct', 'valid');
-expect(!deviceCtx.get(conf, aclId, 'node'), 'direct device has no node');
+for (let target in ['@shared', 'srv', 'proxy1', 'profile'])
+	deviceChange('@normal', target, 'invalid');
+deviceChange('@normal', '@direct', 'valid');
+deviceChange('@normal', '@direct', 'conflict');
 deviceChange('@direct', '@normal', 'valid');
-expect(!deviceCtx.get_all(conf, aclId), 'inherit deletes ACL');
+for (let target in ['@shared', 'srv', 'proxy1']) {
+	for (let next in ['@normal', '@direct']) {
+		deviceCtx.set(conf, aclId, 'acl_rule');
+		const options = { enabled: '1', mode: '1', sources: [deviceMac], doxfie_owner: '1',
+			doxfie_mac: deviceMac, node: target == '@shared' ? 'doxfie_auto_profile' : target };
+		for (let key in options)
+			deviceCtx.set(conf, aclId, key, options[key]);
+		expect(settings.dhcp_devices(deviceCtx)[0].target == target, 'read legacy device ' + target);
+		if (target == 'proxy1')
+			expect(length(settings.proxy_references(deviceCtx, ['proxy1']).proxy1) > 1, 'device retains proxy reference');
+		deviceChange(target, target == 'srv' ? '@shared' : 'srv', 'invalid');
+		deviceChange(target, next, 'valid');
+		if (next == '@direct') {
+			expect(!deviceCtx.get(conf, aclId, 'node'), 'direct device has no node');
+			deviceChange('@direct', '@normal', 'valid');
+		}
+		expect(!deviceCtx.get_all(conf, aclId), 'inherit deletes ACL');
+		deviceChange('@normal', target, 'invalid');
+	}
+}
 deviceCtx.set(conf, aclId, 'acl_rule');
-deviceChange('@normal', 'srv', 'conflict');
+deviceChange('@normal', '@direct', 'conflict');
+deviceChange('@normal', '@normal', 'conflict');
 unlink('/tmp/dhcp.leases');
 
 const listid = 'dx_list_1';

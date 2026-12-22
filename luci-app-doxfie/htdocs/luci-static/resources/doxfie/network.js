@@ -5,7 +5,7 @@
 'require doxfie.presets as dxPresets';
 
 const { section, row, emptyList, linkRow, confirmRestart, control } = dxComponents;
-const { passwall, siteChoices } = dxRouting;
+const { passwall, sharedRoute, bridgeName } = dxRouting;
 const { proxyOverrideWarning } = dxPresets;
 
 function dnsTab(data, ui) {
@@ -28,11 +28,20 @@ function dnsTab(data, ui) {
 	];
 }
 
+function deviceRouteName(data, target) {
+	if (target === sharedRoute)
+		return 'Автовыбор';
+	const node = data.nodes.find(item => item.id === target);
+	if (node)
+		return bridgeName(node);
+	const proxy = data.proxies?.find(item => item.id === target);
+	return proxy ? 'Прокси · ' + proxy.name : 'Сервер недоступен';
+}
+
 function devicesTab(data, ui) {
 	const shared = data.shunt?.shared;
 	const choices = [
-		['@normal', 'По правилам сайтов'], ['@direct', 'Все напрямую'],
-		...siteChoices(data, shared?.auto_available)
+		['@normal', 'По правилам сайтов'], ['@direct', 'Все напрямую']
 	];
 	const rows = data.management.devices.flatMap(device => {
 		const key = 'device:' + device.mac;
@@ -44,8 +53,13 @@ function devicesTab(data, ui) {
 				profile: data.shunt.id, revision: shared.revision
 			}, 'Маршрут устройства сохранен', { key });
 		};
-		const [label, select] = control(device.name, choices, device.target, onChange,
-			ui.busy || !shared || !L.hasViewPermission(), 'dx-dev-' + device.mac.replace(/:/g, ''), 'Сервер недоступен');
+		// Legacy ACLs remain visible until the user switches to a supported route.
+		const legacy = !choices.some(([value]) => value === device.target);
+		const [label, select] = control(device.name, choices, legacy ? '' : device.target, onChange,
+			ui.busy || !shared || !L.hasViewPermission(), 'dx-dev-' + device.mac.replace(/:/g, ''),
+			legacy ? deviceRouteName(data, device.target) : null);
+		if (legacy)
+			select.options[0].hidden = true;
 		const info = [device.ip, device.mac].filter(value => value && value !== device.name);
 		if (ui.pending(key))
 			info.push('Сохраняем…');

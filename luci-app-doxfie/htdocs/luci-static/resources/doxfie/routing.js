@@ -7,6 +7,7 @@ const proxyTypeName = Object.fromEntries(proxyTypes);
 const passwall = L.url('admin', 'services', 'passwall2');
 const assets = L.resource('doxfie');
 const sharedRoute = '@shared';
+const autoRouteIcon = assets + '/route.svg';
 const sitesAndServicesLabel = 'Сайты и сервисы';
 
 function bridgeName(node) {
@@ -59,7 +60,7 @@ function defaultTarget(data) {
 
 function siteChoices(data, sharedAvailable) {
 	return [
-		...(sharedAvailable ? [[sharedRoute, 'Автовыбор', { icon: assets + '/gauge.svg' }]] : []),
+		...(sharedAvailable ? [[sharedRoute, 'Автовыбор', { icon: autoRouteIcon }]] : []),
 		...serverOptions(data.nodes),
 		...(data.proxies ?? []).map(proxy => [proxy.id, 'Прокси · ' + proxy.name + ' · ' + proxyTypeName[proxy.kind], { group: 'Личные прокси' }])
 	];
@@ -83,6 +84,6 @@ function needsProtectionCheck(data) {
 }
 
 return baseclass.extend({
-	sharedRoute, siteChoices, needsProtectionCheck, passwall, routeLabel, modeLabel,
+	sharedRoute, autoRouteIcon, siteChoices, needsProtectionCheck, passwall, routeLabel, modeLabel,
 	sitesAndServicesLabel, bridgeName, bridgeFlag, assets, serverOptions, defaultTarget, proxyTypes, proxyTypeName
 });

@@ -1121,7 +1121,7 @@ function configured_routes(ctx, shunt, data, nodes, shared) {
 	return { state: 'valid' };
 }
 
-function device_route(ctx, active, data, nodes, shared) {
+function device_route(ctx, active, data) {
 	const mac = data.mac;
 	if (type(mac) != 'string' || !match(mac, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/) ||
 		type(data.target) != 'string' || !length(data.target) || length(data.target) > 80)
@@ -1136,22 +1136,13 @@ function device_route(ctx, active, data, nodes, shared) {
 	if (data.target == '@normal')
 		return { state: !old || ctx.delete(conf, id) ? 'valid' : 'failed' };
 
-	let target = null;
-	if (data.target == '@shared') {
-		if (!shared.plan)
-			return { state: 'choose_shared' };
-		if (!prepare_auto(ctx, active, shared.plan))
-			return { state: 'shared_conflict' };
-		target = shared.plan.id;
-	} else if (data.target != '@direct') {
-		if (!length(filter(nodes, node => node['.name'] == data.target)))
-			return { state: 'conflict' };
-		target = data.target;
-	}
+	// A per-device node starts another Xray and dnsmasq in PassWall2.
+	if (data.target != '@direct')
+		return { state: 'invalid', message: 'Выбор сервера для устройства временно отключен. Выбери «По правилам сайтов» или «Все напрямую»' };
 	if ((!old && !ctx.set(conf, id, 'acl_rule')) ||
 		!set_options(ctx, conf, id, {
 			enabled: '1', remarks: 'Doxfie ' + mac, sources: [mac],
-			mode: target ? '1' : '0', node: target,
+			mode: '0', node: null,
 			doxfie_owner: '1', doxfie_mac: mac
 		}) || !ctx.set(conf, '@global[0]', 'acl_enable', '1'))
 		return { state: 'failed' };
@@ -1305,7 +1296,7 @@ function action(name, data, ctx, active, nodes, shared) {
 	} else if (name == 'rules') {
 		result = configured_routes(ctx, active, data, nodes, shared);
 	} else if (name == 'device') {
-		result = device_route(ctx, active, data, nodes, shared);
+		result = device_route(ctx, active, data);
 	} else {
 		return { state: 'invalid' };
 	}

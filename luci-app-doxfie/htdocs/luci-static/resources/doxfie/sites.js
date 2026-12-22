@@ -15,23 +15,18 @@ const { presetIntro, presetRows, proxyOverrideWarning } = dxPresets;
 
 function sites(data, ui) {
 	const shunt = data.shunt;
-	const summary = shunt ? row('Остальные сайты', routeLabel(shunt.fallback)) :
-		row('Маршрут для сайтов', modeLabel(data));
-	const sections = [];
-	const rules = shunt?.shared && data.management;
-	if (rules) {
-		sections.push(section(sitesAndServicesLabel, [
-			...(shunt.shared.auto_available ? [presetIntro()] : []),
+	if (!shunt?.shared || !data.management)
+		return [section('Маршрутизация', [row('Маршрут для сайтов', shunt ? routeLabel(shunt.fallback) : modeLabel(data))])];
+
+	const intro = presetIntro(false, shunt);
+	return [
+		section(sitesAndServicesLabel, [
+			...(intro ? [intro] : []),
 			...presetRows(data, ui, false)
-		]), listsSection(data, ui));
-	}
-	const routing = [summary];
-	if (shunt?.fallback?.kind === 'direct')
-		routing.push(E('p', { class: 'dx-note dx-help' }, 'Сайты без отдельных правил открываются без VPN'));
-	if (rules)
-		routing.push(...geoCheck(data, ui));
-	sections.push(section(rules ? 'Правила и категории' : 'Маршрутизация', routing));
-	return sections;
+		]),
+		listsSection(data, ui),
+		section('Проверка правил и категорий', geoCheck(data, ui))
+	];
 }
 
 const listHostname = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -138,31 +133,43 @@ function listCard(data, ui, list) {
 	};
 	const field = E('div', { class: 'dx-sub-field dx-list-name' });
 	const titleId = 'dx-list-name-' + key;
-	const display = E('span', { class: 'dx-input dx-sub-link dx-sub-display' });
+	const nameText = E('span', { class: 'dx-list-name-text' });
+	nameText.addEventListener('click', () => toggle.click());
+	const display = E('span', { class: 'dx-sub-link dx-sub-display' }, [nameText]);
 	const pencil = editButton('Редактировать название списка', () => startEdit(true), disabled);
 	const showName = () => {
-		display.textContent = (ui.listDrafts.get(key) ?? list).name || 'Новый список';
-		display.title = display.textContent;
+		nameText.textContent = (ui.listDrafts.get(key) ?? list).name.trim() || 'Новый список';
 		field.replaceChildren(display, ...(L.hasViewPermission() ? [pencil] : []));
 		target.setAttribute('aria-label', 'Сервер для списка «' + display.textContent + '»');
 		toggle.setAttribute('aria-label', 'Записи списка «' + display.textContent + '»');
 	};
 	const startEdit = focus => {
 		const previous = (ui.listDrafts.get(key) ?? list).name;
+		const rename = name => {
+			edit(next => { next.name = name; });
+			const add = ui.panel.querySelector('.dx-list-new');
+			const geo = ui.panel.querySelector('#dx-geo-list');
+			if (add)
+				add.disabled = disabled || !!unnamedList(ui);
+			if (geo) {
+				const option = Array.from(geo.options).find(item => item.value === key);
+				if (option)
+					option.textContent = name.trim() || 'Без названия';
+				syncNewOption(geo, ui);
+			}
+		};
 		const title = editInput(titleId, 'Название списка', previous, {
 			class: 'dx-input dx-sub-link', maxlength: 40, placeholder: 'Название списка'
 		});
 		title.disabled = disabled;
-		title.addEventListener('input', () => {
-			edit(next => { next.name = title.value; });
-		});
+		title.addEventListener('input', () => rename(title.value));
 		title.addEventListener('blur', showName, { once: true });
 		const finish = () => {
 			title.blur();
 			pencil.focus({ preventScroll: true });
 		};
 		editKeys(title, title, finish, () => {
-			edit(next => { next.name = previous; });
+			rename(previous);
 			finish();
 		});
 		field.replaceChildren(title);
@@ -274,20 +281,32 @@ function listCard(data, ui, list) {
 				updated.querySelector('.dx-list-entries').scrollTop = scroll;
 			}
 		}, disabled, 'dx-list-target-' + key, 'Выбрать сервер');
-	const remove = actionButton('Удалить список', async () => {
-		const name = current.name.trim() || 'Новый список';
-		if (!await confirmDeleteList('«' + name + '»' + (list.id ? ' будет удален при сохранении изменений' : ' не будет создан')))
-			return;
+	const remove = actionButton(list.id ? 'Удалить список' : 'Отменить создание', async () => {
+		const name = current.name.trim();
+		let resize;
 		if (list.id) {
+			if (!await confirmDeleteList('«' + name + '» будет удален при сохранении изменений'))
+				return;
 			ui.listDrafts.set(key, { ...list, revision: current.revision ?? data.management.lists_revision,
 				remove: true, previous: ui.listDrafts.get(key) });
 		} else {
+			if ((name || current.entries.length || view.input.trim()) && !await dxComponents.confirmDialog({
+				title: 'Отменить создание списка?', text: 'Черновик и его записи будут потеряны',
+				cancel: 'Вернуться', confirm: 'Отменить создание', danger: true
+			}))
+				return;
+			resize = heightMotion(card.parentElement);
 			ui.listDrafts.delete(key);
 			ui.listView.delete(key);
+			ui.listWarnings.delete(key);
+			ui.setError(action);
+			if (ui.geoList === key)
+				ui.geoList = null;
 		}
 		ui.updateSitesBar();
 		ui.draw();
-	}, disabled, { variant: 'danger', className: 'dx-list-delete' });
+		resize?.(ui.panel.querySelector('.dx-list-editor'));
+	}, disabled, { variant: list.id ? 'danger' : 'secondary', className: 'dx-list-delete' });
 	const tools = E('div', { class: 'dx-row dx-list-tools dx-list-actions' }, [remove]);
 	const content = E('div', { class: 'dx-list-content' }, [
 		searchRow,
@@ -319,7 +338,7 @@ function listCard(data, ui, list) {
 		caption, target, toggle
 	]), ...proxyOverrideWarning(data, current.target, ui), body, ...ui.errors(action));
 	showName();
-	if (!list.id && !current.name && L.hasViewPermission())
+	if (!list.id && !current.name.trim() && L.hasViewPermission())
 		startEdit(false);
 	syncOpen();
 	return card;
@@ -432,10 +451,11 @@ function geoRows(data, ui, view, categoryTag, disabled) {
 	const selectList = value => {
 		const lists = [...data.management.lists.map(list => ui.listDrafts.get(list.id) ?? list),
 			...newLists(ui)].filter(list => !list.remove);
-		const options = [['new', 'Новый список'], ...lists.map(list => [list.id || list.key, list.name || 'Без названия'])];
+		const options = [['new', 'Новый список'], ...lists.map(list => [list.id || list.key, list.name.trim() || 'Без названия'])];
 		const selected = options.some(([id]) => id === ui.geoList) ? ui.geoList : lists[0]?.id || lists[0]?.key || 'new';
 		const fields = control('Добавить в список', options, selected, key => { ui.geoList = key; },
 			disabled, 'dx-geo-list');
+		syncNewOption(fields[1], ui);
 		return E('div', { class: 'dx-row dx-list-tools' }, [...fields, actionButton('Добавить', () => {
 			ui.addEntryToList(fields[1].value, value);
 		}, disabled)]);
@@ -503,7 +523,7 @@ function geoRows(data, ui, view, categoryTag, disabled) {
 	} else if (result?.route) {
 		const route = result.route;
 		const proxy = data.proxies?.find(item => item.id === route.target);
-		const icon = route.kind === 'auto' ? E('img', { class: 'dx-geo-gauge', src: dxRouting.assets + '/gauge.svg', alt: '' }) :
+		const icon = route.kind === 'auto' ? E('img', { class: 'dx-geo-route-icon', src: dxRouting.autoRouteIcon, alt: '' }) :
 			route.kind === 'node' && !proxy ? dxRouting.bridgeFlag(route) : null;
 		const via = proxy ? 'Прокси · ' + proxy.name : route.kind === 'disabled' ? 'VPN выключен' :
 			route.kind === 'unknown' ? 'Маршрут не определен' : routeLabel(route);
@@ -538,11 +558,22 @@ function newLists(ui) {
 	return [...ui.listDrafts.values()].filter(list => !list.id).reverse();
 }
 
+function unnamedList(ui) {
+	return newLists(ui).find(list => !list.name.trim());
+}
+
+function syncNewOption(select, ui) {
+	const pending = unnamedList(ui);
+	select.options[0].disabled = !!pending;
+	if (pending && select.value === 'new')
+		select.value = ui.geoList = pending.key;
+}
+
 function listsSection(data, ui) {
 	const lists = data.management.lists;
 	const create = newLists(ui);
 	const add = actionButton('Добавить', () => ui.addEntryToList('new', null),
-		ui.busy || !L.hasViewPermission(), { className: 'dx-list-new' });
+		ui.busy || !L.hasViewPermission() || !!unnamedList(ui), { className: 'dx-list-new' });
 	const hint = checkDescription('Выбери сервер для группы доменов', 'Объедини домены в список и выбери для них общий сервер');
 	const block = section('Мои списки', [
 		listIntro(hint, add, lists.length || create.length),
@@ -602,6 +633,8 @@ function bindLists(ui) {
 
 	let sequence = 0;
 	ui.addEntryToList = (key, value) => {
+		if (key === 'new' && unnamedList(ui))
+			return;
 		const creating = key === 'new';
 		if (creating)
 			key = 'new-' + (++sequence);

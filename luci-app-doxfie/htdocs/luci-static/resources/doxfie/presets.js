@@ -70,10 +70,15 @@ function proxyOverrideWarning(data, target, ui) {
 	])];
 }
 
-function presetIntro(wizard = false) {
-	const hint = 'Автовыбор использует доступный сервер с наименьшей задержкой';
-	return E('div', { class: 'dx-row dx-help dx-check-intro' },
-		wizard ? 'Выбери сервер для каждого сервиса. ' + hint : hint);
+function presetIntro(wizard = false, shunt) {
+	const hints = [];
+	if (wizard)
+		hints.push('Выбери сервер для каждого сервиса');
+	if (wizard || shunt?.shared?.auto_available)
+		hints.push('Автовыбор использует сервер с наименьшей задержкой');
+	if (shunt?.fallback?.kind === 'direct')
+		hints.push('Остальные сайты открываются без VPN');
+	return hints.length ? E('div', { class: 'dx-row dx-help dx-check-intro' }, hints.join('. ')) : null;
 }
 
 function presetRows(data, ui, wizard) {
@@ -128,8 +133,8 @@ function presetRows(data, ui, wizard) {
 				target => ui.editConfig(config => { config.presets.find(row => row.id === id).target = target; }, wizard),
 				presetDisabled, 'dx-p-target-' + id, 'Выбрать сервер');
 			select.setAttribute('aria-label', serverLabel.textContent);
-			select.title = (blocked ? 'Доступ закрыт. Выбери сервер' : select.selectedOptions[0]?.textContent) ||
-				serverLabel.textContent;
+			if (blocked)
+				select.title = 'Доступ закрыт. Выбери сервер';
 			select.classList.toggle('dx-preset-blocked', blocked);
 			if (invalid)
 				select.setAttribute('aria-invalid', 'true');
