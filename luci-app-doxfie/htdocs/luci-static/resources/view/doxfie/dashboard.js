@@ -37,10 +37,75 @@ const tabs = [
 	{ id: 'service', label: 'Обслуживание', compact: 'Сервис', icon: 'service' }
 ];
 
-return view.extend({
-	load: fetchOverview,
+// LuCI caches view modules. Share one stylesheet per document, including in-flight loads.
+let styles;
+let styleRetries = 0;
+function loadStyles() {
+	if (styles)
+		return styles;
+	const version = L.env?.resource_version;
+	const href = new URL(assets + '/dashboard.css', document.baseURI);
+	if (version)
+		href.searchParams.set('v', version);
+	// A timed-out request may still be in flight. Do not join it on retry.
+	if (styleRetries)
+		href.searchParams.set('retry', styleRetries);
+	styles = new Promise(resolve => {
+		const link = E('link', { rel: 'stylesheet', href: href.href });
+		const finish = ready => {
+			clearTimeout(timer);
+			link.onload = link.onerror = null;
+			if (!ready) {
+				link.remove();
+				styleRetries++;
+				styles = null;
+			}
+			resolve(ready);
+		};
+		const timer = setTimeout(() => finish(false), 15000);
+		link.onload = () => finish(true);
+		link.onerror = () => finish(false);
+		document.head.append(link);
+	});
+	return styles;
+}
 
-	render(initial) {
+return view.extend({
+	load() {
+		return Promise.all([fetchOverview(), loadStyles()]);
+	},
+
+	render([initial, ready]) {
+		if (!ready) {
+			// Only the host theme is available when the dashboard stylesheet fails.
+			const message = E('p', { role: 'alert' }, 'Не удалось загрузить стили DoxfieVPN');
+			const retry = E('button', { type: 'button', class: 'cbi-button' }, 'Повторить');
+			const error = E('div', { class: 'alert-message warning' }, [message, retry]);
+			retry.addEventListener('click', async () => {
+				if (retry.disabled)
+					return;
+				retry.disabled = true;
+				retry.textContent = 'Загружаем…';
+				const loaded = await loadStyles();
+				if (!error.isConnected)
+					return;
+				if (loaded) {
+					const root = this.render([initial, true]);
+					error.replaceWith(root);
+					const title = root.querySelector('h1:not([hidden])');
+					if (title) {
+						title.tabIndex = -1;
+						title.focus();
+					}
+				} else {
+					retry.textContent = 'Повторить';
+					retry.disabled = false;
+					retry.focus();
+				}
+			});
+			return error;
+		}
+
 		let data = initial;
 		let activeTab;
 		let pendingAction;
@@ -50,9 +115,8 @@ return view.extend({
 		const errors = new Map();
 		const tabsContent = E('div');
 		const panel = E('div', { class: 'dx-panel' }, [tabsContent]);
-		let stylesReady = false;
 		const offerUpdate = () => {
-			if (stylesReady && panel.isConnected && data?.configured && !navigation.hidden &&
+			if (panel.isConnected && data?.configured && !navigation.hidden &&
 				activeTab !== 'service' && !ui.busy && !ui.proxyEdit && !ui.subscriptionEditing && L.hasViewPermission())
 				offerPanelUpdate(ui);
 		};
@@ -465,14 +529,9 @@ return view.extend({
 				}
 			});
 		}
-		// Follow LuCI's JS cache key even when the package version stays unchanged.
-		const version = L.env?.resource_version || initial?.management?.versions?.doxfie;
-		const stylesheet = `${assets}/dashboard.css${version ? `?v=${encodeURIComponent(version)}` : ''}`;
+		// The first draw happens before LuCI attaches the view.
+		requestAnimationFrame(offerUpdate);
 		return E('div', { class: 'dx' }, [
-			E('link', { rel: 'stylesheet', href: stylesheet, load: () => {
-				stylesReady = true;
-				offerUpdate();
-			} }),
 			E('div', { class: 'dx-shell' }, [
 				heading, navigation, recovery, panel, bar, toast
 			])

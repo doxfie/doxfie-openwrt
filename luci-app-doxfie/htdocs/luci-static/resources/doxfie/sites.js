@@ -437,7 +437,6 @@ function geoCheck(data, ui) {
 		{ className: 'dx-list-tag dx-geo-tag' });
 	const check = ui.action('geo_lookup', 'Проверить', () => lookup(input.value), disabled, 'Проверяем…');
 	const header = [
-		E('label', { class: 'dx-note dx-help dx-geo-label', for: input.id }, 'Домен, IP-адрес или код категории'),
 		E('div', { class: 'dx-row dx-search-tools' }, [input, check]),
 		E('div', { class: 'dx-note dx-help dx-geo-examples' }, [
 			E('span', {}, 'Примеры'), categoryTag('geosite:anthropic'), categoryTag('geoip:telegram')

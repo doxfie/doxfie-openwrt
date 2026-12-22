@@ -918,7 +918,6 @@ html.dx-resizing { overflow-anchor: none; }
 	.dx .dx-geo-result .dx-list-tools > .dx-label { flex-basis: 100%; }
 	.dx .dx-geo-result .dx-route-select { flex: 1; min-width: 0; height: var(--button-height); }
 }
-.dx .dx-geo-label { display: block; margin-block: 12px 0; }
 
 .dx .dx-geo-examples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
 .dx .dx-geo-tag { padding: 4px 7px; grid-template-columns: minmax(0, 1fr); line-height: 18px; color: var(--text); text-align: left; }
