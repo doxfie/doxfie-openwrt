@@ -71,6 +71,7 @@ function dnsCard(ui, checking) {
 		const same = selected && !dns.legacy;
 		rows.push(buttonControl([label, E('span', { class: 'dx-value' }, value)], () => chooseDns(ui, dns, p.id),
 			disabled || !!dns.reason || same, 'dx-row dx-link-row', {
+			id: 'dx-dns-' + p.id,
 				'aria-pressed': String(selected)
 			}));
 	}

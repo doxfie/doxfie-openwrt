@@ -3,22 +3,12 @@
 'require doxfie.components as dxComponents';
 'require doxfie.routing as dxRouting';
 
-const { switchButton, switchMotion, confirmDialog, control, emptyList } = dxComponents;
+const { compactSwitch, confirmDialog, confirmRestart, control, emptyList } = dxComponents;
 const { sharedRoute, siteChoices, defaultTarget } = dxRouting;
 
 function presetSwitch(label, checked, onChange, disabled, id, protectionFor) {
-	const button = switchButton(protectionFor ? label + ' — ' + protectionFor : label,
-		{ id, 'aria-checked': String(!!checked) }, true);
-	button.disabled = !!disabled;
-	button.addEventListener('click', async () => {
-		const animate = switchMotion(button);
-		await onChange(!checked);
-		const updated = document.getElementById(id);
-		if (!updated || updated === button)
-			return;
-		updated.focus({ preventScroll: true });
-		animate?.(updated);
-	});
+	const button = compactSwitch(protectionFor ? label + ' — ' + protectionFor : label,
+		id, checked, disabled, onChange);
 	const control = E('div', { class: 'dx-preset-toggle' + (protectionFor ? ' dx-preset-protection' : '') }, [
 		button, E('label', { class: 'dx-label', for: id }, label)
 	]);
@@ -123,11 +113,7 @@ function presetRows(data, ui, wizard) {
 		}
 		if (preset.enabled) {
 			const blocked = preset.target === '_blackhole';
-			const values = siteChoices(data, !!data.shunt?.shared?.auto_available || preset.target === sharedRoute);
-			if (preset.target === '_direct' || preset.target === '_default')
-				values.unshift([preset.target, preset.target === '_direct' ? 'Напрямую' : 'Маршрут PassWall2']);
-			if (blocked)
-				values.unshift(['_blackhole', 'Доступ закрыт']);
+			const values = siteChoices(data, !!data.shunt?.shared?.auto_available || preset.target === sharedRoute, preset.target);
 			const selected = values.some(([value]) => value === preset.target) ? preset.target : '';
 			const [serverLabel, select] = control('Сервер для ' + name, values, selected,
 				target => ui.editConfig(config => { config.presets.find(row => row.id === id).target = target; }, wizard),
@@ -157,16 +143,16 @@ function draftRevision(data) {
 }
 
 function bindPresets(ui) {
-	ui.configuration = wizard => {
-		const defaults = wizard && !ui.data.management.setup_checking;
+	ui.configuration = (wizard, data = ui.data) => {
+		const defaults = wizard && !data.management.setup_checking;
 		return {
-			profile: ui.data.shunt?.id,
-			revision: ui.data.shunt?.shared?.revision,
-			presets: ui.data.management.presets.map(preset => {
+			profile: data.shunt?.id,
+			revision: data.shunt?.shared?.revision,
+			presets: data.management.presets.map(preset => {
 				const enabled = preset.enabled || (defaults && preset.default && preset.owned);
 				const strict = preset.enabled ? preset.strict && preset.id !== 'openai' :
 					!!(defaults && presetProtectionAvailable(preset));
-				const target = preset.target || (wizard && enabled ? defaultTarget(ui.data) : '');
+				const target = preset.target || (wizard && enabled ? defaultTarget(data) : '');
 				return { id: preset.id, enabled, strict, target, expected: preset.raw,
 					expected_linked: preset.linked, expected_strict: preset.strict };
 			})
@@ -175,6 +161,8 @@ function bindPresets(ui) {
 	ui.editConfig = (edit, wizard) => {
 		if (wizard && !ui.configDraft)
 			ui.wizardDraftRevision = draftRevision(ui.data);
+		if (!wizard && !ui.configDraft)
+			ui.presetBaseline = ui.configuration(false);
 		ui.configDraft ??= ui.configuration(wizard);
 		edit(ui.configDraft);
 		if (!wizard) {
@@ -192,6 +180,28 @@ function bindPresets(ui) {
 			ui.setError('rules');
 		}
 		ui.draw();
+	};
+	ui.applyConfiguration = async wizard => {
+		if (ui.busy || !ui.data.shunt?.shared)
+			return;
+		const config = ui.configDraft ?? ui.configuration(wizard);
+		if (!ui.validConfiguration(config))
+			return;
+		if (!wizard && ui.data.enabled && !await confirmRestart('Сохранить правила?'))
+			return;
+		const reply = await ui.run('rules', config, wizard ? '' : 'Правила сохранены',
+			wizard ? { start: () => ui.applyWizard(config) } : {});
+		if (reply?.state === 'done') {
+			ui.configDraft = null;
+			if (wizard) {
+				ui.wizardPage = undefined;
+				ui.services = null;
+				ui.serviceCheckState = null;
+				await ui.checkWizard();
+			}
+			ui.draw();
+		}
+		return reply;
 	};
 	ui.validConfiguration = config => {
 		const available = new Set(siteChoices(ui.data, false).map(([id]) => id));

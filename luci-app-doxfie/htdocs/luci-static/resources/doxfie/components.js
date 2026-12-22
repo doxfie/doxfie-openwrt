@@ -57,6 +57,7 @@ function confirmDialog({ title, text, confirm, danger, cancel = 'Отмена', 
 		const previous = document.activeElement;
 		const cancelButton = actionButton(cancel);
 		const okButton = actionButton(confirm, null, false, { variant: danger ? 'danger' : 'primary' });
+		content?.classList.add('dx-dialog-content');
 		const box = E('div', {
 			class: 'dx-modal-box', role: content ? 'dialog' : 'alertdialog', 'aria-modal': 'true',
 			'aria-labelledby': 'dx-modal-title', ...(text ? { 'aria-describedby': 'dx-modal-text' } : {})
@@ -213,6 +214,23 @@ function switchButton(label, attributes, small = false) {
 	return buttonControl([E('span', { class: 'dx-switch-knob', 'aria-hidden': 'true' })],
 		null, false, small ? 'dx-switch dx-switch-small' : 'dx-switch',
 		{ role: 'switch', 'aria-label': label, ...attributes });
+}
+
+// Compact switches are replaced by the owning view when their state changes.
+function compactSwitch(label, id, checked, disabled, onChange, attributes = {}) {
+	const button = switchButton(label, { id, 'aria-checked': String(!!checked), ...attributes }, true);
+	button.disabled = !!disabled;
+	button.addEventListener('click', async () => {
+		const animate = switchMotion(button);
+		await onChange(!checked);
+		const next = document.getElementById(id);
+		if (!next || next === button)
+			return;
+		if (document.activeElement === document.body || document.activeElement === next)
+			next.focus({ preventScroll: true });
+		animate?.(next);
+	});
+	return button;
 }
 
 function motionTiming(element) {
@@ -393,9 +411,10 @@ function row(label, value, leading) {
 	]);
 }
 
-function linkRow(label, href) {
-	return E('a', { class: 'dx-row dx-link-row', href }, [
+function linkRow(label, href, value, attributes = {}) {
+	return E('a', { class: 'dx-row dx-link-row', href, ...attributes }, [
 		E('span', { class: 'dx-label' }, label),
+		...(value ? [value] : []),
 		E('span', { class: 'dx-chevron', 'aria-hidden': 'true' })
 	]);
 }
@@ -540,7 +559,7 @@ function editKeys(field, input, accept, cancel) {
 }
 
 return baseclass.extend({
-	switchButton, switchMotion, heightMotion, suspendAnchoring, disclosure, confirmDialog, control, copyButton, copyText, motionAllowed,
+	switchButton, compactSwitch, switchMotion, heightMotion, suspendAnchoring, disclosure, confirmDialog, control, copyButton, copyText, motionAllowed,
 	buttonControl, actionButton, pendingButton, actionRow, emptyList, listIntro, segments, checkDescription, editKeys, editButton, section, editInput, statusTransition, row, dot, linkRow,
 	latencyValue, checkedServices, confirmDeleteList, restartWarning, confirmRestart, labeled, switchRow,
 	connectionWarning, waitForMotion

@@ -97,7 +97,9 @@ function subscriptionLinkRow(data, ui, canEdit, saveError) {
 		field.append(edit);
 	}
 	return E('div', { class: 'dx-row dx-sub-link-row' + (ui.subscriptionEditing ? ' dx-sub-editing' : '') }, [
-		field, ...(url ? subscriptionCopy(url, ui) : []), ...(saveError ? [saveError] : [])
+		field, ...(url ? subscriptionCopy(url, ui) : []),
+		...(ui.subscriptionEditing ? [actionButton('Отмена', () => ui.cancelSubscriptionEdit(), ui.busy)] : []),
+		...(saveError ? [saveError] : [])
 	]);
 }
 
@@ -198,12 +200,14 @@ function bindSubscription(ui) {
 		}
 	};
 
+	ui.subscriptionChanged = () => ui.subscriptionUrl !== ui.originalSubscription;
 	const cancelOutsideSubscription = event => {
-		if (!ui.busy && !event.target.closest('.dx-sub-link-row'))
+		if (!ui.busy && !ui.subscriptionChanged() && !event.target.closest('.dx-sub-link-row'))
 			ui.cancelSubscriptionEdit(false);
 	};
 	ui.startSubscriptionEdit = url => {
 		ui.subscriptionUrl = url;
+		ui.originalSubscription = url;
 		ui.subscriptionEditing = true;
 		document.addEventListener('click', cancelOutsideSubscription);
 		ui.setError('subscription_save');
@@ -213,7 +217,7 @@ function bindSubscription(ui) {
 	ui.cancelSubscriptionEdit = (restoreFocus = true) => {
 		document.removeEventListener('click', cancelOutsideSubscription);
 		ui.subscriptionEditing = false;
-		ui.subscriptionUrl = '';
+		ui.originalSubscription = ui.subscriptionUrl = '';
 		ui.setError('subscription_save');
 		ui.draw();
 		if (restoreFocus)
@@ -234,7 +238,7 @@ function bindSubscription(ui) {
 			const wasEditing = ui.subscriptionEditing;
 			document.removeEventListener('click', cancelOutsideSubscription);
 			ui.subscriptionEditing = false;
-			ui.subscriptionUrl = '';
+			ui.originalSubscription = ui.subscriptionUrl = '';
 			ui.draw();
 			if (wasEditing)
 				ui.focusAction('subscription_edit');

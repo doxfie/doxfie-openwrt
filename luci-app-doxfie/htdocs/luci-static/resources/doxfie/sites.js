@@ -109,11 +109,7 @@ function listCard(data, ui, list) {
 			E('div', { class: 'dx-row' }, [E('span', { class: 'dx-label' }, 'Будет удален список «' + list.name + '»'), undo])
 		]);
 	}
-	const choices = siteChoices(data, !current.strict && !!data.shunt?.shared?.auto_available);
-	if (current.target === '_blackhole')
-		choices.unshift(['_blackhole', 'Доступ закрыт']);
-	if (current.target === '_direct' || current.target === '_default')
-		choices.unshift([current.target, current.target === '_direct' ? 'Напрямую' : 'Маршрут PassWall2']);
+	const choices = siteChoices(data, !current.strict && !!data.shunt?.shared?.auto_available, current.target);
 	if (current.target && !choices.some(([id]) => id === current.target))
 		choices.push([current.target, 'Сервер недоступен']);
 	const count = E('span', { class: 'dx-help dx-list-count' });
@@ -140,6 +136,10 @@ function listCard(data, ui, list) {
 	const showName = () => {
 		nameText.textContent = (ui.listDrafts.get(key) ?? list).name.trim() || 'Новый список';
 		field.replaceChildren(display, ...(L.hasViewPermission() ? [pencil] : []));
+		const context = ' «' + display.textContent + '»';
+		pencil.setAttribute('aria-label', pencil.title = 'Редактировать название списка' + context);
+		input.setAttribute('aria-label', 'Записи списка' + context);
+		search.setAttribute('aria-label', 'Поиск по списку' + context);
 		target.setAttribute('aria-label', 'Сервер для списка «' + display.textContent + '»');
 		toggle.setAttribute('aria-label', 'Записи списка «' + display.textContent + '»');
 	};
@@ -187,6 +187,7 @@ function listCard(data, ui, list) {
 	const feedback = E('p', { class: 'dx-note dx-help dx-list-feedback', role: 'status' }, view.feedback || '');
 	input.addEventListener('input', () => {
 		view.input = input.value;
+		ui.updateSitesBar();
 		view.feedback = feedback.textContent = '';
 		input.setCustomValidity('');
 	});
@@ -199,7 +200,7 @@ function listCard(data, ui, list) {
 		input.setRangeText(text.replace(/[\r\n]+/g, ' '), input.selectionStart, input.selectionEnd, 'end');
 		input.dispatchEvent(new Event('input'));
 	});
-	const add = () => {
+	const add = (saving = false) => {
 		// Preserve commas inside a URL path or query while accepting comma-separated hosts.
 		const values = view.input.trim().split(/\s+|,(?=https?:\/\/)/i).flatMap(token =>
 			/^https?:\/\/[^/?#,]+[/?#]/i.test(token) ? [token] : token.split(',')).filter(Boolean);
@@ -208,22 +209,29 @@ function listCard(data, ui, list) {
 		if (!parsed.length || parsed.includes(null) || unique.size > listLimit) {
 			input.setCustomValidity(unique.size > listLimit ? 'В списке может быть до 500 записей' :
 				'Проверь домен, IP-адрес или код категории');
+			input.focus();
 			input.reportValidity();
-			return;
+			return false;
 		}
 		const duplicates = current.entries.length + parsed.length - unique.size;
 		view.feedback = !duplicates ? '' : parsed.length === 1 ? 'Эта запись уже есть в списке' :
 			'Пропущено повторов: ' + duplicates;
 		if (unique.size === current.entries.length) {
 			feedback.textContent = view.feedback;
-			input.focus({ preventScroll: true });
-			input.select();
-			return;
+			if (saving)
+				view.input = input.value = '';
+			else {
+				input.focus({ preventScroll: true });
+				input.select();
+			}
+			return true;
 		}
 		view.input = input.value = '';
 		view.search = search.value = '';
 		updateEntries([...unique]);
-		input.focus({ preventScroll: true });
+		if (!saving)
+			input.focus({ preventScroll: true });
+		return true;
 	};
 	input.addEventListener('keydown', event => {
 		if (event.key === 'Enter' && !event.isComposing) {
@@ -231,11 +239,16 @@ function listCard(data, ui, list) {
 			add();
 		}
 	});
-	const search = E('input', { class: 'dx-input', type: 'search', placeholder: 'Поиск',
-		'aria-label': 'Поиск по списку', value: view.search });
+	const search = editInput('dx-list-search-' + key, 'Поиск по списку', view.search, {
+		type: 'search', placeholder: 'Поиск'
+	});
 	const searchRow = E('div', { class: 'dx-row dx-list-search' }, [search]);
 	const entries = E('div', { class: 'dx-list-entries' });
-	const addButton = actionButton('Добавить', add, disabled);
+	entries.addEventListener('scroll', () => {
+		if (entries.isConnected && view.open)
+			view.scroll = entries.scrollTop;
+	});
+	const addButton = actionButton('Добавить', () => add(), disabled);
 	addButton.addEventListener('mousedown', event => {
 		if (event.button === 0 && document.activeElement === input)
 			event.preventDefault();
@@ -259,27 +272,33 @@ function listCard(data, ui, list) {
 		const query = view.search.trim().toLowerCase();
 		const filtered = current.entries.filter(entry => entry.toLowerCase().includes(query));
 		updateCount(query ? filtered.length : null);
-		dom.content(entries, filtered.length ? filtered.map(entry => listTag(entry,
+		dom.content(entries, filtered.length ? filtered.map((entry, index) => listTag(entry,
 			() => {
 				view.feedback = '';
 				updateEntries(current.entries.filter(value => value !== entry));
+				const remaining = entries.querySelectorAll('button');
+				(remaining[index] || remaining[index - 1] || input).focus({ preventScroll: true });
 			}, disabled)) :
 			[emptyList(query ? 'Совпадений нет' : 'В списке пока нет записей', { inline: true })]);
 	};
 	search.addEventListener('input', () => { view.search = search.value; drawEntries(); });
-	if (view.open)
+	if (view.open) {
 		drawEntries();
+		if (view.scroll)
+			requestAnimationFrame(() => {
+				if (entries.isConnected)
+					entries.scrollTop = view.scroll;
+			});
+	}
 	const [, target] = control('Сервер', choices, current.target,
 		value => {
 			const resize = heightMotion(card);
-			const scroll = entries.scrollTop;
+			view.scroll = entries.scrollTop;
 			edit(next => { next.target = value; });
 			ui.draw();
 			const updated = document.getElementById(card.id);
-			if (updated && updated !== card) {
+			if (updated && updated !== card)
 				resize?.(updated);
-				updated.querySelector('.dx-list-entries').scrollTop = scroll;
-			}
 		}, disabled, 'dx-list-target-' + key, 'Выбрать сервер');
 	const remove = actionButton(list.id ? 'Удалить список' : 'Отменить создание', async () => {
 		const name = current.name.trim();
@@ -326,6 +345,13 @@ function listCard(data, ui, list) {
 			drawEntries();
 		syncOpen();
 	});
+	view.addPending = () => {
+		if (!card.isConnected || disabled)
+			return false;
+		if (!view.open)
+			toggle.click();
+		return add(true);
+	};
 	const caption = E('div', { class: 'dx-list-caption' }, [field]);
 	const syncOpen = () => {
 		if (view.open)
@@ -411,6 +437,7 @@ function geoCheck(data, ui) {
 		{ className: 'dx-list-tag dx-geo-tag' });
 	const check = ui.action('geo_lookup', 'Проверить', () => lookup(input.value), disabled, 'Проверяем…');
 	const header = [
+		E('label', { class: 'dx-note dx-help dx-geo-label', for: input.id }, 'Домен, IP-адрес или код категории'),
 		E('div', { class: 'dx-row dx-search-tools' }, [input, check]),
 		E('div', { class: 'dx-note dx-help dx-geo-examples' }, [
 			E('span', {}, 'Примеры'), categoryTag('geosite:anthropic'), categoryTag('geoip:telegram')
@@ -467,6 +494,7 @@ function geoRows(data, ui, view, categoryTag, disabled) {
 		});
 		search.disabled = disabled;
 		const matches = E('div', { class: 'dx-list-content' });
+		let pageFocus;
 		const renderPage = page => {
 			const resize = matches.isConnected && heightMotion(matches);
 			count.textContent = page.search ? 'Найдено ' + page.matched + ' из ' + page.total : entryCount(page.total, false);
@@ -489,12 +517,19 @@ function geoRows(data, ui, view, categoryTag, disabled) {
 		};
 		view.updatePage = error => {
 			if (ui.geoJob) {
+				if (matches.contains(document.activeElement))
+					pageFocus = [...matches.querySelectorAll('button')].indexOf(document.activeElement);
 				matches.querySelectorAll('button').forEach(button => { button.disabled = true; });
 				if (ui.geoJob.kind === 'search')
 					count.textContent = 'Ищем…';
 				return;
 			}
 			renderPage(ui.geoResult);
+			if (pageFocus != null && document.activeElement === document.body) {
+				const buttons = matches.querySelectorAll('button');
+				(buttons[pageFocus]?.disabled ? matches.querySelector('button:enabled') : buttons[pageFocus])?.focus();
+			}
+			pageFocus = null;
 			if (error)
 				count.textContent = error;
 		};
@@ -584,7 +619,78 @@ function listsSection(data, ui) {
 	return block;
 }
 
+// Review the fresh snapshot without committing. Never overwrite untouched presets.
+async function reviewSites(ui, snapshot) {
+	if (!snapshot.management || snapshot.management.setup || !snapshot.shunt?.shared ||
+		snapshot.shunt.id !== ui.data.shunt?.id)
+		return false;
+	const lines = [];
+	const describe = (item, protection) => {
+		if (!item)
+			return 'Отсутствует';
+		if (item.remove)
+			return 'Удаление';
+		if (item.enabled === false)
+			return 'Выключено';
+		const target = siteChoices(snapshot, true, item.target).find(([id]) => id === item.target)?.[1] || 'Недоступен';
+		const status = protection ? (item.strict ? ', защита включена' : ', защита выключена') : '';
+		return [target + status, ...(item.entries || []).map(entry => entry.replace(/^domain:/, ''))].join('\n');
+	};
+	const compare = (name, current, draft) => {
+		const protection = current?.strict || draft.strict;
+		lines.push(E('section', {}, [
+			E('h3', {}, name),
+			E('dl', {}, [
+				E('dt', {}, 'На роутере'), E('dd', {}, describe(current, protection)),
+				E('dt', {}, 'Черновик'), E('dd', {}, describe(draft, protection))
+			])
+		]));
+	};
+	const config = ui.configuration(false, snapshot);
+	for (const draft of ui.configDraft?.presets ?? []) {
+		const original = ui.presetBaseline?.presets.find(item => item.id === draft.id);
+		if (original && original.enabled === draft.enabled && original.strict === draft.strict && original.target === draft.target)
+			continue;
+		const preset = snapshot.management.presets.find(item => item.id === draft.id);
+		if (!preset?.owned)
+			return false;
+		const current = config.presets.find(item => item.id === draft.id);
+		compare(preset.name, current, draft);
+		Object.assign(current, { enabled: draft.enabled, strict: draft.strict, target: draft.target });
+	}
+	for (const draft of ui.listDrafts.values()) {
+		const current = snapshot.management.lists.find(item => item.id === draft.id);
+		compare(current && current.name !== draft.name ? current.name + ' → ' + draft.name : draft.name, current, draft);
+	}
+	if (!await confirmDialog({
+		title: 'Настройки изменились',
+		text: 'Перенести твои изменения в новые настройки? После сверки нажми «Сохранить» на вкладке «Сайты»',
+		content: E('div', { class: 'dx-review', tabindex: '-1', role: 'region', 'aria-label': 'Сравнение изменений' }, lines),
+		confirm: 'Перенести', cancel: 'Вернуться'
+	}))
+		return false;
+	if (ui.configDraft) {
+		ui.presetBaseline = ui.configuration(false, snapshot);
+		ui.configDraft = config;
+	}
+	for (const [key, draft] of ui.listDrafts) {
+		if (draft.id && !snapshot.management.lists.some(item => item.id === draft.id)) {
+			if (draft.remove) {
+				ui.listDrafts.delete(key);
+				continue;
+			}
+			draft.key = key;
+			draft.id = '';
+		}
+		draft.revision = snapshot.management.lists_revision;
+		if (draft.previous)
+			draft.previous.revision = draft.revision;
+	}
+	return true;
+}
+
 function bindLists(ui) {
+	ui.reviewSites = snapshot => reviewSites(ui, snapshot);
 	ui.listDrafts = new Map();
 	ui.listView = new Map();
 	ui.listWarnings = new Map();
@@ -670,7 +776,11 @@ function bindLists(ui) {
 		if (head && (value || head.getBoundingClientRect().bottom > window.innerHeight - 80))
 			head.scrollIntoView({ block: 'nearest', behavior: motionAllowed.matches ? 'smooth' : 'instant' });
 	};
+	ui.pendingEntries = () => [...ui.listView].filter(([key, view]) =>
+		view.input.trim() && !ui.listDrafts.get(key)?.remove);
 	ui.discardSites = () => {
+		for (const [, view] of ui.pendingEntries())
+			view.input = '';
 		ui.configDraft = null;
 		ui.invalidPresets = null;
 		for (const key of ui.listDrafts.keys()) {
@@ -680,6 +790,23 @@ function bindLists(ui) {
 		ui.listDrafts.clear();
 	};
 	ui.saveSites = async () => {
+		// A collapsed editor can still contain text that has not passed validation.
+		const pending = ui.pendingEntries();
+		if (pending.length) {
+			if (!await confirmDialog({
+				title: 'Добавить введенные записи?',
+				text: 'В списках остались записи, которые еще не добавлены. Проверь их перед сохранением',
+				confirm: 'Добавить', cancel: 'Вернуться'
+			}))
+				return;
+			for (const [, view] of pending) {
+				if (ui.busy || !view.addPending?.())
+					return;
+			}
+			ui.updateSitesBar();
+			if (!ui.listDrafts.size && !ui.configDraft)
+				return;
+		}
 		const checked = (ui.geoResult?.route || ui.geoJob?.kind === 'check') && listEntry(ui.geoInput);
 		const refreshRoute = () => checked && ui.requestGeo(checked, 'refresh');
 		if (!ui.listDrafts.size) {
@@ -717,7 +844,26 @@ function bindLists(ui) {
 			return;
 		const save = () => ui.run('sites_save', payload, 'Изменения сохранены', { key: 'rules' });
 		let reply = await save();
-		if (reply?.state === 'list_overlap') {
+		while (reply?.state === 'list_overlap' || reply?.state === 'list_restart_confirmation') {
+			if (reply.state === 'list_restart_confirmation') {
+				if (payload.accept_restart || !ui.data.enabled ||
+					ui.data.management.lists_revision !== payload.lists_revision ||
+					ui.data.shunt?.shared?.revision !== payload.revision) {
+					ui.setError('rules', 'Состояние VPN изменилось. Проверь настройки перед сохранением');
+					ui.draw();
+					return;
+				}
+				if (!await confirmRestart('VPN включен. Сохранить изменения?'))
+					return;
+				payload.accept_restart = true;
+				reply = await save();
+				continue;
+			}
+			if (payload.accept_overlap) {
+				ui.setError('rules', 'Проверь пересечения записей и повтори сохранение');
+				ui.draw();
+				return;
+			}
 			const examples = reply.warnings.slice(0, 4).map(warning =>
 				warning.value.replace(/^domain:/, '') + ' уже входит в правило «' + warning.name + '»');
 			if (!await confirmDialog({

@@ -44,13 +44,10 @@ function home(data, ui) {
 	const support = data.support;
 	const protectionWarning = needsProtectionCheck(data);
 	const state = section('Состояние', [
-		...(support ? [E('a', { class: 'dx-row dx-link-row', href: '#service',
-			'data-dx-support-home': '', hidden: support.mode === 'off' ? '' : null }, [
-			E('span', { class: 'dx-label' }, 'Доступ для поддержки'),
+		...(support ? [linkRow('Доступ для поддержки', '#service',
 			E('span', { class: 'dx-value dx-support-timer', 'data-dx-support-home-status': '' },
 				supportRemaining(supportSeconds(support)) || supportStatus(support)),
-			E('span', { class: 'dx-chevron', 'aria-hidden': 'true' })
-		])] : []),
+			{ 'data-dx-support-home': '', hidden: support.mode === 'off' ? '' : null })] : []),
 		...(protectionWarning ? [row('Защита от прямого доступа', 'Требует проверки', dot('bad'))] : [])
 	]);
 	state.dataset.dxHomeState = '';

@@ -4,7 +4,7 @@
 'require doxfie.routing as dxRouting';
 
 const {
-	labeled, control, buttonControl, actionButton, actionRow, listIntro, segments, row, dot, switchButton, switchMotion, heightMotion, section, confirmDialog, connectionWarning
+	labeled, control, buttonControl, actionButton, actionRow, listIntro, segments, row, dot, compactSwitch, heightMotion, section, confirmDialog, connectionWarning
 } = dxComponents;
 const { proxyTypes, proxyTypeName } = dxRouting;
 
@@ -106,6 +106,7 @@ function proxyEditor(draft, busy, ui) {
 		input.disabled = busy;
 		input.value = draft[key] ?? '';
 		input.addEventListener('input', () => {
+			draft.dirty = true;
 			draft[key] = input.value;
 			input.setCustomValidity('');
 			if (key !== 'name') {
@@ -120,7 +121,7 @@ function proxyEditor(draft, busy, ui) {
 	};
 	const change = values => {
 		reset();
-		Object.assign(draft, values);
+		Object.assign(draft, values, { dirty: true });
 		drawEditor(ui);
 	};
 	const fromLink = () => {
@@ -162,15 +163,8 @@ function proxyEditor(draft, busy, ui) {
 		]));
 		if (draft.kind === 'https')
 			rows.push(field('sni', 'Имя в сертификате (SNI)', 'По умолчанию: адрес прокси', 'text', { maxlength: 253 }));
-		const auth = switchButton('Авторизация', { id: 'dx-proxy-auth', 'aria-checked': String(draft.auth !== 'none') }, true);
-		auth.disabled = busy;
-		auth.addEventListener('click', () => {
-			const animate = switchMotion(auth);
-			change({ auth: draft.auth === 'none' ? 'set' : 'none', username: '', password: '', url: '' });
-			const next = document.getElementById(auth.id);
-			next?.focus({ preventScroll: true });
-			if (next) animate?.(next);
-		});
+		const auth = compactSwitch('Авторизация', 'dx-proxy-auth', draft.auth !== 'none', busy, enabled =>
+			change({ auth: enabled ? 'set' : 'none', username: '', password: '', url: '' }));
 		rows.push(E('div', { class: 'dx-row' }, labeled('Авторизация', auth)));
 		if (draft.auth === 'keep')
 			rows.push(actionRow('Используются сохраненные логин и пароль',
@@ -278,6 +272,7 @@ function personalProxies(data, busy, ui) {
 			...ui.errors('proxy_test:' + proxy.id, 'proxy_delete:' + proxy.id)
 		];
 	});
+	rows.unshift(...ui.errors('proxy_restart'));
 	if (ui.proxyEdit?.id === '')
 		rows.push(proxyEditor(ui.proxyEdit, disabled, ui));
 	const add = actionButton('Добавить', () => startEditor(ui), disabled);
@@ -294,17 +289,8 @@ function connectionSettings(data, busy, ui) {
 	const id = 'dx-xray-destination';
 	const label = 'Использовать домен вместо IP-адреса';
 	const enabled = data.xray.override_destination;
-	const button = switchButton(label, { id, 'aria-checked': String(enabled), 'aria-describedby': id + '-help' }, true);
-	button.disabled = busy || !L.hasViewPermission();
-	button.addEventListener('click', async () => {
-		const animate = switchMotion(button);
-		await ui.setXrayDestination(!enabled);
-		const updated = document.getElementById(id);
-		if (updated && updated !== button) {
-			updated.focus({ preventScroll: true });
-			animate?.(updated);
-		}
-	});
+	const button = compactSwitch(label, id, enabled, busy || !L.hasViewPermission(),
+		ui.setXrayDestination, { 'aria-describedby': id + '-help' });
 	return section('Настройки подключения', [
 		E('div', { class: 'dx-row', 'aria-busy': String(ui.pending('xray_settings')) }, labeled(label, button)),
 		E('p', { class: 'dx-note', id: id + '-help' },
@@ -326,6 +312,7 @@ function bindProxies(ui) {
 			confirm: 'Сохранить'
 		}))
 			return;
+		ui.setError('proxy_restart');
 		const save = extra => ui.run('proxy_save', { ...payload, ...extra }, 'Прокси сохранен',
 			{ key: 'proxy_save:' + payload.id });
 		const askOverride = restart => confirmDialog({
@@ -343,7 +330,13 @@ function bindProxies(ui) {
 		if (reply?.state === 'done' || reply?.state === 'restart_failed') {
 			ui.proxyEdit = null;
 			ui.proxyResults.delete(payload.id);
+			if (reply.state === 'restart_failed') {
+				ui.setError('proxy_save:' + payload.id);
+				ui.setError('proxy_restart', 'Прокси сохранен, но PassWall2 не перезапустился. Проверь работу VPN');
+			}
 			drawEditor(ui);
+			if (reply.state === 'restart_failed' && ui.activeTab === 'servers')
+				ui.panel.querySelector('[data-dx-error="proxy_restart"] button')?.focus();
 			if (!staged && reply.state === 'done' && ui.data.xray?.override_destination === false &&
 				await askOverride(ui.data.enabled))
 				await saveXrayDestination(true, false);

@@ -58,8 +58,10 @@ function defaultTarget(data) {
 	return data.shunt?.shared?.auto_available ? sharedRoute : data.nodes.length === 1 ? data.nodes[0].id : '';
 }
 
-function siteChoices(data, sharedAvailable) {
+function siteChoices(data, sharedAvailable, current) {
+	const special = { _blackhole: 'Доступ закрыт', _direct: 'Напрямую', _default: 'Маршрут PassWall2' };
 	return [
+		...(Object.hasOwn(special, current) ? [[current, special[current]]] : []),
 		...(sharedAvailable ? [[sharedRoute, 'Автовыбор', { icon: autoRouteIcon }]] : []),
 		...serverOptions(data.nodes),
 		...(data.proxies ?? []).map(proxy => [proxy.id, 'Прокси · ' + proxy.name + ' · ' + proxyTypeName[proxy.kind], { group: 'Личные прокси' }])

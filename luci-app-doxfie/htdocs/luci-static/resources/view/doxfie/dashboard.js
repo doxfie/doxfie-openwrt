@@ -34,7 +34,7 @@ const tabs = [
 	{ id: 'servers', label: 'Серверы', icon: 'servers' },
 	{ id: 'sites', label: 'Сайты', icon: 'sites' },
 	{ id: 'devices', label: 'Устройства', icon: 'devices' },
-	{ id: 'service', label: 'Обслуживание', icon: 'service' }
+	{ id: 'service', label: 'Обслуживание', compact: 'Сервис', icon: 'service' }
 ];
 
 return view.extend({
@@ -44,6 +44,8 @@ return view.extend({
 		let data = initial;
 		let activeTab;
 		let pendingAction;
+		let readVersion = 0;
+		let conflictSnapshot;
 		let toastTimer;
 		const errors = new Map();
 		const tabsContent = E('div');
@@ -51,10 +53,11 @@ return view.extend({
 		let stylesReady = false;
 		const offerUpdate = () => {
 			if (stylesReady && panel.isConnected && data?.configured && !navigation.hidden &&
-				activeTab !== 'service' && !ui.busy && L.hasViewPermission())
+				activeTab !== 'service' && !ui.busy && !ui.proxyEdit && !ui.subscriptionEditing && L.hasViewPermission())
 				offerPanelUpdate(ui);
 		};
-		const links = tabs.map(tab => E('a', { 'aria-label': tab.label, href: `#${tab.id}`, class: `dx-tab dx-tab-${tab.icon}` }, tab.label));
+		const links = tabs.map(tab => E('a', { href: '#' + tab.id, class: 'dx-tab dx-tab-' + tab.icon },
+			tab.compact ? [E('span', { class: 'dx-tab-full' }, tab.label), E('span', { class: 'dx-tab-short' }, tab.compact)] : tab.label));
 		const heading = E('h1', { class: 'dx-page-title' }, 'DoxfieVPN');
 		const navigation = E('nav', { class: 'dx-nav', 'aria-label': 'DoxfieVPN' }, links);
 		const toast = E('div', { class: 'dx-toast', role: 'status', 'aria-atomic': 'true' });
@@ -66,18 +69,19 @@ return view.extend({
 			draw: () => draw()
 		};
 		const retry = actionButton('Повторить');
-		const applyButton = actionButton('Сохранить', null, false, { variant: 'primary' });
+		ui.pending = key => pendingAction === key;
+		ui.action = dxComponents.pendingButton.bind(null, ui);
+		const applyButton = ui.action('rules', 'Сохранить', null, false, 'Сохраняем…', { variant: 'primary' });
 		const discardButton = actionButton('Отмена');
 		const applyNote = E('div', { class: 'dx-route-note', role: 'status' });
 		const dismissApply = actionButton('Закрыть', () => {
 			ui.setError('rules');
 			drawBar();
+			(applyButton.hidden ? links.find(link => link.hash === '#sites') : applyButton)?.focus();
 		});
 		const bar = E('div', { class: 'dx-card dx-route-actions', hidden: '' }, [
 			applyNote, E('div', { class: 'dx-route-buttons' }, [dismissApply, discardButton, applyButton])
 		]);
-		ui.pending = key => pendingAction === key;
-		ui.action = dxComponents.pendingButton.bind(null, ui);
 		const focusAction = key => [...panel.querySelectorAll('[data-dx-action]')]
 			.find(button => button.dataset.dxAction === key)?.focus({ preventScroll: true });
 		ui.setError = (key, message) => {
@@ -96,7 +100,30 @@ return view.extend({
 					focusAction(key);
 				})
 			]));
-		const hasDrafts = () => !!ui.configDraft || ui.listDrafts.size > 0;
+		const hasDrafts = () => !!ui.configDraft || ui.listDrafts.size > 0 || ui.pendingEntries().length > 0;
+		const recovery = E('div', { class: 'dx-card dx-action-error dx-recovery', hidden: '' });
+		// Suspend the original operation until a read succeeds. Never replay a write.
+		const waitForOverview = message => new Promise(resolve => {
+			const read = actionButton('Повторить чтение', async () => {
+				if (read.disabled)
+					return;
+				read.disabled = true;
+				const snapshot = await fetchOverview();
+				read.disabled = false;
+				if (!snapshot) {
+					read.focus();
+					return;
+				}
+				recovery.replaceChildren();
+				recovery.hidden = true;
+				panel.inert = navigation.inert = false;
+				resolve(snapshot);
+			});
+			recovery.replaceChildren(E('span', { role: 'alert' }, message), read);
+			panel.inert = navigation.inert = true;
+			recovery.hidden = false;
+			read.focus();
+		});
 		const drawBar = () => {
 			const hint = panel.querySelector('.dx-geo-saved');
 			if (hint)
@@ -106,17 +133,35 @@ return view.extend({
 			bar.hidden = activeTab !== 'sites' || !!data?.management?.setup || (!hasDrafts() && !saving && !error);
 			applyNote.textContent = error || 'Есть несохраненные изменения';
 			applyNote.classList.toggle('dx-route-error', !!error);
-			applyButton.textContent = saving ? 'Сохраняем…' : 'Сохранить';
+			applyButton.setPending(saving);
 			applyButton.hidden = !hasDrafts() && !saving;
 			discardButton.hidden = !hasDrafts();
 			dismissApply.hidden = !error;
-			applyButton.disabled = saving || ui.busy;
+			applyButton.disabled = ui.busy && !saving;
 			discardButton.disabled = saving || ui.busy;
 		};
 		ui.updateSitesBar = () => {
 			ui.setError('rules');
 			drawBar();
 		};
+		// Keep keyboard focus clear of the mobile navigation and the sticky save bar.
+		const revealFocus = () => {
+			const target = document.activeElement;
+			if (!panel.contains(target) || !target.matches(':focus-visible'))
+				return;
+			const rect = target.getBoundingClientRect();
+			const boundary = Math.min(innerHeight, bar.hidden ? Infinity : bar.getBoundingClientRect().top,
+				getComputedStyle(navigation).position === 'fixed' && !navigation.hidden ?
+					navigation.getBoundingClientRect().top : Infinity);
+			if (rect.bottom > boundary || rect.top < 0)
+				target.scrollIntoView({ block: 'center', behavior: 'instant' });
+		};
+		panel.addEventListener('focusin', () => requestAnimationFrame(revealFocus));
+		const barSize = new ResizeObserver(() => {
+			toast.style.setProperty('--actions-height', bar.hidden ? '0px' : bar.offsetHeight + 'px');
+			revealFocus();
+		});
+		barSize.observe(bar);
 		let closingPicker;
 		let pickerDeadline = 0;
 		let pickerFrame = null;
@@ -126,7 +171,8 @@ return view.extend({
 			const picker = getComputedStyle(event.target, '::picker(select)');
 			if (picker.overlay === 'auto') {
 				closingPicker = event.target;
-				pickerDeadline = picker.transitionProperty.includes('overlay') ? performance.now() + 250 : 0;
+				const duration = parseFloat(getComputedStyle(panel).getPropertyValue('--duration-fast'));
+				pickerDeadline = picker.transitionProperty.includes('overlay') ? performance.now() + duration + 100 : 0;
 			}
 		}, true);
 		const draw = () => {
@@ -148,12 +194,13 @@ return view.extend({
 			}
 			const focusedPicker = closingPicker?.contains(document.activeElement) ? closingPicker.id : null;
 			closingPicker = null;
+			const focusedId = panel.contains(document.activeElement) ? document.activeElement.id : '';
 			const focusedAction = panel.contains(document.activeElement) ? document.activeElement?.dataset.dxAction : null;
 			const focusedOverride = document.activeElement?.id === 'dx-xray-destination';
 			const visibleTabs = data?.management ? tabs : tabs.slice(0, 3);
 			if (window.location.hash === '#dns')
 				window.history.replaceState(null, '', '#servers');
-			const id = visibleTabs.find(tab => tab.id === window.location.hash.slice(1))?.id ?? 'home';
+			const id = leaving || panel.inert ? activeTab : visibleTabs.find(tab => tab.id === window.location.hash.slice(1))?.id ?? 'home';
 			navigation.hidden = !!data?.management?.setup;
 			heading.hidden = navigation.hidden;
 			links.forEach((link, i) => { link.hidden = i >= visibleTabs.length; });
@@ -197,17 +244,20 @@ return view.extend({
 			animateLink?.();
 			ui.animateVpnSwitch?.(ui.vpnSwitch);
 			ui.animateVpnSwitch = null;
-			if ((ui.focusProxyOverride || focusedOverride) && id === 'servers') {
+			const focusOverride = (ui.focusProxyOverride || focusedOverride) && id === 'servers';
+			if (focusOverride) {
 				const input = panel.querySelector('#dx-xray-destination');
 				if (ui.focusProxyOverride)
 					input?.scrollIntoView({ block: 'center' });
 				ui.focusProxyOverride = false;
 				input?.focus({ preventScroll: true });
 			}
-			if (focusedAction)
-				focusAction(focusedAction);
-			else if (focusedPicker)
-				document.getElementById(focusedPicker)?.focus({ preventScroll: true });
+			if (!animate && !focusOverride) {
+				if (focusedAction)
+					focusAction(focusedAction);
+				else if (focusedPicker || focusedId)
+					document.getElementById(focusedPicker || focusedId)?.focus({ preventScroll: true });
+			}
 			drawBar();
 			if (editorScroll !== null && window.scrollY !== editorScroll)
 				window.scrollTo(0, editorScroll);
@@ -216,8 +266,13 @@ return view.extend({
 		};
 		discardButton.addEventListener('click', () => {
 			ui.discardSites();
+			if (conflictSnapshot) {
+				data = conflictSnapshot;
+				conflictSnapshot = null;
+			}
 			ui.setError('rules');
 			draw();
+			links.find(link => link.hash === '#sites')?.focus();
 		});
 		applyButton.addEventListener('click', () => {
 			if (!ui.busy && hasDrafts())
@@ -239,7 +294,10 @@ return view.extend({
 		ui.run = async (action, payload, success, { refresh = true, key = action, start } = {}) => {
 			if (ui.busy)
 				return null;
+			const originId = document.activeElement?.id;
+			const originTab = activeTab;
 			ui.cancelGeo();
+			readVersion++;
 			ui.busy = true;
 			pendingAction = key;
 			ui.setError(key);
@@ -289,8 +347,25 @@ return view.extend({
 					reply = ui.vpnTarget && updated && !updated.running ? { state: 'vpn_not_running' } :
 						{ state: 'unknown', message: 'Не удалось подтвердить состояние VPN.' };
 			}
-			if (updated)
+			if (refresh && !updated && ['done', 'restart_failed'].includes(reply.state) &&
+				!['checks', 'panel_check', 'panel_update', 'panel_rollback', 'zapret_install'].includes(action)) {
+				updated = await waitForOverview(reply.state === 'restart_failed' ?
+					'Перезапуск не удался. Данные на экране устарели' :
+					'Изменения приняты. Не удалось прочитать настройки, данные на экране могут быть устаревшими');
+			}
+			if (reply.state === 'conflict' && key === 'rules' && !data.management.setup) {
+				const reviewed = updated && !document.querySelector('.dx-modal') && await ui.reviewSites(updated);
+				reply.message = reviewed ? 'Черновик перенесен. Проверь изменения перед сохранением' :
+					'Сохранение отменено. Черновик остался на странице. Повтори сохранение для сверки';
+				if (!reviewed) {
+					conflictSnapshot = updated;
+					updated = null;
+				}
+			}
+			if (updated) {
+				conflictSnapshot = null;
 				data = updated;
+			}
 			if (key === 'vpn')
 				ui.vpnStartFailed = ui.vpnTarget && !!updated && !updated.running && reply.state !== 'done';
 			if (['subscription_save', 'subscription_refresh', 'restore', 'reset'].includes(action) &&
@@ -319,6 +394,12 @@ return view.extend({
 				ui.setError(key, reply.message || message);
 			}
 			draw();
+			if (originTab === activeTab && document.activeElement === document.body && !document.querySelector('.dx-modal')) {
+				if (originId)
+					document.getElementById(originId)?.focus({ preventScroll: true });
+				if (document.activeElement === document.body && key === 'rules' && !data.management?.setup)
+					(applyButton.hidden ? links.find(link => link.hash === '#sites') : applyButton)?.focus({ preventScroll: true });
+			}
 			return reply;
 		};
 
@@ -333,19 +414,57 @@ return view.extend({
 		const storeWizard = bindWizard(ui);
 		bindSupport(ui);
 
-		window.addEventListener('hashchange', () => {
-			if (window.location.hash !== '#servers')
-				ui.proxyEdit = null;
+		const editorChanged = () => ui.proxyEdit?.dirty || (ui.subscriptionEditing && ui.subscriptionChanged());
+		window.addEventListener('beforeunload', event => {
+			if (panel.isConnected && !data?.management?.setup && (hasDrafts() || editorChanged())) {
+				event.preventDefault();
+				event.returnValue = true;
+			}
+		});
+		let leaving = false;
+		window.addEventListener('hashchange', async () => {
+			if (!panel.isConnected || leaving)
+				return;
+			if (panel.inert) {
+				window.history.replaceState(null, '', '#' + activeTab);
+				return;
+			}
+			const previous = activeTab;
+			if (window.location.hash !== '#' + previous && !data?.management?.setup) {
+				const proxy = previous === 'servers' && ui.proxyEdit;
+				const subscription = previous === 'home' && ui.subscriptionEditing;
+				if (editorChanged()) {
+					leaving = true;
+					const discard = !ui.busy && !document.querySelector('.dx-modal') && await dxComponents.confirmDialog({
+						title: 'Закрыть без сохранения?', text: 'Введенные данные будут потеряны',
+						confirm: 'Закрыть', cancel: 'Вернуться', danger: true
+					});
+					leaving = false;
+					if (!discard) {
+						window.history.replaceState(null, '', '#' + previous);
+						return;
+					}
+				}
+				if (proxy)
+					ui.proxyEdit = null;
+				if (subscription)
+					ui.cancelSubscriptionEdit(false);
+			}
 			draw();
 		});
 		draw();
-		if (L.hasViewPermission() && data?.management?.check_due && !data.management.setup)
+		if (L.hasViewPermission() && data?.management?.check_due && !data.management.setup) {
+			const requestVersion = readVersion;
 			send('panel_cached', {}).then(async reply => {
-				if (reply.state === 'done') {
-					data = await fetchOverview() ?? data;
+				if (reply.state === 'done' && requestVersion === readVersion) {
+					const latest = await fetchOverview();
+					if (!latest || requestVersion !== readVersion)
+						return;
+					data = latest;
 					draw();
 				}
 			});
+		}
 		// Follow LuCI's JS cache key even when the package version stays unchanged.
 		const version = L.env?.resource_version || initial?.management?.versions?.doxfie;
 		const stylesheet = `${assets}/dashboard.css${version ? `?v=${encodeURIComponent(version)}` : ''}`;
@@ -355,7 +474,7 @@ return view.extend({
 				offerUpdate();
 			} }),
 			E('div', { class: 'dx-shell' }, [
-				heading, navigation, panel, bar, toast
+				heading, navigation, recovery, panel, bar, toast
 			])
 		]);
 	},

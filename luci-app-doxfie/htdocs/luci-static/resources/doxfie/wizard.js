@@ -7,7 +7,7 @@
 'require doxfie.presets as dxPresets';
 'require doxfie.api as dxApi';
 
-const { buttonControl, actionButton, actionRow, section, row, statusTransition, checkedServices, control, confirmRestart } = dxComponents;
+const { buttonControl, actionButton, actionRow, section, row, statusTransition, checkedServices, control } = dxComponents;
 const { wizardSubscription } = dxSubscription;
 const { supportCard } = dxSupport;
 const { sitesAndServicesLabel } = dxRouting;
@@ -176,28 +176,7 @@ function bindWizard(ui) {
 		if (reply?.state === 'done')
 			await ui.checkWizard();
 	};
-	ui.applyConfiguration = async wizard => {
-		if (ui.busy || !ui.data.shunt?.shared)
-			return;
-		const config = ui.configDraft ?? ui.configuration(wizard);
-		if (!ui.validConfiguration(config))
-			return;
-		if (!wizard && ui.data.enabled && !await confirmRestart('Сохранить правила?'))
-			return;
-		const reply = await ui.run('rules', config, wizard ? '' : 'Правила сохранены',
-			wizard ? { start: () => applyWizard(config) } : {});
-		if (reply?.state === 'done') {
-			ui.configDraft = null;
-			if (wizard) {
-				ui.wizardPage = undefined;
-				ui.services = null;
-				ui.serviceCheckState = null;
-				await ui.checkWizard();
-			}
-			ui.draw();
-		}
-		return reply;
-	};
+	ui.applyWizard = applyWizard;
 
 	if (ui.data?.management?.setup) {
 		try {
