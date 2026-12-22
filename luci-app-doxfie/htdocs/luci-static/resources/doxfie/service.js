@@ -133,13 +133,14 @@ function updateDetails(update, ui) {
 	const notes = releaseNotes(update);
 	if (!notes.length)
 		return [];
-	const details = E('details', {}, [E('summary', {}, 'Что изменится'), ...notes]);
-	details.open = ui.updateDetailsVersion === update.version;
-	details.addEventListener('toggle', () => {
-		if (details.isConnected)
-			ui.updateDetailsVersion = details.open ? update.version : null;
-	});
-	return [details];
+	const content = E('div', { class: 'dx-list-content' }, notes);
+	const { body, toggle } = dxComponents.disclosure('update-notes', content,
+		ui.updateDetailsVersion === update.version, open => {
+			ui.updateDetailsVersion = open ? update.version : null;
+		});
+	toggle.classList.add('dx-update-toggle');
+	toggle.prepend('Что изменится');
+	return [E('div', {}, [toggle, body])];
 }
 
 async function installPanelUpdate(ui, version) {

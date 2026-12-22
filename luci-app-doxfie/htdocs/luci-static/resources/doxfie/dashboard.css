@@ -715,7 +715,16 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx .dx-update-version { display: grid; gap: 2px; margin: 0; color: inherit; font: inherit; }
 .dx .dx-update-version strong, .dx .dx-update-version .dx-help { font: inherit; }
 .dx .dx-update-version strong { font-weight: 600; }
-.dx .dx-update summary { padding: 6px 0; color: inherit; font: inherit; cursor: pointer; }
+.dx .dx-list-toggle.dx-update-toggle {
+	position: static;
+	justify-content: flex-start;
+	gap: 8px;
+	height: auto;
+	padding: 6px 0;
+	color: inherit;
+	font: inherit;
+}
+.dx-update-toggle .dx-chevron { order: -1; }
 :is(.dx, .dx-modal) .dx-update-release + .dx-update-release { margin-top: 12px; }
 :is(.dx, .dx-modal) .dx-update-release h3 { margin: 0; padding: 0; color: var(--text); font: inherit; font-weight: 600; }
 :is(.dx, .dx-modal) .dx-update ul { margin: 6px 0 0; padding-inline-start: 20px; color: inherit; font: inherit; list-style: disc outside; overflow-wrap: anywhere; }
@@ -833,7 +842,19 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx .dx-section:has(.dx-list-tools) { scroll-margin-top: 52px; }
 .dx .dx-list-tools { flex-wrap: wrap; }
 .dx-list-editor { overflow: hidden; }
-.dx-list-card { margin-top: 10px; overflow-anchor: none; }
+html.dx-resizing { overflow-anchor: none; }
+.dx-list-card { position: relative; overflow: hidden; overflow-anchor: none; border-top: 1px solid var(--line); }
+.dx-list-card::after {
+	content: '';
+	position: absolute;
+	inset-block: 0;
+	inset-inline-start: 0;
+	width: 1px;
+	background: var(--accent);
+	opacity: 0;
+	pointer-events: none;
+}
+.dx-list-card:has(> .dx-list-body:not([inert]))::after { opacity: 1; }
 .dx .dx-list-actions { border-top: 1px solid var(--line); gap: 8px; }
 .dx-list-actions .dx-list-count { margin-inline-end: auto; }
 .dx .dx-list-feedback:empty { display: none; }
@@ -905,6 +926,7 @@ body:has(> .dx-modal) { overflow: hidden; }
 }
 @media (prefers-reduced-motion: no-preference) {
 	.dx .dx-list-head { transition: background-color var(--motion-fast); }
+	.dx-list-card::after { transition: opacity var(--motion-normal); }
 	.dx-list-body { transition: grid-template-rows var(--motion-normal); }
 	.dx-list-toggle .dx-chevron { transition: transform var(--motion-normal); }
 }

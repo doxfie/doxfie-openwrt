@@ -7,7 +7,7 @@
 'require doxfie.presets as dxPresets';
 
 const {
-	row, section, emptyList, listIntro, checkDescription, heightMotion, motionAllowed, buttonControl, actionButton, editButton, editInput, editKeys, control, confirmDeleteList,
+	row, section, emptyList, disclosure, listIntro, checkDescription, heightMotion, motionAllowed, buttonControl, actionButton, editButton, editInput, editKeys, control, confirmDeleteList,
 	confirmDialog, confirmRestart
 } = dxComponents;
 const { routeLabel, modeLabel, sitesAndServicesLabel, siteChoices, defaultTarget } = dxRouting;
@@ -84,20 +84,6 @@ function listTag(entry, remove, disabled) {
 	return E('div', { class: 'dx-list-tag' }, [tagValue(entry), button]);
 }
 
-function disclosure(key, content, open, onChange) {
-	const body = E('div', { class: 'dx-list-body', id: 'dx-list-body-' + key }, [content]);
-	const toggle = buttonControl([E('span', { class: 'dx-chevron', 'aria-hidden': 'true' })], () => {
-		setOpen(body.inert);
-		onChange(!body.inert);
-	}, false, 'dx-list-toggle', { 'aria-controls': body.id });
-	function setOpen(expanded) {
-		toggle.setAttribute('aria-expanded', String(expanded));
-		body.inert = !expanded;
-	}
-	setOpen(open);
-	return { body, toggle };
-}
-
 const listLimit = 500;
 const entryForms = new Intl.PluralRules('ru');
 function entryCount(total, limited = true) {
@@ -124,7 +110,7 @@ function listCard(data, ui, list) {
 			ui.updateSitesBar();
 			ui.draw();
 		}, disabled);
-		return E('div', { class: 'dx-card dx-list-card' }, [
+		return E('div', { class: 'dx-list-card' }, [
 			E('div', { class: 'dx-row' }, [E('span', { class: 'dx-label' }, 'Будет удален список «' + list.name + '»'), undo])
 		]);
 	}
@@ -136,7 +122,7 @@ function listCard(data, ui, list) {
 	if (current.target && !choices.some(([id]) => id === current.target))
 		choices.push([current.target, 'Сервер недоступен']);
 	const count = E('span', { class: 'dx-help dx-list-count' });
-	const card = E('div', { class: 'dx-card dx-list-card', id: 'dx-list-' + key });
+	const card = E('div', { class: 'dx-list-card', id: 'dx-list-' + key });
 	const edit = change => {
 		const next = ui.listDrafts.get(key) ?? {
 			...current, entries: [...current.entries], revision: data.management.lists_revision
@@ -365,6 +351,11 @@ function geoCheck(data, ui) {
 	input.disabled = disabled;
 	const output = E('div', { class: 'dx-list-content', 'aria-live': 'polite' });
 	const panel = E('div', { class: 'dx-list-body dx-geo-result' }, [output]);
+	const hideResult = () => {
+		if (!panel.inert && output.childElementCount)
+			dxComponents.suspendAnchoring(panel);
+		panel.inert = true;
+	};
 	input.addEventListener('input', () => {
 		ui.geoInput = input.value;
 		input.setCustomValidity('');
@@ -372,7 +363,7 @@ function geoCheck(data, ui) {
 		check.setPending(false);
 		ui.geoResult = null;
 		ui.setError('geo_lookup');
-		panel.inert = true;
+		hideResult();
 	});
 	const lookup = value => {
 		if (disabled || (ui.geoJob?.kind === 'check' && value === ui.geoInput))
@@ -385,7 +376,7 @@ function geoCheck(data, ui) {
 		}
 		if (value !== ui.geoInput) {
 			ui.geoResult = null;
-			panel.inert = true;
+			hideResult();
 		}
 		input.setCustomValidity('');
 		input.value = ui.geoInput = entry.replace(/^domain:/, '');
@@ -553,10 +544,12 @@ function listsSection(data, ui) {
 	const add = actionButton('Добавить', () => ui.addEntryToList('new', null),
 		ui.busy || !L.hasViewPermission(), { className: 'dx-list-new' });
 	const hint = checkDescription('Выбери сервер для группы доменов', 'Объедини домены в список и выбери для них общий сервер');
-	const block = section('Мои списки', [listIntro(hint, add, lists.length || create.length)]);
+	const block = section('Мои списки', [
+		listIntro(hint, add, lists.length || create.length),
+		E('div', { class: 'dx-list-editor' }, create.map(item => listCard(data, ui, item))),
+		...lists.map(list => listCard(data, ui, list))
+	]);
 	block.classList.add('dx-lists');
-	block.append(E('div', { class: 'dx-list-editor' }, create.map(item => listCard(data, ui, item))),
-		...lists.map(list => listCard(data, ui, list)));
 	return block;
 }
 

@@ -46,8 +46,8 @@ function pendingButton(ui, key, title, callback, disabled, busyTitle, options) {
 
 const motionAllowed = window.matchMedia('(prefers-reduced-motion: no-preference)');
 
-function waitForMotion(element) {
-	const animations = element?.getAnimations?.({ subtree: true }) ?? [];
+function waitForMotion(element, subtree = true) {
+	const animations = element?.getAnimations?.({ subtree }) ?? [];
 	return Promise.allSettled(animations.map(animation => animation.finished));
 }
 
@@ -224,17 +224,101 @@ function motionTiming(element) {
 	return duration && easing ? { duration, easing } : null;
 }
 
+// Reserve only the height the viewport would lose at the bottom of the page.
+// The tab contents keep their natural size, including while cards animate.
+let reservedPanel;
+function clearReserve() {
+	if (!reservedPanel)
+		return;
+	reservedPanel.style.removeProperty('min-height');
+	reservedPanel = null;
+	window.removeEventListener('scroll', trimReserve);
+	window.removeEventListener('resize', clearReserve);
+	window.removeEventListener('hashchange', clearReserve);
+}
+
+function requiredHeight(panel) {
+	const root = document.scrollingElement;
+	const remaining = Math.max(0, root.scrollHeight - root.clientHeight - window.scrollY);
+	return Math.max(0, panel.getBoundingClientRect().height - remaining);
+}
+
+function trimReserve() {
+	const panel = reservedPanel;
+	if (!panel)
+		return;
+	if (!panel.isConnected || window.scrollY <= 0)
+		return clearReserve();
+	const height = requiredHeight(panel);
+	if (!resizing && height <= panel.firstElementChild.getBoundingClientRect().height + 0.5)
+		return clearReserve();
+	panel.style.minHeight = height + 'px';
+}
+
+function reserveBottom(element) {
+	const panel = element.closest('.dx-panel');
+	if (!panel || window.scrollY <= 0)
+		return;
+	if (reservedPanel !== panel) {
+		clearReserve();
+		reservedPanel = panel;
+		window.addEventListener('scroll', trimReserve, { passive: true });
+		window.addEventListener('resize', clearReserve);
+		window.addEventListener('hashchange', clearReserve);
+	}
+	trimReserve();
+}
+
+// Chrome may restore a previous scroll position as the document grows again.
+// Keep manual scrolling available and release the guard after overlapping changes.
+let resizing = 0;
+function suspendAnchoring(element) {
+	resizing++;
+	document.documentElement.classList.add('dx-resizing');
+	reserveBottom(element);
+	requestAnimationFrame(async () => {
+		await waitForMotion(element, false);
+		requestAnimationFrame(() => {
+			resizing--;
+			if (!resizing) {
+				trimReserve();
+				document.documentElement.classList.remove('dx-resizing');
+			}
+		});
+	});
+}
+
 // Capture the visible height before LuCI replaces the card, including mid-transition.
 function heightMotion(element) {
+	if (element)
+		suspendAnchoring(element);
 	const timing = motionTiming(element);
 	if (!timing)
 		return null;
 	const height = getComputedStyle(element).height;
 	return next => {
 		const target = next && getComputedStyle(next).height;
-		if (target && target !== height)
+		if (target && target !== height) {
+			if (next !== element)
+				suspendAnchoring(next);
 			return next.animate([{ height }, { height: target }], timing);
+		}
 	};
+}
+
+function disclosure(key, content, open, onChange) {
+	const body = E('div', { class: 'dx-list-body', id: 'dx-list-body-' + key }, [content]);
+	const toggle = buttonControl([E('span', { class: 'dx-chevron', 'aria-hidden': 'true' })], () => {
+		suspendAnchoring(body);
+		setOpen(body.inert);
+		onChange(!body.inert);
+	}, false, 'dx-list-toggle', { 'aria-controls': body.id });
+	function setOpen(expanded) {
+		toggle.setAttribute('aria-expanded', String(expanded));
+		body.inert = !expanded;
+	}
+	setOpen(open);
+	return { body, toggle };
 }
 
 function switchMotion(button) {
@@ -456,7 +540,7 @@ function editKeys(field, input, accept, cancel) {
 }
 
 return baseclass.extend({
-	switchButton, switchMotion, heightMotion, confirmDialog, control, copyButton, copyText, motionAllowed,
+	switchButton, switchMotion, heightMotion, suspendAnchoring, disclosure, confirmDialog, control, copyButton, copyText, motionAllowed,
 	buttonControl, actionButton, pendingButton, actionRow, emptyList, listIntro, segments, checkDescription, editKeys, editButton, section, editInput, statusTransition, row, dot, linkRow,
 	latencyValue, checkedServices, confirmDeleteList, restartWarning, confirmRestart, labeled, switchRow,
 	connectionWarning, waitForMotion
