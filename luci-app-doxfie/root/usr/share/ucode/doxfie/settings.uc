@@ -403,6 +403,10 @@ function subscription_info(ctx) {
 	};
 }
 
+function supports_strict_shared(id) {
+	return id == 'dx_claude';
+}
+
 function preset_rows(ctx, active, rules) {
 	const list = [];
 	for (let p in presets()?.presets ?? []) {
@@ -414,7 +418,7 @@ function preset_rows(ctx, active, rules) {
 		push(list, {
 			id: p.id, name: p.name, icon: p.icon,
 			default: !!p.default, required: !!p.required, strict_default: !!p.strict_default,
-			protectable: !!p.leak, owned, enabled: !!route, strict,
+			protectable: supports_strict_shared(id) && !!p.leak, owned, enabled: !!route, strict,
 			target: rules[id]?.linked && active.doxfie_shared_mode != 'manual' ? '@shared' : route ?? '',
 			blocked: route == '_blackhole', raw: route ?? '', linked: !!rules[id]?.linked
 		});
@@ -543,10 +547,6 @@ function overlaps(ctx, active, id, entries) {
 		}
 	});
 	return { warnings, partial };
-}
-
-function supports_strict_shared(id) {
-	return id == 'dx_claude' || id == 'dx_openai';
 }
 
 // Callers validate eligibility separately. Shared rules follow the profile;
@@ -947,7 +947,22 @@ function update_preset_rule(ctx, section, preset, group) {
 	});
 }
 
+// Keep the route (including a previous block) when retiring ChatGPT protection.
+function retire_openai_protection(ctx) {
+	const profiles = [];
+	ctx.foreach(conf, 'nodes', node => {
+		if (node.dx_openai_dof_strict == '1')
+			push(profiles, node);
+	});
+	for (let node in profiles)
+		if (!set_options(ctx, conf, node['.name'], strict_options(node, 'dx_openai', false, null, null)))
+			return false;
+	return true;
+}
+
 function reconcile_catalog(ctx, previous, next) {
+	if (!retire_openai_protection(ctx))
+		return false;
 	const ids = map(next.presets, item => item.id);
 	for (let preset in previous?.presets ?? []) {
 		if (preset.id == 'other' || index(ids, preset.id) >= 0)
@@ -1034,7 +1049,7 @@ function configured_routes(ctx, shunt, data, nodes, shared) {
 			const same_direct = !entry.strict && index(['_direct', '_default'], entry.target) >= 0 &&
 				shunt[id] == entry.target;
 			const protectable = supports_strict_shared(id) || shunt[id + '_dof_strict'] == '1';
-			if (entry.strict && (!protectable || !p.leak))
+			if (entry.strict && (id == 'dx_openai' || !protectable || !p.leak))
 				return { state: 'invalid' };
 			if (entry.target == '@shared') {
 				if (entry.strict && !supports_strict_shared(id))
@@ -1331,4 +1346,4 @@ export { is_personal_proxy, proxy_public, proxy_host, proxy_kind, proxy_sni, pro
 export { list_rule, list_change, sites_change, rule_entries, reconcile_catalog, fakedns_options, sync_rule_fakedns, sync_profile_fakedns };
 export { device_route, dhcp_devices, auto_plan, prepare_auto, auto_used_elsewhere };
 export { active_profile, route_nodes, is_server, auto_group, auto_peer, renewed_server, service_checks };
-export { supports_strict_shared, passwall_snapshot, restore_passwall, commit_apply };
+export { supports_strict_shared, retire_openai_protection, passwall_snapshot, restore_passwall, commit_apply };

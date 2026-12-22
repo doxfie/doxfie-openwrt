@@ -491,6 +491,9 @@ function with_backup(payload, reset) {
 	if (!valid)
 		return { state: 'invalid_backup' };
 	const candidate = cursor(job + '/staging', job + '/deltas');
+	if (!settings.retire_openai_protection(candidate) ||
+		(length(candidate.changes(conf) ?? {}) && !candidate.commit(conf)))
+		return { state: 'invalid_backup' };
 	const root = candidate.get_all(conf, '@global[0]');
 	if (!root || (root.node && candidate.get(conf, root.node) != 'nodes'))
 		return { state: 'invalid_backup' };

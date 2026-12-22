@@ -182,15 +182,33 @@ const wizardResult = settings.configured_routes(first, start,
 	{linked: [], plan: wizardPlan, auto_id: wizardPlan.id});
 expect(wizardResult.state == 'valid' && settings.active_profile(first).doxfie_setup == 'checking' &&
 	settings.active_profile(first).dx_claude == wizardPlan.id, 'wizard initializes auto without a default picker');
+current = preset('claude', '@shared', false, 'valid', 'srv');
+expect(current.dx_claude == 'srv' && !current.dx_claude_dof_strict, 'Claude can run without protection');
 current = preset('claude', '@shared', true, 'valid', 'srv');
 expect(current.dx_claude == 'srv' &&
 	!current.dx_claude_dof_name && current.doxfie_shared_rules[0] == 'dx_claude', 'shared membership');
-preset('openai', '@shared', true, 'choose_shared', null);
+preset('openai', '@shared', false, 'choose_shared', null);
+preset('openai', '@shared', true, 'invalid', 'srv');
+preset('openai', 'proxy1', true, 'invalid', null);
+preset('openai', '_blackhole', true, 'invalid', null);
+const legacy = cursor();
+for (let key, value in { dx_openai: 'proxy1', dx_openai_dof_strict: '1', dx_openai_dof_proxy: 'proxy1',
+	dx_openai_dof_name: 'Old', dx_openai_dof_group: 'Group', dx_claude_dof_strict: '1', dx_claude: 'srv' })
+	legacy.set(conf, 'profile', key, value);
+expect(settings.reconcile_catalog(legacy, settings.presets(), settings.presets()), 'upgrade strict OpenAI');
+const upgraded = settings.active_profile(legacy);
+expect(upgraded.dx_openai == 'proxy1' && !upgraded.dx_openai_dof_strict && !upgraded.dx_openai_dof_proxy &&
+	!upgraded.dx_openai_dof_name && !upgraded.dx_openai_dof_group && upgraded.dx_claude_dof_strict == '1' &&
+	upgraded.dx_list_1_dof_strict == '1', 'preserve routes and unrelated locks');
+legacy.set(conf, 'profile', 'dx_openai', '_blackhole');
+legacy.set(conf, 'profile', 'dx_openai_dof_strict', '1');
+expect(settings.retire_openai_protection(legacy) && settings.active_profile(legacy).dx_openai == '_blackhole',
+	'keep blocked OpenAI closed on restore');
 preset('gemini', '@shared', true, 'invalid', 'srv');
 preset('openai', '_direct', true, 'invalid', null);
-preset('openai', '_blackhole', true, 'valid', null);
-current = preset('openai', 'proxy1', true, 'valid', null);
-expect(current.dx_openai_dof_proxy == 'proxy1', 'preset proxy');
+preset('claude', '_blackhole', true, 'valid', null);
+current = preset('claude', 'proxy1', true, 'valid', null);
+expect(current.dx_claude_dof_proxy == 'proxy1', 'preset proxy');
 
 // A linked rule must follow the shared target even when the previous id is live.
 let c = cursor();
@@ -338,7 +356,7 @@ for (let entry in mixed) {
 	}
 	if (entry.id == 'openai') {
 		entry.enabled = true;
-		entry.strict = true;
+		entry.strict = false;
 		entry.target = '@shared';
 	}
 }
@@ -350,7 +368,7 @@ expect(!balance.fallback_node && length(balance.balancing_node) == 2 && balance.
 	'former fallback participates in auto');
 expect(length(after.doxfie_shared_rules) == 1 && after.doxfie_shared_rules[0] == 'dx_openai' &&
 	after.dx_claude == 'srv' && after.dx_claude_dof_name && after.dx_openai == group.id &&
-	after.dx_openai_dof_strict == '1' && strict_shared_target(c, after) == group.id, 'strict mixed routes preserved');
+	!after.dx_openai_dof_strict && after.dx_claude_dof_strict == '1' && strict_shared_target(c, after) == group.id, 'strict mixed routes preserved');
 expect(after.dx_list_1 == 'proxy1' && after.default_node == '_direct', 'lists and direct route preserved');
 expect(settings.restore_passwall(snapshot), 'restore before rollback test');
 

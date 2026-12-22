@@ -59,7 +59,7 @@ function dnsCard(ui, checking) {
 		ui.dns = null;
 		ui.run('dns_check', {}, '', { refresh: false });
 	}, disabled, 'Проверяем…');
-	const rows = [actionRow('Время ответа каждого DNS-сервера', check)];
+	const rows = [actionRow('Полное время DNS-запроса через каждый сервер', check)];
 	for (const p of dns.providers) {
 		const selected = p.id === dns.current;
 		const value = latencyValue();
@@ -94,7 +94,7 @@ function dnsCard(ui, checking) {
 			() => chooseDns(ui, dns, 'previous'), disabled)));
 	}
 	rows.push(...ui.errors('dns_check'), ...ui.errors('dns_change'));
-	const card = section('DNS для сайтов без VPN', rows);
+	const card = section('DNS-серверы для прямых подключений', rows);
 	card.dataset.dnsCard = '';
 	card.inert = checking;
 	return [card];

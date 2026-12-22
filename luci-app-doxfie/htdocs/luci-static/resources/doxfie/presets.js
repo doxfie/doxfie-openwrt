@@ -57,7 +57,7 @@ function presetSwitch(label, checked, onChange, disabled, id, protectionFor) {
 }
 
 function presetProtectionAvailable(preset) {
-	return preset.protectable && (preset.id === 'claude' || preset.id === 'openai');
+	return preset.protectable && preset.id === 'claude';
 }
 
 function proxyOverrideWarning(data, target, ui) {
@@ -122,7 +122,7 @@ function presetRows(data, ui, wizard) {
 			}, presetDisabled, protectionId, current.name));
 		}
 		if (preset.enabled) {
-			const blocked = preset.strict && preset.target === '_blackhole';
+			const blocked = preset.target === '_blackhole';
 			const values = siteChoices(data, !!data.shunt?.shared?.auto_available || preset.target === sharedRoute);
 			if (preset.target === '_direct' || preset.target === '_default')
 				values.unshift([preset.target, preset.target === '_direct' ? 'Напрямую' : 'Маршрут PassWall2']);
@@ -164,8 +164,8 @@ function bindPresets(ui) {
 			revision: ui.data.shunt?.shared?.revision,
 			presets: ui.data.management.presets.map(preset => {
 				const enabled = preset.enabled || (defaults && preset.default && preset.owned);
-				const strict = preset.enabled ? preset.strict :
-					!!(defaults && preset.id === 'claude' && presetProtectionAvailable(preset));
+				const strict = preset.enabled ? preset.strict && preset.id !== 'openai' :
+					!!(defaults && presetProtectionAvailable(preset));
 				const target = preset.target || (wizard && enabled ? defaultTarget(ui.data) : '');
 				return { id: preset.id, enabled, strict, target, expected: preset.raw,
 					expected_linked: preset.linked, expected_strict: preset.strict };

@@ -706,6 +706,7 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx .dx-preset-row-protected { grid-template-columns: minmax(0, 1fr) auto min(43%, 220px); }
 .dx .dx-preset-row .dx-route-select { grid-column: -2 / -1; width: 100%; text-overflow: ellipsis; }
 .dx-preset-toggle { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.dx .dx-preset-toggle:not(.dx-preset-protection) .dx-label { font-size: var(--size-control); }
 .dx .dx-preset-toggle .dx-label { flex: 0 1 auto; display: flex; align-items: center; min-height: 28px; cursor: pointer; }
 .dx-preset-protection { position: relative; }
 .dx .dx-preset-help {
