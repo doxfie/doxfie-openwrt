@@ -426,15 +426,22 @@ function linkRow(label, href, value, attributes = {}) {
 	]);
 }
 
+function finishStatusFade(element, finish) {
+	element.addEventListener('animationend', finish, { once: true });
+	element.addEventListener('animationcancel', finish, { once: true });
+}
+
 function statusTransition(previous, value) {
 	if (previous == null || previous === value || !motionAllowed.matches)
 		return value;
 	const incoming = E('span', { class: 'dx-check-incoming' }, value);
+	// A redraw can reattach the same indicator. Only animate a new label once.
+	finishStatusFade(incoming, () => incoming.classList.remove('dx-check-incoming'));
 	// An empty outgoing grid item shifts the text baseline until the fade ends.
 	if (previous === '')
 		return incoming;
 	const outgoing = E('span', { class: 'dx-check-outgoing', 'aria-hidden': 'true' }, previous);
-	outgoing.addEventListener('animationend', () => outgoing.remove(), { once: true });
+	finishStatusFade(outgoing, () => outgoing.remove());
 	return E('span', { class: 'dx-check-swap' }, [outgoing, incoming]);
 }
 
