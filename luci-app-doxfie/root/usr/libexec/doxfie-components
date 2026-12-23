@@ -1,0 +1,216 @@
+#!/bin/sh
+# Sourced from the verified panel APK. All downloads finish before changing packages.
+# $component_dir is private and stays available even when the installed panel changes.
+component_version() {
+  apk --network=no list --installed "$1" 2>/dev/null | sed -n "s/^$1-\\([^ ]*\\) .*/\\1/p"
+}
+
+component_error() { echo "$*" >&2; return 1; }
+
+component_fetch() {
+  local asset="$1" path="$2" hash="$3" limit="$4"
+  curl --disable -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 8 \
+    --max-time 100 --max-filesize "$limit" -o "$path" "$asset" || return 1
+  [ "$(sha256sum "$path" | cut -d' ' -f1)" = "$hash" ]
+}
+
+component_apk() {
+  local tree="$1" mode="$2" pkg rest index
+  shift 2
+  # Resolve the selected build even when the live feed republishes the same version.
+  while read -r pkg rest; do
+    set -- "$@" "$pkg><${rest##* }"
+  done <"$tree/plan"
+  if [ "$mode" = fresh ]; then
+    # Regular OpenWrt feeds supply missing dependencies on a fresh install.
+    apk -X "$tree/passwall_packages.adb" -X "$tree/passwall2.adb" add "$@"
+  else
+    # No opportunistic dependency updates or network access during a migration.
+    for index in "$tree/"*.adb; do
+      [ -f "$index" ] || return 1
+      set -- -X "$index" "$@"
+    done
+    apk --network=no --no-cache --repositories-file /dev/null add "$@"
+  fi
+}
+
+component_stage() {
+  local tree="$1" pkg ver release index sha bytes size identity feed url file
+  while read -r pkg ver release index sha bytes size identity; do
+    case "$pkg" in
+      xray-core) feed=passwall_packages ;;
+      luci-app-passwall2|luci-i18n-passwall2-ru) feed=passwall2 ;;
+      *) return 1 ;;
+    esac
+    url="https://github.com/doxfie/doxfie-openwrt/releases/download/v$release/$component_platform-"
+    if [ ! -f "$tree/$feed.adb" ]; then
+      component_fetch "$url$feed.adb" "$tree/$feed.adb" "$index" 1048576 || return 1
+      apk --keys-dir "$component_dir/keys" verify "$tree/$feed.adb" || return 1
+    fi
+    [ "$(sha256sum "$tree/$feed.adb" | cut -d' ' -f1)" = "$index" ] || return 1
+    file="$pkg-$ver.apk"
+    component_fetch "$url$file" "$tree/$file" "$sha" "$bytes" || return 1
+  done <"$tree/plan"
+}
+
+component_match() {
+  local pkg ver release index sha bytes size identity
+  while read -r pkg ver release index sha bytes size identity; do
+    [ "$(component_version "$pkg")" = "$ver" ] || return 1
+    apk --network=no info -e "$pkg><$identity" >/dev/null 2>&1 || return 1
+  done <"$1/plan"
+}
+
+component_backup_row() {
+  local name="$1" number="$2" record
+  while read -r record; do
+    [ -n "$record" ] || continue
+    if apk --network=no info -e "$name><${record##* }" >/dev/null 2>&1; then
+      echo "$record"
+      return 0
+    fi
+  done <<EOF
+$(awk -v b="$branch" -v a="$arch" -v n="$name" -v v="$number" \
+  '$1==b && $2==a && $3==n && $4==v && NF==10 {print $3,$4,$5,$6,$7,$8,$9,$10}' "$component_dir/history")
+EOF
+  return 1
+}
+
+component_running() {
+  local pid
+  for pid in $(pidof xray); do
+    if tr '\0' '\n' <"/proc/$pid/cmdline" 2>/dev/null | grep -qxF /tmp/etc/passwall2/acl/acl_default.json; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+component_health() {
+  local n=0
+  [ -f "$component_dir/changed" ] || return 0
+  if [ ! -f "$component_dir/running" ]; then
+    ! component_running
+    return
+  fi
+  while [ "$n" -lt 12 ]; do
+    if component_running && nft list table inet passwall2 >/dev/null 2>&1 &&
+       timeout 4 nslookup example.com 127.0.0.1 >/dev/null 2>&1; then
+      /usr/bin/xray run -test -config /tmp/etc/passwall2/acl/acl_default.json >/dev/null 2>&1 && component_running && return 0
+    fi
+    n=$((n + 1))
+    sleep 1
+  done
+  return 1
+}
+
+component_prepare() {
+  local version="$1" mode="$2" lock="$component_dir/usr/share/doxfie/components.lock"
+  local arch branch pkg old target row need free mountpoint next prev baseline=0
+  next="$component_dir/next"
+  prev="$component_dir/prev"
+  if [ "$mode" = rollback ] && [ ! -s "$lock" ] && [ -f "$cache/$version.before" ]; then
+    lock="$cache/$version.before"
+    baseline=1
+  fi
+  [ -s "$lock" ] || { component_error 'В релизе нет списка компонентов'; return 1; }
+  . /etc/openwrt_release
+  branch=$(echo "$DISTRIB_RELEASE" | cut -d. -f1,2)
+  arch=$DISTRIB_ARCH
+  component_platform="$branch-$arch"
+  mkdir "$next" "$prev" "$component_dir/keys" || return 1
+  : >"$next/plan"
+  : >"$prev/plan"
+  # A previous panel may carry the source for the version being replaced.
+  cat "$lock" >"$component_dir/history" || return 1
+  if [ -f /usr/share/doxfie/components.lock ]; then
+    cat /usr/share/doxfie/components.lock >>"$component_dir/history" || return 1
+  fi
+  for pkg in xray-core luci-app-passwall2 luci-i18n-passwall2-ru; do
+    old=$(component_version "$pkg")
+    if [ "$mode" != fresh ] && [ -z "$old" ]; then
+      [ "$pkg" = luci-i18n-passwall2-ru ] && continue
+      component_error "Не установлен $pkg"; return 1
+    fi
+    row=$(awk -v b="$branch" -v a="$arch" -v n="$pkg" -v v="$version" -v legacy="$baseline" \
+      '$1==b && $2==a && $3==n && (legacy || $5==v) && NF==10 {print $3,$4,$5,$6,$7,$8,$9,$10; exit}' "$lock")
+    [ -n "$row" ] || { component_error "Нет проверенного $pkg для $component_platform"; return 1; }
+    target=$(echo "$row" | cut -d' ' -f2)
+    if [ "$mode" != fresh ]; then
+      if [ "$old" = "$target" ]; then
+        echo "$branch $arch $row" >>"$component_dir/before" || return 1
+        continue
+      fi
+      if [ "$mode" != rollback ] && [ "$(apk version -t "$old" "$target")" != '<' ]; then
+        component_error "Установлен более новый $pkg ($old), понижение отменено"; return 1
+      fi
+      component_backup_row "$pkg" "$old" >>"$prev/plan" ||
+        { component_error "Нет точной сборки для отката $pkg $old"; return 1; }
+    elif [ -n "$old" ] && [ "$old" != "$target" ]; then
+      component_error "Обнаружена другая версия $pkg ($old)"; return 1
+    fi
+    echo "$row" >>"$next/plan"
+  done
+  if [ "$mode" = install ]; then
+    awk -v b="$branch" -v a="$arch" '{print b,a,$0}' "$prev/plan" >>"$component_dir/before" || return 1
+  fi
+  [ -s "$next/plan" ] || return 0
+  cp /etc/apk/keys/passwall.pub "$component_dir/keys/" || return 1
+  [ "$(sha256sum "$component_dir/keys/passwall.pub" | cut -d' ' -f1)" = '52802b143489214e13b78f96599a147a638205cc22d9dd6d71229504e38ddc00' ] ||
+    { component_error 'Неизвестный ключ PassWall'; return 1; }
+  need=$(awk '{n+=$6} END {print int(n/1024)+8192}' "$prev/plan" "$next/plan")
+  free=$(df -Pk /tmp | awk 'NR==2 {print $4}')
+  [ "$free" -ge "$need" ] || { component_error 'Мало места в /tmp для компонентов и отката'; return 1; }
+  free=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+  [ "$free" -ge "$((need + 16384))" ] || { component_error 'Недостаточно оперативной памяти для обновления'; return 1; }
+  if [ "$mode" != fresh ]; then
+    mountpoint=/overlay
+    [ -d "$mountpoint" ] || mountpoint=/
+    need=$(awk '{n+=$7} END {print int(n/1024)+4096}' "$next/plan")
+    free=$(df -Pk "$mountpoint" | awk 'NR==2 {print $4}')
+    [ "$free" -ge "$need" ] || { component_error "Недостаточно места для обновления компонентов ($need КиБ)"; return 1; }
+    [ -z "$(uci changes passwall2)" ] || { component_error 'Сначала сохраните настройки PassWall2'; return 1; }
+    cp -p /etc/config/passwall2 "$component_dir/passwall2" || return 1
+    if [ "$(uci -q get 'passwall2.@global[0].enabled')" = 1 ]; then
+      component_running || { component_error 'Включенный VPN не запущен'; return 1; }
+      touch "$component_dir/running" || return 1
+    fi
+    component_stage "$prev" || { component_error 'Не удалось проверить пакеты для отката'; return 1; }
+  fi
+  component_stage "$next" || { component_error 'Не удалось проверить пакеты релиза'; return 1; }
+  component_apk "$next" "$mode" --simulate >"$component_dir/simulation" || return 1
+  if [ "$mode" != fresh ]; then
+    # Refuse unrelated changes (such as an automatic replacement of geoip.dat).
+    awk 'NR==FNR {wanted[$1]=1; count++; next}
+         /^\([0-9]+\/[0-9]+\)/ {if (!($3 in wanted) || ($2!="Upgrading" && $2!="Downgrading")) exit 1; delete wanted[$3]; count--}
+         END {if (count) exit 1}' "$next/plan" "$component_dir/simulation" ||
+      { component_error 'План APK содержит неожиданные изменения'; return 1; }
+  fi
+}
+
+component_apply() {
+  local mode="$1" next="$component_dir/next"
+  [ -s "$next/plan" ] || return 0
+  if [ "$mode" != fresh ]; then
+    [ -z "$(uci changes passwall2)" ] && cmp -s /etc/config/passwall2 "$component_dir/passwall2" || return 1
+    touch "$component_dir/changed" || return 1
+  fi
+  component_apk "$next" "$mode" && component_match "$next"
+}
+
+component_restart() {
+  [ -f "$component_dir/changed" ] || return 0
+  if [ -f "$component_dir/running" ]; then
+    /etc/init.d/passwall2 restart || return 1
+  else
+    /etc/init.d/passwall2 stop || return 1
+  fi
+  component_health
+}
+
+component_restore() {
+  [ -f "$component_dir/changed" ] || return 0
+  component_apk "$component_dir/prev" rollback --force-reinstall &&
+    component_match "$component_dir/prev" &&
+    cp -p "$component_dir/passwall2" /etc/config/passwall2
+}

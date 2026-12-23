@@ -67,7 +67,7 @@ function fetchOverview() {
 async function send(action, payload, start, progress) {
 	try {
 		const initial = start ? await start() : await manage(action, payload);
-		const reply = await pollOperation(initial, action === 'zapret_install' ? 840 : 190, {
+		const reply = await pollOperation(initial, ['zapret_install', 'panel_update', 'panel_rollback'].includes(action) ? 840 : 190, {
 			action, progress,
 			reconnect: ['dns_change', 'panel_update', 'panel_rollback', 'zapret_install'].includes(action)
 		});

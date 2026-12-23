@@ -13,6 +13,10 @@ stage=$(mktemp -d)
 trap 'find "$stage" -depth -delete' EXIT
 mkdir -p "$output" "$stage/package"
 cp -R "$source/root/." "$stage/package/"
+if [ -n "${DOXFIE_COMPONENT_LOCK:-}" ]; then
+	[ -s "$DOXFIE_COMPONENT_LOCK" ] || exit 1
+	cp "$DOXFIE_COMPONENT_LOCK" "$stage/package/usr/share/doxfie/components.lock"
+fi
 mkdir -p "$stage/package/www"
 cp -R "$source/htdocs/." "$stage/package/www/"
 find "$stage/package" -type d -exec chmod 755 {} +

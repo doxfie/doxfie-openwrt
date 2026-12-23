@@ -160,6 +160,13 @@ command -v curl >/dev/null 2>&1 || apk add curl || die "не удалось ус
 manifest=https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/latest.json
 github_fetch --max-time 15 --max-filesize 32768 -o "$tmp/latest" "$manifest" || die "не скачался манифест"
 get() { jsonfilter -i "$tmp/latest" -e "@.$1"; }
+managed=$(get managed_release 2>/dev/null || true)
+if [ -n "$managed" ]; then
+  echo "$managed" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$' || die "неверная версия набора компонентов"
+  github_fetch --max-time 15 --max-filesize 32768 -o "$tmp/latest" "${manifest%/*}/v$managed/latest.json" ||
+    die "не скачалось описание релиза"
+  [ "$(get version)" = "$managed" ] || die "версия набора компонентов не совпадает"
+fi
 version=$(get version)
 echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$' || die "неверная версия"
 min=$(get min_openwrt)
@@ -178,6 +185,14 @@ hash=$(get sha256)
 [ "$(sha256sum "$bundle" | cut -d' ' -f1)" = "$hash" ] || die "SHA256 не совпадает"
 old=$(panel_version)
 [ -z "$old" ] || [ "$(apk version -t "$old" "$version")" != '>' ] || die "уже установлена более новая панель"
+if [ -n "$managed" ]; then
+  component_dir="$tmp/managed"
+  mkdir "$component_dir"
+  apk --network=no extract --allow-untrusted --destination "$component_dir" "$bundle" ||
+    die "не удалось прочитать проверенный APK панели"
+  [ -s "$component_dir/usr/share/doxfie/components.lock" ] || die "в релизе нет списка компонентов"
+  . "$component_dir/usr/libexec/doxfie-components"
+fi
 backup=$(mktemp -d "/root/doxfie-preinstall-$(date +%Y%m%d-%H%M%S)-XXXXXX")
 echo "Копия конфигурации: $backup"
 cp "$tmp/packages-before.txt" "$backup/packages-before.txt"
@@ -188,6 +203,19 @@ done
 umask "$oldmask"
 if [ "$existing" = 1 ]; then
   install_panel_dependencies
+  if [ -n "$managed" ]; then
+    if [ -n "$old" ] && [ "$old" != "$version" ]; then
+      # Use the same locked update and recovery path as LuCI, including on legacy panels.
+      trap 'rm -rf "$tmp"' EXIT
+      rmdir /tmp/doxfie-install.lock
+      /bin/sh "$component_dir/usr/libexec/doxfie-release" install "$version" || die "обновление отменено"
+      [ "$(panel_version)" = "$version" ] || die "не удалось подтвердить обновление"
+      finish_panel
+      exit 0
+    fi
+    component_prepare "$version" install || die "проверка компонентов не пройдена"
+    [ ! -s "$component_dir/next/plan" ] || die "версии компонентов не соответствуют релизу"
+  fi
   install_panel
   exclude_vpn_domains
   finish_panel
@@ -197,7 +225,10 @@ fi
 # --- 1. Репозиторий ----------------------------------------------------------
 
 step 1/6 "Репозиторий PassWall2"
-wget -q -O /etc/apk/keys/passwall.pub "$FEED_BASE/apk.pub" || die "не скачался ключ репозитория"
+wget -q -O "$tmp/passwall.pub" "$FEED_BASE/apk.pub" || die "не скачался ключ репозитория"
+[ "$(sha256sum "$tmp/passwall.pub" | cut -d' ' -f1)" = '52802b143489214e13b78f96599a147a638205cc22d9dd6d71229504e38ddc00' ] ||
+  die "ключ репозитория PassWall изменился"
+cp "$tmp/passwall.pub" /etc/apk/keys/passwall.pub
 FEEDS=/etc/apk/repositories.d/customfeeds.list
 touch "$FEEDS"
 for f in passwall_packages passwall_luci passwall2; do
@@ -210,9 +241,13 @@ apk update >/dev/null 2>&1 || die "apk update не прошёл — провер
 
 step 2/6 "Пакеты PassWall2 и DoxfieVPN"
 install_panel_dependencies
-apk add luci-app-passwall2 xray-core tcping >/dev/null
-if ! apk --timeout 10 add luci-i18n-passwall2-ru >/dev/null 2>&1; then
-  echo "  русский перевод PassWall2 сейчас недоступен. Панель DoxfieVPN по-прежнему на русском."
+if [ -n "$managed" ]; then
+  component_prepare "$version" fresh && component_apply fresh || die "не удалось установить компоненты релиза"
+else
+  apk add luci-app-passwall2 xray-core tcping >/dev/null
+  if ! apk --timeout 10 add luci-i18n-passwall2-ru >/dev/null 2>&1; then
+    echo "  русский перевод PassWall2 сейчас недоступен. Панель DoxfieVPN по-прежнему на русском."
+  fi
 fi
 apk add kmod-nft-socket kmod-nft-tproxy kmod-nft-nat >/dev/null
 
