@@ -19,6 +19,7 @@ assert len(rows) == 3 and len(rows[0]) == 10
 
 
 def mock_download(url, dest):
+    assert url.startswith(tool['BASE'] + '/'), url
     name = url.split('/')[-1]
     if name == 'apk.pub':
         shutil.copyfile(key, dest)
@@ -26,13 +27,12 @@ def mock_download(url, dest):
         if name == 'packages.adb':
             name = url.split('/')[-2] + '.adb'
         shutil.copyfile(snapshot / f'{branch}-{arch}-{name}', dest)
-        if corrupt and name == 'passwall2.adb':
+        if name == corrupt:
             dest.write_bytes(dest.read_bytes()[:50])
 
 
-def build(output, tags, should_pass):
-    with patch.dict(tool['main'].__globals__, ROOT=root, download=mock_download,
-                    latest=lambda repo, _: tags['Xray' not in repo]):
+def build(output, should_pass):
+    with patch.dict(tool['main'].__globals__, ROOT=root, download=mock_download):
         with patch.object(sys, 'argv', ['build-managed.py', str(apk), str(output), arch, '--branch', branch]):
             try:
                 tool['main']()
@@ -57,15 +57,15 @@ with tempfile.TemporaryDirectory() as work:
     (releases / ('v' + base)).mkdir(parents=True)
     shutil.copyfile(snapshot / 'components.lock', releases / ('v' + base) / 'components.lock')
     (releases / 'latest.json').write_text(json.dumps(dict(version=base, changes=['Bridge'])))
-    tags = (xray.split('-r')[0], pw.replace('-r', '-'))
-    corrupt = False
-    build(root / 'wrong-xray', ('0.0.0', tags[1]), False)
-    build(root / 'wrong-passwall', (tags[0], '0.0.0-1'), False)
-    corrupt = True
-    build(root / 'damaged', tags, False)
-    corrupt = False
+    dump = ''.join(f'\n  - name: xray-core\n    version: {v}\n    arch: {a}\n'
+                   for v, a in [('26.9.9-r1', arch), ('26.10.1-r10', arch),
+                                ('26.10.1-r2', arch), ('27.1.1-r1', 'other')])
+    assert tool['feed_package'](apk, dump, 'xray-core', arch)['version'] == '26.10.1-r10'
+    for corrupt in ('passwall_packages.adb', 'passwall2.adb'):
+        build(root / ('damaged-' + corrupt), False)
+    corrupt = None
     out = root / 'valid'
-    build(out, tags, True)
+    build(out, True)
     manifest = json.loads((out / 'latest.json').read_bytes())
     pointer = json.loads((out / 'channel.json').read_bytes())
     assert pointer['version'] == base

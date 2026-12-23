@@ -26,23 +26,36 @@ def download(url, dest):
                     '--max-filesize', '67108864', '-o', dest, url], check=True)
 
 
-def latest(repo, dest):
-    download('https://api.github.com/repos/' + repo + '/releases/latest', dest)
-    release = json.loads(dest.read_bytes())
-    if release['draft'] or release['prerelease']:
-        raise ValueError('Not a stable release')
-    return release['tag_name'].removeprefix('v')
+def feed_package(apk, dump, name, arch):
+    best = None
+    for block in dump.split('\n  - name: '):
+        if not block.startswith(name + '\n'):
+            continue
+        fields = dict(re.findall(r'^    ([a-z-]+): (\S+)$', block, re.M))
+        if fields['arch'] not in (arch, 'noarch'):
+            continue
+        number = fields['version']
+        if not re.fullmatch(r'\d+\.\d+\.\d+(?:-r\d+)?', number):
+            raise ValueError(f'Invalid {name} version')
+        if best is not None:
+            order = subprocess.check_output([apk, 'version', '-t', number, best['version']], text=True).strip()
+            if order == '<':
+                continue
+            if order != '>':
+                raise ValueError(f'Ambiguous {name} version for {arch}: {number}')
+        best = fields
+    if best is None:
+        raise ValueError(f'Missing {name} for {arch}')
+    return best
 
 
-def check_versions(versions, tags):
-    xray, pw, ru = versions
+def check_versions(versions):
+    _, pw, ru = versions
     if not re.fullmatch(r'\d+\.\d+\.\d+-r\d+', pw) or ru.split('-r')[0] != pw.split('-r')[0]:
         raise ValueError(f'PassWall2 / translation mismatch: {pw} / {ru}')
-    if tags and (xray.split('-r')[0], pw.replace('-r', '-')) != tags:
-        raise ValueError(f'OpenWrt packages {xray}, {pw} do not match stable releases {tags}')
 
 
-def prepare(apk, folder, branch, arch, version, out, tags):
+def prepare(apk, folder, branch, arch, version, out):
     prefix = f'{branch}-{arch}-'
     records = []
     checked_dir = folder / arch
@@ -56,15 +69,8 @@ def prepare(apk, folder, branch, arch, version, out, tags):
         dump = subprocess.check_output([apk, 'adbdump', index], text=True)
         shutil.copyfile(index, out / (prefix + index.name))
         for name in packages:
-            blocks = [b for b in dump.split('\n  - name: ') if b.startswith(name + '\n')]
-            if len(blocks) != 1:
-                raise ValueError(f'Expected exactly one {name} in {url}')
-            fields = dict(re.findall(r'^    ([a-z-]+): (\S+)$', blocks[0], re.M))
+            fields = feed_package(apk, dump, name, arch)
             number = fields['version']
-            if not re.fullmatch(r'\d+\.\d+\.\d+(?:-r\d+)?', number) or fields['arch'] not in (arch, 'noarch'):
-                raise ValueError(f'Invalid {name} version or architecture')
-            if tags and name == 'xray-core' and number.split('-r')[0] != tags[0]:
-                raise ValueError(f'{arch}: signed feed has Xray {number}, waiting for {tags[0]}')
             filename = f'{name}-{number}.apk'
             dest = folder / filename
             download(url + '/' + filename, dest)
@@ -124,7 +130,7 @@ def main():
     parser.add_argument('--branch', default='25.12')
     parser.add_argument('--previous', type=Path, help='components.lock from the previous release')
     parser.add_argument('--notes', type=Path, help='Release notes, one change per line')
-    parser.add_argument('--feed-only', action='store_true', help='prepare a test snapshot without upstream tag checks')
+    parser.add_argument('--feed-only', action='store_true', help='prepare a test snapshot without release manifests')
     args = parser.parse_args()
     makefile = (ROOT / 'luci-app-doxfie/Makefile').read_text()
     fields = dict(re.findall(r'^PKG_(VERSION|RELEASE):=(\S+)$', makefile, re.M))
@@ -152,17 +158,15 @@ def main():
         if digest(key) != KEY:
             raise ValueError('PassWall signing key changed. Verify it before building.')
         shutil.copyfile(key, out / 'passwall.pub')
-        tags = None if args.feed_only else (latest('XTLS/Xray-core', folder / 'xray.json'),
-                                            latest('Openwrt-Passwall/openwrt-passwall2', folder / 'pw.json'))
         lines = []
         versions = None
         for arch in sorted(set(args.architectures)):
             if not re.fullmatch(r'[a-z0-9_][a-z0-9_.-]*', arch):
                 parser.error('Invalid architecture')
-            records = prepare(args.apk.resolve(), folder, args.branch, arch, version, out, tags)
+            records = prepare(args.apk.resolve(), folder, args.branch, arch, version, out)
             current = tuple(r[3] for r in records)
             print(arch, current, flush=True)
-            check_versions(current, tags)
+            check_versions(current)
             if versions and versions != current:
                 raise ValueError('Different versions across architectures')
             versions = current
