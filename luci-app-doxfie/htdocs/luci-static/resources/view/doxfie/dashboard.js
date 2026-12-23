@@ -138,8 +138,9 @@ return view.extend({
 		const applyButton = ui.action('rules', 'Сохранить', null, false, 'Сохраняем…', { variant: 'primary' });
 		const discardButton = actionButton('Отмена');
 		const applyNote = E('div', { class: 'dx-route-note', role: 'status' });
+		const saveKey = () => activeTab === 'service' ? 'updates_save' : activeTab === 'devices' ? 'devices_save' : 'rules';
 		const dismissApply = actionButton('Закрыть', () => {
-			ui.setError(activeTab === 'devices' ? 'devices_save' : 'rules');
+			ui.setError(saveKey());
 			drawBar();
 			(applyButton.hidden ? links.find(link => link.hash === '#' + activeTab) : applyButton)?.focus();
 		});
@@ -193,11 +194,12 @@ return view.extend({
 			if (hint)
 				hint.hidden = !hasDrafts();
 			const devices = activeTab === 'devices';
-			const key = devices ? 'devices_save' : 'rules';
-			const dirty = devices ? ui.deviceDrafts.size > 0 : hasDrafts();
+			const service = activeTab === 'service';
+			const key = saveKey();
+			const dirty = service ? !!ui.updateDraft : devices ? ui.deviceDrafts.size > 0 : hasDrafts();
 			const error = errors.get(key) || (devices && ui.deviceConflict ? 'Проверь изменившиеся устройства перед сохранением' : '');
 			const saving = ui.pending(key);
-			bar.hidden = (!devices && activeTab !== 'sites') || !!data?.management?.setup || (!dirty && !saving && !error);
+			bar.hidden = (!service && !devices && activeTab !== 'sites') || !!data?.management?.setup || (!dirty && !saving && !error);
 			applyNote.textContent = error || 'Есть несохраненные изменения';
 			applyNote.classList.toggle('dx-route-error', !!error);
 			applyButton.setPending(saving);
@@ -206,6 +208,10 @@ return view.extend({
 			dismissApply.hidden = !errors.get(key);
 			applyButton.disabled = (ui.busy && !saving) || (devices && ui.deviceConflict);
 			discardButton.disabled = saving || ui.busy;
+		};
+		ui.updateScheduleBar = () => {
+			ui.setError('updates_save');
+			drawBar();
 		};
 		ui.updateDeviceBar = () => {
 			ui.setError('devices_save');
@@ -336,11 +342,14 @@ return view.extend({
 			offerUpdate();
 		};
 		discardButton.addEventListener('click', () => {
-			if (activeTab === 'devices') {
-				ui.deviceDrafts.clear();
-				ui.setError('devices_save');
+			if (activeTab === 'devices' || activeTab === 'service') {
+				if (activeTab === 'devices')
+					ui.deviceDrafts.clear();
+				else
+					ui.updateDraft = null;
+				ui.setError(saveKey());
 				draw();
-				links.find(link => link.hash === '#devices')?.focus({ preventScroll: true });
+				links.find(link => link.hash === '#' + activeTab)?.focus({ preventScroll: true });
 				return;
 			}
 			ui.discardSites();
@@ -355,7 +364,9 @@ return view.extend({
 		applyButton.addEventListener('click', () => {
 			if (ui.busy)
 				return;
-			if (activeTab === 'devices')
+			if (activeTab === 'service')
+				ui.saveSchedule();
+			else if (activeTab === 'devices')
 				ui.saveDevices();
 			else if (hasDrafts())
 				ui.saveSites();
@@ -465,6 +476,8 @@ return view.extend({
 				conflictSnapshot = null;
 				data = updated;
 			}
+			if (action === 'updates_save' && reply.state === 'done')
+				ui.updateDraft = null;
 			if (action === 'devices_save' && ['done', 'restart_failed'].includes(reply.state))
 				ui.deviceDrafts.clear();
 			if (key === 'vpn')
@@ -498,7 +511,7 @@ return view.extend({
 			if (originTab === activeTab && document.activeElement === document.body && !document.querySelector('.dx-modal')) {
 				if (originId)
 					document.getElementById(originId)?.focus({ preventScroll: true });
-				if (document.activeElement === document.body && ['rules', 'devices_save'].includes(key) && !data.management?.setup)
+				if (document.activeElement === document.body && ['rules', 'devices_save', 'updates_save'].includes(key) && !data.management?.setup)
 					(applyButton.hidden ? links.find(link => link.hash === '#' + activeTab) : applyButton)?.focus({ preventScroll: true });
 			}
 			return reply;
@@ -518,7 +531,7 @@ return view.extend({
 
 		const editorChanged = () => ui.proxyEdit?.dirty || (ui.subscriptionEditing && ui.subscriptionChanged());
 		window.addEventListener('beforeunload', event => {
-			if (panel.isConnected && !data?.management?.setup && (hasDrafts() || ui.deviceDrafts.size || editorChanged())) {
+			if (panel.isConnected && !data?.management?.setup && (hasDrafts() || ui.deviceDrafts.size || ui.updateDraft || editorChanged())) {
 				event.preventDefault();
 				event.returnValue = true;
 			}

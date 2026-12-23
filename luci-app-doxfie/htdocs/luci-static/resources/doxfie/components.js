@@ -201,8 +201,10 @@ function localSwitch(label, enabled, onChange, disabled, id) {
 	const button = switchButton(label, { id, 'aria-checked': String(!!enabled) }, true);
 	button.disabled = !!disabled;
 	button.addEventListener('click', () => {
+		const animate = switchMotion(button);
 		const next = button.getAttribute('aria-checked') !== 'true';
 		button.setAttribute('aria-checked', String(next));
+		animate?.(button);
 		onChange(next);
 	});
 	return button;

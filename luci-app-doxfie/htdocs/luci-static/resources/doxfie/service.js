@@ -19,6 +19,12 @@ function logContent(text, onlyErrors) {
 	return text || emptyList(onlyErrors ? 'В журнале нет ошибок' : 'Журнал пуст', { inline: true });
 }
 
+function serviceAction(description, button) {
+	const entry = actionRow(description, button);
+	entry.classList.add('dx-service-action');
+	return entry;
+}
+
 function serviceTab(data, ui) {
 	const disabled = ui.busy || !L.hasViewPermission();
 	const make = (label, action, message, pending, confirmation) =>
@@ -58,11 +64,6 @@ function serviceTab(data, ui) {
 		}
 	});
 	const { management } = data;
-	const serviceAction = (description, button) => {
-		const entry = actionRow(description, button);
-		entry.classList.add('dx-service-action');
-		return entry;
-	};
 	return [
 		section('DoxfieVPN', [
 			serviceAction('Версия ' + (management.versions.doxfie ?? '—'),
@@ -80,10 +81,8 @@ function serviceTab(data, ui) {
 			...(data.management.zapret_installed ? [
 				row('Состояние', data.zapret ? 'Запущен' : 'Остановлен', dot(data.zapret ? 'good' : 'neutral'))
 			] : [
-				E('p', { class: 'dx-row dx-help dx-zapret-intro' }, 'Помогает открывать заблокированные сайты без VPN'),
-				E('div', { class: 'dx-row' }, [
-					make('Установить Zapret', 'zapret_install', 'Zapret установлен', 'Устанавливаем…')
-				])
+				serviceAction('Помогает открывать заблокированные сайты без VPN',
+					make('Установить', 'zapret_install', 'Zapret установлен', 'Устанавливаем…'))
 			]),
 			...ui.errors('zapret_install'),
 			...(data.management.zapret_page ? [linkRow('Открыть Zapret Manager', L.url('admin', 'services', data.management.zapret_page))] : []),
@@ -204,15 +203,15 @@ function panelUpdate(management, ui, disabled) {
 			...ui.errors('panel_update')
 		];
 
+	const install = ui.action('panel_update', 'Обновить', async () => {
+		if (await installPanelUpdate(ui, update.version))
+			window.location.reload();
+	}, disabled, 'Обновляем…');
 	return [E('div', { class: 'dx-update' }, [
-		E('p', { class: 'dx-update-version', role: 'status' }, [
-			E('strong', {}, 'Доступна новая версия DoxfieVPN ' + update.version)
+		E('div', { class: 'dx-update-version', role: 'status' }, [
+			E('strong', {}, 'Доступна новая версия DoxfieVPN ' + update.version), install
 		]),
 		...updateDetails(update, ui),
-		E('div', {}, [ui.action('panel_update', 'Обновить', async () => {
-			if (await installPanelUpdate(ui, update.version))
-				window.location.reload();
-		}, disabled, 'Обновляем…')]),
 		...ui.errors('panel_update')
 	])];
 }
@@ -240,6 +239,7 @@ function logCard(ui) {
 			window.requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
 	}
 	sync();
+	toggle.classList.add('dx-link-row');
 	toggle.prepend(label);
 	return section('Журнал', [E('div', { class: 'dx-row dx-log-heading' }, [toggle]), body]);
 }
@@ -247,51 +247,37 @@ function logCard(ui) {
 function updateSchedule({ auto_updates: sources, subscription, router_clock: clock }, ui, disabled, make) {
 	const items = ui.updateDraft ?? Object.fromEntries(Object.entries(sources ?? {}).map(([id, source]) =>
 		[id, { enabled: source.enabled, scheduled: source.scheduled }]));
-	const reset = () => {
-		ui.updateDraft = null;
-		ui.setError('updates_save');
-		ui.draw();
-	};
-	const save = ui.action('updates_save', 'Сохранить', async () => {
-		for (const [id, item] of Object.entries(items)) {
-			if (!item.scheduled) {
-				document.getElementById('dx-time-' + id)?.reportValidity();
-				return;
-			}
-		}
-		const reply = await ui.run('updates_save', { items }, 'Расписание сохранено');
-		if (reply?.state === 'done')
-			reset();
-	}, disabled, 'Сохраняем…', { variant: 'primary' });
-	const native = Object.values(sources ?? {}).some(source => source.native);
-	const cancel = actionButton('Отменить', reset, disabled);
-	const actions = E('div', { class: 'dx-row dx-inline-actions dx-schedule-actions' }, [
-		...(native ? [E('span', { class: 'dx-help' }, 'При сохранении расписание перейдет из PassWall2 в DoxfieVPN')] : []),
-		cancel, save
-	]);
-	function changed() {
-		const dirty = Object.entries(items).some(([id, item]) =>
-			item.enabled !== sources[id].enabled || item.scheduled !== sources[id].scheduled);
-		ui.updateDraft = dirty ? items : null;
-		cancel.hidden = !dirty;
-		actions.hidden = !dirty && !native;
-	}
-	changed();
 	const updates = [
 		['subscription_refresh', 'Подписка', 'Список серверов из подписки',
-			refreshSubscriptionButton(ui, disabled || !subscription?.refreshable)],
+			refreshSubscriptionButton(ui, disabled || !subscription?.refreshable, 'Обновить')],
 		['presets_sync', sitesAndServicesLabel, 'Встроенные правила маршрутизации',
 			make('Обновить', 'presets_sync', 'Правила проверены', 'Проверяем…')],
 		['geo', 'Базы сайтов', 'Списки доменов и IP-адресов по категориям',
 			make('Обновить', 'geo', 'Проверка баз завершена', 'Обновляем…')]
 	];
+	const managed = updates.filter(([id]) => sources?.[id]?.native);
+	const transfer = managed.length ? actionButton('Перенести', () => {
+		ui.updateDraft = items;
+		ui.updateScheduleBar();
+		transfer.hidden = true;
+		document.getElementById('dx-auto-' + managed[0][0])?.focus({ preventScroll: true });
+	}, disabled) : null;
+	if (transfer)
+		transfer.hidden = !!ui.updateDraft;
+	function changed() {
+		const dirty = Object.entries(items).some(([id, item]) =>
+			item.enabled !== sources[id].enabled || item.scheduled !== sources[id].scheduled);
+		ui.updateDraft = dirty ? items : null;
+		if (transfer)
+			transfer.hidden = dirty;
+		ui.updateScheduleBar();
+	}
 	const rows = updates.flatMap(([id, label, description, button]) => {
 		const source = sources?.[id];
 		const item = items[id];
 		const last = source?.last;
 		const outcome = last?.state === 'done' ? 'успешно' : last?.state === 'conflict' ? 'есть несохраненные настройки' : 'ошибка';
 		const hint = id === 'subscription_refresh' && !subscription?.refreshable ? 'Сначала добавь подписку' :
-			source?.native ? 'Расписанием управляет PassWall2' :
 			source && !source.ready ? 'Обнови подписку вручную, чтобы включить расписание' : '';
 		button.setAttribute('aria-label', button.firstChild.textContent + ' · ' + label);
 		const fields = [
@@ -318,21 +304,36 @@ function updateSchedule({ auto_updates: sources, subscription, router_clock: clo
 			}, disabled || !source.ready, 'dx-auto-' + id);
 			fields.push(E('div', { class: 'dx-schedule-controls' }, [
 				E('label', { class: 'dx-label', for: toggle.id }, 'Авто'), time, toggle
-			]), E('span', { class: 'dx-help' }, last ?
-				`${last.date} · ${last.automatic ? 'авто' : 'вручную'} · ${outcome}` : 'Попыток пока не было'));
+			]), E('span', { class: 'dx-help' }, last ? [
+				`${last.date} · ${last.automatic ? 'авто' : 'вручную'} · `,
+				E('span', { class: last.state === 'done' ? '' : 'dx-schedule-error' }, outcome)
+			] : 'Еще не обновлялось'));
 		}
 		if (hint)
 			fields.push(E('span', { class: 'dx-help' }, hint));
 		return [E('div', { class: 'dx-row dx-schedule-row' }, fields), ...ui.errors(id)];
 	});
+	const names = managed.map(([, label]) => '«' + label + '»').join(', ');
 	return section('Обновления', [
 		...rows,
 		...(sources ? [E('div', { class: 'dx-row dx-help' }, 'Ежедневно по времени роутера' +
-			(clock?.zone ? ' (' + clock.zone + ')' : '')), ...ui.errors('updates_save'), actions] : [])
+			(clock?.zone ? ' (' + clock.zone + ')' : ''))] : []),
+		...(transfer ? [serviceAction('Сейчас по расписанию PassWall2 — ' + names +
+			'. При сохранении расписание перейдет в DoxfieVPN', transfer)] : [])
 	]);
 }
 
 function bindService(ui) {
+	ui.saveSchedule = () => {
+		if (!ui.updateDraft || !L.hasViewPermission())
+			return;
+		for (const id of Object.keys(ui.updateDraft)) {
+			const time = document.getElementById('dx-time-' + id);
+			if (!time || !time.reportValidity())
+				return;
+		}
+		return ui.run('updates_save', { items: ui.updateDraft }, 'Расписание сохранено');
+	};
 	let logRequest;
 	ui.showLogs = async (onlyErrors, background) => {
 		if (background && logRequest)

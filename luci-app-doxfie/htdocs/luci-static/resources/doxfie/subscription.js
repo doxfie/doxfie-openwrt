@@ -103,8 +103,8 @@ function subscriptionLinkRow(data, ui, canEdit, saveError) {
 	]);
 }
 
-function refreshSubscriptionButton(ui, disabled) {
-	return ui.action('subscription_refresh', 'Обновить сейчас',
+function refreshSubscriptionButton(ui, disabled, label = 'Обновить сейчас') {
+	return ui.action('subscription_refresh', label,
 		() => ui.run('subscription_refresh', {}, 'Подписка обновлена'), disabled, 'Обновляем…');
 }
 
