@@ -981,7 +981,6 @@ html.dx-resizing { overflow-anchor: none; }
 		pointer-events: auto;
 		cursor: pointer;
 	}
-	.dx .dx-list-name:not(:hover, :focus-within) .dx-sub-edit { pointer-events: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
 	.dx .dx-list-head { transition: background-color var(--motion-fast); }
