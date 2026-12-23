@@ -546,7 +546,7 @@ function editInput(id, label, value, options) {
 
 // Inline draft names share the subscription pencil and keyboard behavior.
 function editableName({ id, label, action, read, change, fallback, disabled, fieldClass, textClass,
-	onDisplay, onClick, initial = false }) {
+	onDisplay, onClick, initial = false, prefillFallback = false }) {
 	const field = E('div', { class: 'dx-sub-field dx-editable-name ' + fieldClass });
 	const caption = E('span', { class: textClass || '' });
 	if (onClick)
@@ -562,11 +562,12 @@ function editableName({ id, label, action, read, change, fallback, disabled, fie
 	};
 	const start = focus => {
 		const previous = read();
-		const input = editInput(id, label, previous, {
+		const prefilled = prefillFallback && !previous;
+		const input = editInput(id, label, prefilled ? fallback : previous, {
 			class: 'dx-input dx-sub-link', maxlength: 40, placeholder: fallback
 		});
 		input.disabled = disabled;
-		input.addEventListener('input', () => change(input.value));
+		input.addEventListener('input', () => change(prefilled && input.value.trim() === fallback ? '' : input.value));
 		input.addEventListener('blur', show, { once: true });
 		const finish = () => {
 			input.blur();

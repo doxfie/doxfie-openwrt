@@ -957,7 +957,7 @@ html.dx-resizing { overflow-anchor: none; }
 	padding: 0 10px;
 	color: var(--text);
 	font: inherit;
-	line-height: 20px;
+	line-height: normal;
 }
 .dx .dx-editable-name .dx-sub-display { border: 1px solid transparent; padding-inline-end: 32px; }
 .dx .dx-device-name .dx-sub-display { height: auto; min-height: var(--control-height); white-space: normal; overflow-wrap: anywhere; }

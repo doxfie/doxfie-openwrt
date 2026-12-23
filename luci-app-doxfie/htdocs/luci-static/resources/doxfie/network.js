@@ -64,7 +64,7 @@ function deviceRow(device, data, ui, stale) {
 	const details = E('span', { class: 'dx-help', id: id + '-details' });
 	const name = editableName({
 		id: id + '-name', label: 'Имя устройства ' + mac, action: 'Переименовать устройство',
-		fieldClass: 'dx-device-name', disabled, fallback: device.name,
+		fieldClass: 'dx-device-name', disabled, fallback: device.name, prefillFallback: true,
 		read: () => current().alias,
 		change: alias => edit({ alias }),
 		onDisplay: text => {
@@ -107,15 +107,11 @@ function devicesTab(data, ui) {
 		{ type: 'search', placeholder: 'Имя, IP, MAC' });
 	search.disabled = ui.busy || (!devices.size && !ui.deviceSearch);
 	const tools = E('div', { class: 'dx-row dx-search-tools' }, [search, refresh]);
-	const intro = E('div', { class: 'dx-row' },
-		'Выбери, как устройства домашней сети будут подключаться к интернету');
-	const explanation = E('p', { class: 'dx-note' },
-		'По умолчанию для всех устройств действуют настройки вкладки «Правила». В режиме «Все напрямую» устройство работает без VPN' +
-		(data.management.strict ? '. Сервисы с включенным Kill switch могут быть недоступны' : ''));
+	const explanation = E('div', { class: 'dx-row dx-help' },
+		'По умолчанию действуют общие правила. В режиме «Все напрямую» устройство работает без VPN' +
+		(data.management.strict ? ', а сервисы с Kill switch могут быть недоступны' : ''));
 	const results = E('div', { class: 'dx-device-results' });
-	const main = section('Устройства', [intro, explanation, tools, ...ui.errors('devices_read'), results]);
-	const title = main.querySelector('h2');
-	title.setAttribute('aria-live', 'polite');
+	const main = section('Устройства', [explanation, tools, ...ui.errors('devices_read'), results]);
 	const saved = section('Сохраненные устройства', []);
 	const savedCard = saved.querySelector('.dx-card');
 	const drawRows = () => {
@@ -131,10 +127,8 @@ function devicesTab(data, ui) {
 			(device.ip ? live : offline).push(device);
 		}
 		const rows = group => group.flatMap(device => deviceRow(device, data, ui, stale.has(device.mac)));
-		const found = live.length + offline.length;
-		title.textContent = 'Устройства · ' + (query ? found + ' из ' : '') + devices.size;
 		results.replaceChildren(...rows(live));
-		if (!live.length && (!query || !found))
+		if (!live.length && (!query || !offline.length))
 			results.append(emptyList(query ? 'Ничего не найдено' : 'Нет устройств с активной DHCP-арендой'));
 		saved.hidden = !offline.length;
 		savedCard.replaceChildren(E('div', { class: 'dx-row dx-help' },
