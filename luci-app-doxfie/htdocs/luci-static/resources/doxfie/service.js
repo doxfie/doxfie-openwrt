@@ -215,7 +215,7 @@ function panelUpdate(management, ui, disabled) {
 // The panel is already new. Finish the release or follow a run started by the scheduler.
 function runComponents(ui, following) {
 	ui.notify('Обновляем Xray и PassWall2. VPN ненадолго прервется');
-	return ui.run('components_update', {}, 'Xray и PassWall2 проверены', following ? {
+	return ui.run('components_update', {}, 'Xray и PassWall2 обновлены', following ? {
 		start: () => Promise.resolve({ state: 'running' })
 	} : {});
 }
@@ -229,7 +229,11 @@ function continueComponents(ui) {
 function componentsUpdate(management, ui, disabled) {
 	const { state, message } = management.components ?? {};
 	if (ui.pending('components_update'))
-		return [E('p', { class: 'dx-update', role: 'status' }, 'Обновляем Xray и PassWall2. VPN ненадолго прервется')];
+		return [E('div', { class: 'dx-update', role: 'status' }, [
+			E('strong', { class: 'dx-update-progress' }, 'Обновляем Xray и PassWall2'),
+			E('p', { class: 'dx-update-reason' },
+				'Обычно это занимает пару минут, VPN ненадолго прервется. Вкладку можно закрыть, роутер закончит обновление сам')
+		])];
 	if (state !== 'failed')
 		return ui.errors('components_update');
 	return [E('div', { class: 'dx-update' }, [

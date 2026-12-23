@@ -212,6 +212,13 @@ component_slim() {
   sync
 }
 
+# PassWall2 moves the working databases away before it writes the new ones.
+component_geo_fits() {
+  local need=32768
+  if component_compressed; then need=12288; fi
+  [ "$(component_free "$(component_root)")" -ge "$need" ]
+}
+
 component_space() {
   local root need free geo
   root=$(component_root)
@@ -382,6 +389,7 @@ component_main() {
       component_result failed "$(tail -n 1 /tmp/doxfie-components/log | tr -d '"\\')"
       exit 1
       ;;
+    geo-fits) component_geo_fits || exit 1 ;;
     boot)
       if [ -f "$component_state" ]; then
         if [ -s "$component_prev/system" ] && ! cmp -s "$component_prev/system" /etc/openwrt_release; then

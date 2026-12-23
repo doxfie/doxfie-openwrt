@@ -149,6 +149,13 @@ if arg[1] == "--cleanup" then
     os.exit(cleanup())
 end
 
+-- After an Xray update the databases may be reduced. Keep them until the complete ones fit.
+if fs.access("/etc/doxfie-components/geo") and
+    api.sys.call("/usr/libexec/doxfie-components geo-fits") ~= 0 then
+    api.log(0, "Для полных баз сайтов недостаточно места, оставлены нужные категории")
+    os.exit(1)
+end
+
 local found = {}
 local success_messages = {}
 

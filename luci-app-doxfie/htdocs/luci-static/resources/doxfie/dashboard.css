@@ -240,7 +240,7 @@ body:has(> .dx-modal) { overflow: hidden; }
 	mask: var(--vpn-icon, url('refresh-cw.svg')) center / contain no-repeat;
 }
 @media (prefers-reduced-motion: no-preference) {
-	.dx-vpn-restart[aria-busy='true']::before { animation: dx-restart-spin 1s linear infinite; }
+	.dx-vpn-restart[aria-busy='true']::before, .dx-update-progress::before { animation: dx-restart-spin 1s linear infinite; }
 }
 @keyframes dx-restart-spin { to { transform: rotate(1turn); } }
 .dx-hero-status .dx-check-swap { position: relative; }
@@ -818,6 +818,15 @@ body:has(> .dx-modal) { overflow: hidden; }
 :is(.dx, .dx-modal) .dx-update ul { margin: 6px 0 0; padding-inline-start: 20px; color: inherit; font: inherit; list-style: disc outside; overflow-wrap: anywhere; }
 :is(.dx, .dx-modal) .dx-update li { display: list-item; color: inherit; font: inherit; list-style: inherit; }
 :is(.dx, .dx-modal) .dx-update li + li { margin-block-start: 6px; }
+.dx .dx-update-progress { --icon-size: 18px; display: flex; align-items: center; gap: 8px; font: inherit; font-weight: var(--weight-semibold); }
+.dx-update-progress::before {
+	content: '';
+	flex: none;
+	width: var(--icon-size);
+	height: var(--icon-size);
+	background: currentColor;
+	mask: url('refresh-cw.svg') center / contain no-repeat;
+}
 .dx .dx-update-reason { margin: 0; color: inherit; font: inherit; overflow-wrap: anywhere; }
 .dx .dx-update .dx-action-error { padding: 10px 0 0; }
 .dx .dx-wizard-title, .dx .dx-page-title { margin: 0; font-size: var(--size-title); }
