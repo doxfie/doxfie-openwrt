@@ -822,7 +822,7 @@ function proxy_references(ctx, ids) {
 					active = global?.acl_enable == '1' && section.enabled == '1' && section.mode != '0' && section.mode != '2';
 				} else if (rule?.['.type'] == 'shunt_rules') {
 					const category = list_rule(rule) ? 'Свой список' :
-						rule.doxfie_owner == '1' ? 'Пресет' : 'Правило';
+						rule.doxfie_owner == '1' ? 'Сайты и сервисы' : 'Правило';
 					label = category + ' · ' + (rule.remarks || rule_id);
 					if (sid != global?.node)
 						label += ' · ' + (section.remarks || sid);

@@ -51,7 +51,7 @@ function supportCopy(code, ui, disabled) {
 }
 
 function supportModes(support, ui, readOnly) {
-	const options = [['off', 'Выключен'], ['temporary', 'На 2 часа'], ['permanent', 'Постоянно']];
+	const options = [['off', 'Выкл.'], ['temporary', 'На 2 часа'], ['permanent', 'Всегда']];
 	return segments('Режим доступа для поддержки', options, support.mode, value => ui.setSupport(value), {
 		key: 'support_mode_', busy: !!ui.supportBusy,
 		disabled: value => readOnly || (!support.available && value !== 'off')
@@ -73,14 +73,14 @@ function supportCard(support, ui, previousStatus) {
 			supportModes(support, ui, readOnly)
 		]),
 		E('div', { class: 'dx-row dx-support-key-row' }, [
-			E('span', { class: 'dx-label' }, 'Код для поддержки'),
+			E('span', { class: 'dx-label' }, 'Код роутера'),
 			...(support.code ? supportCopy(support.code, ui, readOnly || ui.supportBusy) : [
-				E('span', { class: 'dx-value', 'aria-label': 'Код недоступен' }, '—')
+				E('span', { class: 'dx-value', 'aria-label': 'Ключ недоступен' }, '—')
 			])
 		]),
 		...(support.code ? [
 			E('p', { class: 'dx-note' },
-				'Отправь публичный ключ в поддержку для регистрации роутера')
+				'Нажми на код, чтобы скопировать публичный ключ. Отправь его в поддержку для регистрации роутера')
 		] : []),
 		...ui.errors('support')
 	]);

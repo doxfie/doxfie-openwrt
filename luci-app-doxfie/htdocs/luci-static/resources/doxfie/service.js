@@ -7,11 +7,11 @@
 'require doxfie.api as dxApi';
 
 const {
-	confirmDialog, section, emptyList, connectionWarning, row, dot, linkRow, switchRow, actionButton,
+	confirmDialog, section, emptyList, connectionWarning, row, dot, linkRow, switchRow, localSwitch, actionButton, actionRow,
 	copyText
 } = dxComponents;
 const { supportCard } = dxSupport;
-const { passwall } = dxRouting;
+const { passwall, sitesAndServicesLabel } = dxRouting;
 const { refreshSubscriptionButton } = dxSubscription;
 const { readLogs, manage } = dxApi;
 
@@ -57,23 +57,25 @@ function serviceTab(data, ui) {
 			file.value = '';
 		}
 	});
-	const log = E('pre', { class: 'dx-log', tabindex: '0' }, [ui.logs ? logContent(ui.logs.join('\n'), ui.onlyErrors) : 'Загружаем журнал…']);
-	// Latest lines are at the end of the log.
-	window.requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
+	const { management } = data;
+	const serviceAction = (description, button) => {
+		const entry = actionRow(description, button);
+		entry.classList.add('dx-service-action');
+		return entry;
+	};
 	return [
-		section('Сервис', [
-			E('div', { class: 'dx-row dx-service-grid' }, [
+		section('DoxfieVPN', [
+			serviceAction('Версия ' + (management.versions.doxfie ?? '—'),
+				make('Проверить обновления', 'panel_check', '', 'Проверяем…')),
+			...ui.errors('panel_check'),
+			...panelUpdate(management, ui, disabled),
+			serviceAction('Соединение ненадолго прервется',
 				make('Перезапустить VPN', 'restart', 'VPN перезапущен', 'Перезапускаем…', {
 					title: 'Перезапустить VPN?', text: connectionWarning, confirm: 'Перезапустить'
-				}),
-				make('Проверить обновления', 'panel_check', '', 'Проверяем…'),
-				make('Обновить базы сайтов', 'geo', 'Обновление баз завершилось', 'Обновляем…'),
-				make('Обновить пресеты', 'presets_sync', 'Пресеты проверены', 'Проверяем…')
-			]),
-			...ui.errors('restart', 'geo', 'panel_check', 'presets_sync'),
-			...panelUpdate(data.management, ui, disabled)
+				})),
+			...ui.errors('restart')
 		]),
-		...(data.management.auto_updates ? [updateSchedule(data.management, ui, disabled)] : []),
+		updateSchedule(management, ui, disabled, make),
 		section('Zapret', [
 			...(data.management.zapret_installed ? [
 				row('Состояние', data.zapret ? 'Запущен' : 'Остановлен', dot(data.zapret ? 'good' : 'neutral'))
@@ -86,36 +88,34 @@ function serviceTab(data, ui) {
 			...ui.errors('zapret_install'),
 			...(data.management.zapret_page ? [linkRow('Открыть Zapret Manager', L.url('admin', 'services', data.management.zapret_page))] : []),
 			...(data.zapret ? [
-				row('Исключения DoxfieVPN в Zapret', data.management.zapret_excluded ? 'Добавлены' : 'Проверь настройки')
+				row('Исключения DoxfieVPN', management.zapret_excluded ? 'Добавлены' : 'Не добавлены')
 			] : [])
 		]),
 		...(data.support ? [supportCard(data.support, ui)] : []),
-		section('Журнал', [
-			switchRow('Только ошибки', ui.onlyErrors, state => ui.showLogs(state), ui.busy, 'dx-log-errors'),
-			...ui.errors('logs'),
-			log,
-			E('div', { class: 'dx-row dx-inline-actions' }, [
-				actionButton('Скопировать', () => ui.copyLog(), ui.busy || !ui.logs?.length, { className: 'dx-log-copy' })
-			])
-		]),
+		logCard(ui),
 		section('Резервная копия', [
-			E('div', { class: 'dx-row dx-inline-actions dx-fill' }, [
-				ui.action('backup', 'Скачать настройки', ui.downloadBackup, disabled, 'Готовим файл…'),
-				ui.action('restore', 'Восстановить из файла…', () => file.click(), disabled, 'Восстанавливаем…', { variant: 'danger' }),
-				make('Сбросить настройки', 'reset', 'Исходные настройки восстановлены', 'Сбрасываем…', {
-					title: 'Сбросить настройки VPN?',
-					text: 'Настройки вернутся к состоянию до настройки DoxfieVPN. Текущая конфигурация сохранится на роутере перед сбросом',
-					confirm: 'Сбросить', danger: true
-				}),
-				file
-			]),
-			...ui.errors('backup', 'restore', 'reset')
+			serviceAction('Настройки PassWall2, включая серверы и правила. Файл может содержать ключи доступа',
+				ui.action('backup', 'Скачать', ui.downloadBackup, disabled, 'Готовим файл…')),
+			...ui.errors('backup'),
+			serviceAction('Заменить текущие настройки VPN данными из файла',
+				ui.action('restore', 'Восстановить', () => file.click(), disabled, 'Восстанавливаем…')),
+			file,
+			...ui.errors('restore')
 		]),
 		section('Информация', [
-			...Object.entries({ doxfie: 'DoxfieVPN', passwall: 'PassWall2', xray: 'Xray' }).map(([key, label]) =>
+			...Object.entries({ passwall: 'PassWall2', xray: 'Xray' }).map(([key, label]) =>
 				row(label, data.management.versions[key] ?? '—')),
 			linkRow('Инструкция', 'https://github.com/doxfie/doxfie-openwrt'),
 			linkRow('Расширенные настройки PassWall2', passwall + '/settings')
+		]),
+		section('Сброс настроек', [
+			serviceAction('Вернуть настройки VPN, которые были до установки DoxfieVPN',
+				make('Сбросить', 'reset', 'Исходные настройки восстановлены', 'Сбрасываем…', {
+					title: 'Сбросить настройки VPN?',
+					text: 'Текущая конфигурация сохранится на роутере перед сбросом. VPN вернется к исходным настройкам',
+					confirm: 'Сбросить', danger: true
+				})),
+			...ui.errors('reset')
 		])
 	];
 }
@@ -206,8 +206,7 @@ function panelUpdate(management, ui, disabled) {
 
 	return [E('div', { class: 'dx-update' }, [
 		E('p', { class: 'dx-update-version', role: 'status' }, [
-			E('strong', {}, 'Доступна новая версия DoxfieVPN ' + update.version),
-			E('span', { class: 'dx-help' }, 'Установлена ' + management.versions.doxfie)
+			E('strong', {}, 'Доступна новая версия DoxfieVPN ' + update.version)
 		]),
 		...updateDetails(update, ui),
 		E('div', {}, [ui.action('panel_update', 'Обновить', async () => {
@@ -218,65 +217,118 @@ function panelUpdate(management, ui, disabled) {
 	])];
 }
 
-function updateSchedule({ auto_updates: sources, subscription, router_clock: clock }, ui, disabled) {
-	const items = ui.updateDraft ?? Object.fromEntries(Object.entries(sources).map(([id, source]) =>
-		[id, { enabled: source.enabled, scheduled: source.scheduled }]));
-	const labels = { subscription_refresh: 'Подписка', presets_sync: 'Пресеты', geo: 'Базы сайтов' };
-	const rows = Object.entries(labels).map(([id, label]) => {
-		const item = items[id];
-		const source = sources[id];
-		const time = E('input', { class: 'dx-input', type: 'time', 'aria-label': 'Время обновления: ' + label });
-		const toggle = E('input', { type: 'checkbox', 'aria-label': 'Автообновление: ' + label });
-		const title = E('span', {}, label);
-		time.value = item.scheduled;
-		time.disabled = disabled || !item.enabled;
-		toggle.checked = item.enabled;
-		toggle.disabled = disabled;
-		toggle.addEventListener('change', () => {
-			item.enabled = toggle.checked;
-			time.disabled = !item.enabled;
-			ui.updateDraft = items;
-		});
-		time.addEventListener('change', () => {
-			item.scheduled = time.value;
-			ui.updateDraft = items;
-		});
-		const last = source.last;
-		const outcome = last?.state === 'done' ? 'успешно' : last?.state === 'conflict' ? 'есть несохранённые настройки' : 'ошибка';
-		const canImport = id === 'subscription_refresh' && !source.ready && subscription.refreshable;
-		const hint = !source.ready && !canImport ? 'Сначала добавь подписку' :
-			source.native ? 'Сейчас по расписанию PassWall2' : '';
-		return E('div', { class: 'dx-row dx-schedule-row' }, [
-			title, time, toggle,
-			E('span', { class: 'dx-help dx-schedule-history' }, [
-				last ? `${last.date} · ${last.automatic ? 'авто' : 'вручную'} · ${outcome}` : 'Попыток пока не было',
-				...(hint ? [E('span', {}, hint)] : [])
-			]),
-			...(canImport ? [E('div', { class: 'dx-schedule-import' }, refreshSubscriptionButton(ui, disabled))] : [])
-		]);
+function logCard(ui) {
+	const log = E('pre', { class: 'dx-log', tabindex: '0' }, [
+		ui.logs ? logContent(ui.logs.join('\n'), ui.onlyErrors) : 'Загружаем журнал…'
+	]);
+	const content = E('div', { class: 'dx-list-content' }, [
+		switchRow('Только ошибки', ui.onlyErrors, state => ui.showLogs(state), ui.busy, 'dx-log-errors'),
+		...ui.errors('logs'), log,
+		E('div', { class: 'dx-row' }, [
+			actionButton('Скопировать', () => ui.copyLog(), ui.busy || !ui.logs?.length, { className: 'dx-log-copy' })
+		])
+	]);
+	const label = E('span');
+	const { body, toggle } = dxComponents.disclosure('logs', content, !!ui.logOpen, open => {
+		ui.logOpen = open;
+		sync();
+		ui.syncLogTimer();
 	});
-	const save = ui.action('updates_save', 'Сохранить расписание', async () => {
-		for (const item of Object.values(items)) {
+	function sync() {
+		label.textContent = ui.logOpen ? 'Свернуть журнал' : 'Показать журнал';
+		if (ui.logOpen)
+			window.requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
+	}
+	sync();
+	toggle.prepend(label);
+	return section('Журнал', [E('div', { class: 'dx-row dx-log-heading' }, [toggle]), body]);
+}
+
+function updateSchedule({ auto_updates: sources, subscription, router_clock: clock }, ui, disabled, make) {
+	const items = ui.updateDraft ?? Object.fromEntries(Object.entries(sources ?? {}).map(([id, source]) =>
+		[id, { enabled: source.enabled, scheduled: source.scheduled }]));
+	const reset = () => {
+		ui.updateDraft = null;
+		ui.setError('updates_save');
+		ui.draw();
+	};
+	const save = ui.action('updates_save', 'Сохранить', async () => {
+		for (const [id, item] of Object.entries(items)) {
 			if (!item.scheduled) {
-				ui.setError('updates_save', 'Укажи время для каждого обновления.');
-				ui.draw();
+				document.getElementById('dx-time-' + id)?.reportValidity();
 				return;
 			}
 		}
 		const reply = await ui.run('updates_save', { items }, 'Расписание сохранено');
-		if (reply?.state === 'done') {
-			ui.updateDraft = null;
-			ui.draw();
+		if (reply?.state === 'done')
+			reset();
+	}, disabled, 'Сохраняем…', { variant: 'primary' });
+	const native = Object.values(sources ?? {}).some(source => source.native);
+	const cancel = actionButton('Отменить', reset, disabled);
+	const actions = E('div', { class: 'dx-row dx-inline-actions dx-schedule-actions' }, [
+		...(native ? [E('span', { class: 'dx-help' }, 'При сохранении расписание перейдет из PassWall2 в DoxfieVPN')] : []),
+		cancel, save
+	]);
+	function changed() {
+		const dirty = Object.entries(items).some(([id, item]) =>
+			item.enabled !== sources[id].enabled || item.scheduled !== sources[id].scheduled);
+		ui.updateDraft = dirty ? items : null;
+		cancel.hidden = !dirty;
+		actions.hidden = !dirty && !native;
+	}
+	changed();
+	const updates = [
+		['subscription_refresh', 'Подписка', 'Список серверов из подписки',
+			refreshSubscriptionButton(ui, disabled || !subscription?.refreshable)],
+		['presets_sync', sitesAndServicesLabel, 'Встроенные правила маршрутизации',
+			make('Обновить', 'presets_sync', 'Правила проверены', 'Проверяем…')],
+		['geo', 'Базы сайтов', 'Списки доменов и IP-адресов по категориям',
+			make('Обновить', 'geo', 'Проверка баз завершена', 'Обновляем…')]
+	];
+	const rows = updates.flatMap(([id, label, description, button]) => {
+		const source = sources?.[id];
+		const item = items[id];
+		const last = source?.last;
+		const outcome = last?.state === 'done' ? 'успешно' : last?.state === 'conflict' ? 'есть несохраненные настройки' : 'ошибка';
+		const hint = id === 'subscription_refresh' && !subscription?.refreshable ? 'Сначала добавь подписку' :
+			source?.native ? 'Расписанием управляет PassWall2' :
+			source && !source.ready ? 'Обнови подписку вручную, чтобы включить расписание' : '';
+		button.setAttribute('aria-label', button.firstChild.textContent + ' · ' + label);
+		const fields = [
+			E('div', { class: 'dx-schedule-title' }, [
+				E('span', { class: 'dx-label' }, label), button
+			]),
+			E('span', { class: 'dx-help' }, description)
+		];
+		if (item) {
+			const time = E('input', { class: 'dx-input', id: 'dx-time-' + id, type: 'time',
+				'aria-label': 'Время обновления · ' + label, required: '' });
+			time.value = item.scheduled;
+			time.disabled = disabled || !item.enabled || !source.ready;
+			time.addEventListener('input', () => {
+				item.scheduled = time.value;
+				changed();
+			});
+			const toggle = localSwitch('Автообновление · ' + label, item.enabled, enabled => {
+				item.enabled = enabled;
+				time.disabled = !enabled;
+				if (!enabled && !item.scheduled)
+					time.value = item.scheduled = source.scheduled;
+				changed();
+			}, disabled || !source.ready, 'dx-auto-' + id);
+			fields.push(E('div', { class: 'dx-schedule-controls' }, [
+				E('label', { class: 'dx-label', for: toggle.id }, 'Авто'), time, toggle
+			]), E('span', { class: 'dx-help' }, last ?
+				`${last.date} · ${last.automatic ? 'авто' : 'вручную'} · ${outcome}` : 'Попыток пока не было'));
 		}
-	}, disabled, 'Сохраняем…');
-	return section('Автоматические обновления', [
+		if (hint)
+			fields.push(E('span', { class: 'dx-help' }, hint));
+		return [E('div', { class: 'dx-row dx-schedule-row' }, fields), ...ui.errors(id)];
+	});
+	return section('Обновления', [
 		...rows,
-		...ui.errors('subscription_refresh', 'updates_save'),
-		E('div', { class: 'dx-row dx-schedule-actions' }, [
-			E('span', { class: 'dx-help' }, clock?.zone ?
-				'Ежедневно по времени роутера (' + clock.zone + ')' : 'Ежедневно по времени роутера'),
-			save
-		])
+		...(sources ? [E('div', { class: 'dx-row dx-help' }, 'Ежедневно по времени роутера' +
+			(clock?.zone ? ' (' + clock.zone + ')' : '')), ...ui.errors('updates_save'), actions] : [])
 	]);
 }
 
@@ -289,6 +341,15 @@ function bindService(ui) {
 		const request = {};
 		logRequest = request;
 		const filterChanged = !!onlyErrors !== !!ui.onlyErrors;
+		if (filterChanged) {
+			ui.logs = null;
+			const log = ui.panel.querySelector('.dx-log');
+			if (log)
+				log.textContent = 'Загружаем журнал…';
+			const copy = ui.panel.querySelector('.dx-log-copy');
+			if (copy)
+				copy.disabled = true;
+		}
 		ui.onlyErrors = onlyErrors;
 		try {
 			const { lines } = await readLogs(onlyErrors);
@@ -313,6 +374,8 @@ function bindService(ui) {
 				copy.disabled = ui.busy || !lines.length;
 		} catch {
 			if (!background && request === logRequest) {
+				if (!ui.logs)
+					ui.panel.querySelector('.dx-log')?.replaceChildren();
 				ui.setError('logs', 'Не удалось прочитать журнал');
 				const log = ui.panel.querySelector('.dx-log');
 				if (log && !ui.panel.querySelector('[data-dx-error="logs"]'))
@@ -326,16 +389,17 @@ function bindService(ui) {
 	// The log refreshes itself every 5 s while the Service tab is open and the page is visible.
 	let logTimer = null;
 	const syncLogTimer = () => {
-		const open = ui.activeTab === 'service' && !!ui.data?.management && !ui.data.management.setup;
+		const open = ui.logOpen && ui.activeTab === 'service' && !!ui.data?.management && !ui.data.management.setup;
 		if (open && !logTimer) {
-			ui.showLogs(ui.onlyErrors, true);
+			ui.showLogs(!!ui.onlyErrors);
 			logTimer = window.setInterval(() => {
 				if (!document.hidden && !ui.busy)
-					ui.showLogs(ui.onlyErrors, true);
+					ui.showLogs(!!ui.onlyErrors, true);
 			}, 5000);
 		} else if (!open && logTimer) {
 			window.clearInterval(logTimer);
 			logTimer = null;
+			logRequest = null;
 		}
 	};
 	ui.copyLog = async () => {
@@ -379,6 +443,7 @@ function bindService(ui) {
 		}
 	};
 
+	ui.syncLogTimer = syncLogTimer;
 	return syncLogTimer;
 }
 

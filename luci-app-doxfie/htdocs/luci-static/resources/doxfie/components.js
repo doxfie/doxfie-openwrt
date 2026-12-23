@@ -197,17 +197,22 @@ function control(label, values, selected, onChange, disabled, id, placeholder) {
 	return labeled(label, select);
 }
 
-function checkbox(label, enabled, onChange, disabled, id) {
-	const input = E('input', { type: 'checkbox', id, class: 'dx-checkbox' });
-	input.checked = !!enabled;
-	input.disabled = !!disabled;
-	input.addEventListener('change', () => onChange(input.checked, input));
-	return labeled(label, input);
+function localSwitch(label, enabled, onChange, disabled, id) {
+	const button = switchButton(label, { id, 'aria-checked': String(!!enabled) }, true);
+	button.disabled = !!disabled;
+	button.addEventListener('click', () => {
+		const next = button.getAttribute('aria-checked') !== 'true';
+		button.setAttribute('aria-checked', String(next));
+		onChange(next);
+	});
+	return button;
 }
 
-function switchRow(label, enabled, onChange, disabled, id, pending = false) {
-	return E('div', { class: 'dx-row', 'aria-busy': String(pending) },
-		checkbox(pending ? label + ' · Сохраняем…' : label, enabled, onChange, disabled, id));
+function switchRow(label, enabled, onChange, disabled, id) {
+	return E('div', { class: 'dx-row' }, [
+		E('label', { class: 'dx-label', for: id }, label),
+		localSwitch(label, enabled, onChange, disabled, id)
+	]);
 }
 
 function switchButton(label, attributes, small = false) {
@@ -606,6 +611,6 @@ function editKeys(field, input, accept, cancel) {
 return baseclass.extend({
 	switchButton, compactSwitch, switchMotion, heightMotion, suspendAnchoring, disclosure, confirmDialog, control, copyButton, copyText, motionAllowed,
 	buttonControl, actionButton, pendingButton, actionRow, emptyList, listIntro, segments, checkDescription, editKeys, editButton, editableName, section, editInput, statusTransition, row, dot, linkRow,
-	latencyValue, checkedServices, confirmDeleteList, restartWarning, confirmRestart, labeled, switchRow,
+	latencyValue, checkedServices, confirmDeleteList, restartWarning, confirmRestart, labeled, localSwitch, switchRow,
 	connectionWarning, waitForMotion
 });
