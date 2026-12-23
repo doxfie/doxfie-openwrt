@@ -1152,7 +1152,7 @@ function device_route(ctx, active, data, known) {
 
 	// A per-device node starts another Xray and dnsmasq in PassWall2.
 	if (data.target != '@direct')
-		return { state: 'invalid', message: 'Выбор сервера для устройства временно отключен. Выбери «По правилам сайтов» или «Все напрямую»' };
+		return { state: 'invalid', message: 'Выбор сервера для устройства временно отключен. Выбери «По общим правилам» или «Все напрямую»' };
 	if ((!old && !ctx.set(conf, id, 'acl_rule')) ||
 		!set_options(ctx, conf, id, {
 			enabled: '1', remarks: 'Doxfie ' + mac, sources: [mac],

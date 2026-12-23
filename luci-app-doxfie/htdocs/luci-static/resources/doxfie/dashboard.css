@@ -106,7 +106,6 @@
 
 .dx-shell { max-width: 680px; margin: 0 auto; }
 .dx-nav { display: flex; box-sizing: border-box; width: 100%; gap: 4px; padding: 4px; margin: 0 0 28px; border-radius: 12px; background: var(--seg); }
-.dx .dx-tab-short { display: none; }
 .dx .dx-tab { flex: 1 1 auto; color: var(--muted); padding: 7px clamp(8px, 2.1vw, 16px); border-radius: var(--control-radius); text-align: center; text-decoration: none; white-space: nowrap; }
 .dx .dx-tab[aria-current='page'] { color: var(--text); background: var(--seg-on); font-weight: var(--weight-semibold); }
 .dx-tab-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; }
@@ -872,8 +871,6 @@ body:has(> .dx-modal) { overflow: hidden; }
 @media (max-width: 600px) {
 	.dx .dx-toast { bottom: calc(72px + var(--actions-height, 0px) + env(safe-area-inset-bottom)); }
 	.dx-nav { gap: 1px; }
-	.dx .dx-tab-full { display: none; }
-	.dx .dx-tab-short { display: inline; }
 	.dx-tab-devices { --icon: url('devices.svg'); }
 	.dx-tab-service { --icon: url('service.svg'); }
 	.dx .dx-preset-row { gap: 7px; padding-inline: 12px; }

@@ -634,7 +634,7 @@ async function reviewSites(ui, snapshot) {
 	}
 	if (!await confirmDialog({
 		title: 'Настройки изменились',
-		text: 'Перенести твои изменения в новые настройки? После сверки нажми «Сохранить» на вкладке «Сайты»',
+		text: 'Перенести твои изменения в новые настройки? После сверки нажми «Сохранить» на вкладке «Правила»',
 		content: E('div', { class: 'dx-review', tabindex: '-1', role: 'region', 'aria-label': 'Сравнение изменений' }, lines),
 		confirm: 'Перенести', cancel: 'Вернуться'
 	}))
@@ -810,7 +810,7 @@ function bindLists(ui) {
 			presets: config?.presets, lists, lists_revision: ui.data.management.lists_revision,
 			accept_restart: ui.data.enabled
 		};
-		if (payload.accept_restart && !await confirmRestart('Сохранить изменения на вкладке «Сайты»?'))
+		if (payload.accept_restart && !await confirmRestart('Сохранить изменения на вкладке «Правила»?'))
 			return;
 		const save = () => ui.run('sites_save', payload, 'Изменения сохранены', { key: 'rules' });
 		let reply = await save();

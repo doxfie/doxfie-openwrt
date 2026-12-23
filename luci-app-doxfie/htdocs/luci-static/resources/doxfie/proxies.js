@@ -277,7 +277,7 @@ function personalProxies(data, busy, ui) {
 		rows.push(proxyEditor(ui.proxyEdit, disabled, ui));
 	const add = actionButton('Добавить', () => startEditor(ui), disabled);
 	if (!ui.proxyEdit) {
-		const hint = 'Добавь свой прокси, чтобы выбрать его на вкладке «Сайты»';
+		const hint = 'Добавь свой прокси, чтобы выбрать его на вкладке «Правила»';
 		rows.unshift(listIntro(hint, add, proxies.length));
 	}
 	const block = section('Личные прокси', rows);

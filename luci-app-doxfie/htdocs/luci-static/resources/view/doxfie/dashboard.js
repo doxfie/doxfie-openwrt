@@ -32,9 +32,9 @@ const { bindSupport } = dxSupport;
 const tabs = [
 	{ id: 'home', label: 'Главная', icon: 'home' },
 	{ id: 'servers', label: 'Серверы', icon: 'servers' },
-	{ id: 'sites', label: 'Сайты', icon: 'sites' },
+	{ id: 'sites', label: 'Правила', icon: 'sites' },
 	{ id: 'devices', label: 'Устройства', icon: 'devices' },
-	{ id: 'service', label: 'Обслуживание', compact: 'Сервис', icon: 'service' }
+	{ id: 'service', label: 'Система', icon: 'service' }
 ];
 
 // LuCI caches view modules. Share one stylesheet per document, including in-flight loads.
@@ -121,7 +121,7 @@ return view.extend({
 				offerPanelUpdate(ui);
 		};
 		const links = tabs.map(tab => E('a', { href: '#' + tab.id, class: 'dx-tab dx-tab-' + tab.icon },
-			tab.compact ? [E('span', { class: 'dx-tab-full' }, tab.label), E('span', { class: 'dx-tab-short' }, tab.compact)] : tab.label));
+			tab.label));
 		const heading = E('h1', { class: 'dx-page-title' }, 'DoxfieVPN');
 		const navigation = E('nav', { class: 'dx-nav', 'aria-label': 'DoxfieVPN' }, links);
 		const toast = E('div', { class: 'dx-toast', role: 'status', 'aria-atomic': 'true' });

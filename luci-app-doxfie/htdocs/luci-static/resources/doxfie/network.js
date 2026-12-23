@@ -52,7 +52,7 @@ function deviceRow(device, data, ui, stale) {
 			drafts.set(mac, item);
 		ui.updateDeviceBar();
 	};
-	const choices = [['@normal', 'По правилам сайтов'], ['@direct', 'Все напрямую']];
+	const choices = [['@normal', 'По общим правилам'], ['@direct', 'Все напрямую']];
 	const target = current().target;
 	const legacy = !choices.some(([value]) => value === target);
 	const [, select] = control(device.name, choices, legacy ? '' : target, value => {
@@ -110,7 +110,7 @@ function devicesTab(data, ui) {
 	const intro = E('div', { class: 'dx-row' },
 		'Выбери, как устройства домашней сети будут подключаться к интернету');
 	const explanation = E('p', { class: 'dx-note' },
-		'По умолчанию действуют настройки вкладки «Сайты». В режиме «Все напрямую» устройство работает без VPN' +
+		'По умолчанию для всех устройств действуют настройки вкладки «Правила». В режиме «Все напрямую» устройство работает без VPN' +
 		(data.management.strict ? '. Сервисы с включенным Kill switch могут быть недоступны' : ''));
 	const results = E('div', { class: 'dx-device-results' });
 	const main = section('Устройства', [intro, explanation, tools, ...ui.errors('devices_read'), results]);
