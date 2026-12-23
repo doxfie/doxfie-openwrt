@@ -374,12 +374,18 @@ uci set passwall2.@global[0].node="$SHUNT"
 uci set passwall2.@global[0].localhost_proxy='1'
 uci set passwall2.@global[0].client_proxy='1'
 
-# Автообновление geoip/geosite. По умолчанию выключено, а правила ссылаются на
-# geoip:telegram и geosite:*, так что без него списки навсегда остаются от пакета.
-# Качается с GitHub, то есть через туннель; одинаковый файл (sha256) не перезаписывается
+# Только новая установка. Для существующего PassWall2 установщик выходит выше.
 uci -q get passwall2.@global_rules[0] >/dev/null 2>&1 || uci add passwall2 global_rules >/dev/null
-uci set passwall2.@global_rules[0].update_week_mode='7'
-uci set passwall2.@global_rules[0].update_time_mode='5:00'
+# install.sh публикуется раньше APK. Старой панели оставляем прежнее расписание.
+if [ "$(apk version -t "$version" 1.1.25-r1)" = '<' ]; then
+  uci set passwall2.@global_rules[0].update_week_mode='7'
+  uci set passwall2.@global_rules[0].update_time_mode='5:00'
+else
+  uci -q delete passwall2.@global_rules[0].update_week_mode || true
+  uci set passwall2.doxfie_updates=doxfie_updates
+  uci set passwall2.doxfie_updates.geo_enabled='1'
+  uci set passwall2.doxfie_updates.geo_time='05:00'
+fi
 uci set passwall2.@global_rules[0].geoip_update='1'
 uci set passwall2.@global_rules[0].geosite_update='1'
 

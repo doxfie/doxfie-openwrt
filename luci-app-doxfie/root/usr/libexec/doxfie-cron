@@ -15,8 +15,6 @@ remove_legacy_jobs() {
 case "${1:-}" in
 	--install)
 		remove_legacy_jobs && "$service" enable || exit 1
-		/usr/bin/lua /usr/libexec/doxfie-geo-update --cleanup ||
-			logger -t doxfie -p daemon.warn 'Не удалось проверить резервные копии geo-баз'
 		if "$service" running; then
 			"$service" restart
 		else
@@ -77,12 +75,7 @@ case "${1:-}" in
 		done
 		exit 0
 		;;
-	--tick)
-		# PassWall2 keeps old geo bases in RAM after its own scheduled or manual update.
-		if [ -f /tmp/bak_v2ray/geoip.dat ] || [ -f /tmp/bak_v2ray/geosite.dat ]; then
-			/usr/bin/lua /usr/libexec/doxfie-geo-update --cleanup
-		fi
-		;;
+	--tick) ;;
 	'') exit 0 ;;
 	*) exit 1 ;;
 esac
@@ -100,3 +93,28 @@ esac
 		app.launch("updates_tick", {}).state == "failed")
 		exit(1);
 '
+status=$?
+
+# Dispatch scheduled work first. Use uptime so clock corrections cannot
+# suppress retries. Exit 2 means the core is still starting or a lock is busy.
+retry=/tmp/doxfie-geo-retry
+if [ -f /tmp/bak_v2ray/geoip.dat ] || [ -f /tmp/bak_v2ray/geosite.dat ]; then
+	read -r now rest </proc/uptime
+	now=${now%%.*}
+	next=0
+	if [ ! -L "$retry" ] && [ -f "$retry" ]; then read -r next <"$retry" || next=0; fi
+	case "$next" in ''|*[!0-9]*) next=0 ;; esac
+	if [ "$now" -ge "$next" ]; then
+		/usr/bin/timeout -k 2 45 /usr/bin/lua /usr/libexec/doxfie-geo-update --cleanup
+		case $? in
+			0) rm -f "$retry"; exit "$status" ;;
+			2) delay=90 ;;
+			*) delay=3600 ;;
+		esac
+		tmp=$(mktemp "$retry.XXXXXX") || exit "$status"
+		echo "$((now + delay))" >"$tmp" && mv -f "$tmp" "$retry" || rm -f "$tmp"
+	fi
+elif [ -f "$retry" ]; then
+	rm -f "$retry"
+fi
+exit "$status"

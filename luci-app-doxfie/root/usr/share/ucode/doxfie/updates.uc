@@ -92,7 +92,9 @@ function entries(ctx, subscription) {
 		const padded = length(native_time) == 4 ? '0' + native_time : native_time;
 		const fallback = native && match(padded, clock_pattern) ? padded : default_times[action];
 		const scheduled = options?.[action + '_time'] ?? fallback;
-		const enabled = options ? options[action + '_enabled'] == '1' : geo ? native : subscription.managed;
+		// A fresh installation sets only geo. Keep the other defaults until first save.
+		const configured = options?.[action + '_enabled'];
+		const enabled = configured != null ? configured == '1' : geo ? native : subscription.managed;
 		const outcome = last[action];
 		const stamp = outcome?.at ? localtime(outcome.at) : null;
 		items[action] = {
