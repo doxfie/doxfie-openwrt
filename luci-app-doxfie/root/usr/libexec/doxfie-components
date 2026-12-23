@@ -1,11 +1,24 @@
 #!/bin/sh
-# Sourced from the verified panel APK. All downloads finish before changing packages.
-# $component_dir is private and stays available even when the installed panel changes.
+# Update Xray and PassWall2 to the builds pinned in this panel release.
+# The panel itself is already installed. The previous set stays on flash until the
+# new one passes its checks, so recovery needs neither the network nor old APKs.
+# install.sh sources this file for a fresh installation.
+# Removals below use literal paths on purpose: this runs as root during boot.
+component_lock=/usr/share/doxfie/components.lock
+component_state=/etc/doxfie-components/state
+component_prev=/etc/doxfie-components/prev
+component_work=/tmp/doxfie-components
+component_config=/tmp/etc/passwall2/acl/acl_default.json
+
 component_version() {
   apk --network=no list --installed "$1" 2>/dev/null | sed -n "s/^$1-\\([^ ]*\\) .*/\\1/p"
 }
 
 component_error() { echo "$*" >&2; return 1; }
+
+component_free() { df -Pk "$1" | awk 'NR==2 {print $4}'; }
+
+component_root() { if [ -d /overlay/upper ]; then echo /overlay; else echo /; fi; }
 
 component_fetch() {
   local asset="$1" path="$2" hash="$3" limit="$4"
@@ -15,27 +28,56 @@ component_fetch() {
 }
 
 component_apk() {
-  local tree="$1" mode="$2" pkg rest index
-  shift 2
+  local mode="$1" pkg rest index
+  shift
+  if [ "$mode" = fresh ]; then
+    # The panel pins the SHA-256 of these files. Dependencies come from the regular
+    # feeds: the pinned indexes would point at packages that are not in the release.
+    apk add --allow-untrusted "$@" "$component_work/"*.apk
+    return
+  fi
   # Resolve the selected build even when the live feed republishes the same version.
   while read -r pkg rest; do
     set -- "$@" "$pkg><${rest##* }"
-  done <"$tree/plan"
-  if [ "$mode" = fresh ]; then
-    # Regular OpenWrt feeds supply missing dependencies on a fresh install.
-    apk -X "$tree/passwall_packages.adb" -X "$tree/passwall2.adb" add "$@"
-  else
-    # No opportunistic dependency updates or network access during a migration.
-    for index in "$tree/"*.adb; do
-      [ -f "$index" ] || return 1
-      set -- -X "$index" "$@"
-    done
-    apk --network=no --no-cache --repositories-file /dev/null add "$@"
-  fi
+  done <"$component_work/plan"
+  for index in "$component_work/"*.adb; do
+    [ -f "$index" ] || return 1
+    set -- -X "$index" "$@"
+  done
+  # No opportunistic dependency updates or network access during an update.
+  apk --network=no --no-cache --repositories-file /dev/null add "$@"
+}
+
+# Exit status 2 means that this release has no builds for the router's platform.
+component_plan() {
+  local mode="$1" pkg old target row branch
+  . /etc/openwrt_release
+  branch=$(echo "$DISTRIB_RELEASE" | cut -d. -f1,2)
+  component_platform="$branch-$DISTRIB_ARCH"
+  : >"$component_work/plan"
+  for pkg in xray-core luci-app-passwall2 luci-i18n-passwall2-ru; do
+    row=$(awk -v b="$branch" -v a="$DISTRIB_ARCH" -v n="$pkg" \
+      '$1==b && $2==a && $3==n && NF==10 {print $3,$4,$5,$6,$7,$8,$9,$10; exit}' "$component_lock")
+    [ -n "$row" ] || return 2
+    old=$(component_version "$pkg")
+    target=$(echo "$row" | cut -d' ' -f2)
+    if [ "$mode" != fresh ]; then
+      if [ -z "$old" ]; then
+        [ "$pkg" = luci-i18n-passwall2-ru ] && continue
+        component_error "Не установлен $pkg"; return 1
+      fi
+      # Never downgrade a package that the owner has already updated.
+      [ "$(apk version -t "$old" "$target")" = '<' ] || continue
+    fi
+    echo "$row" >>"$component_work/plan"
+  done
 }
 
 component_stage() {
-  local tree="$1" pkg ver release index sha bytes size identity feed url file
+  local pkg ver release index sha bytes size identity feed url file
+  mkdir "$component_work/keys" && cp /etc/apk/keys/passwall.pub "$component_work/keys/" || return 1
+  [ "$(sha256sum "$component_work/keys/passwall.pub" | cut -d' ' -f1)" = '52802b143489214e13b78f96599a147a638205cc22d9dd6d71229504e38ddc00' ] ||
+    { component_error 'Неизвестный ключ репозитория PassWall'; return 1; }
   while read -r pkg ver release index sha bytes size identity; do
     case "$pkg" in
       xray-core) feed=passwall_packages ;;
@@ -43,14 +85,15 @@ component_stage() {
       *) return 1 ;;
     esac
     url="https://github.com/doxfie/doxfie-openwrt/releases/download/v$release/$component_platform-"
-    if [ ! -f "$tree/$feed.adb" ]; then
-      component_fetch "$url$feed.adb" "$tree/$feed.adb" "$index" 1048576 || return 1
-      apk --keys-dir "$component_dir/keys" verify "$tree/$feed.adb" || return 1
+    if [ ! -f "$component_work/$feed.adb" ]; then
+      component_fetch "$url$feed.adb" "$component_work/$feed.adb" "$index" 1048576 &&
+        apk --keys-dir "$component_work/keys" verify "$component_work/$feed.adb" >/dev/null ||
+        { component_error 'Не удалось скачать или проверить список пакетов'; return 1; }
     fi
-    [ "$(sha256sum "$tree/$feed.adb" | cut -d' ' -f1)" = "$index" ] || return 1
     file="$pkg-$ver.apk"
-    component_fetch "$url$file" "$tree/$file" "$sha" "$bytes" || return 1
-  done <"$tree/plan"
+    component_fetch "$url$file" "$component_work/$file" "$sha" "$bytes" ||
+      { component_error "Не удалось скачать или проверить $pkg"; return 1; }
+  done <"$component_work/plan"
 }
 
 component_match() {
@@ -58,28 +101,21 @@ component_match() {
   while read -r pkg ver release index sha bytes size identity; do
     [ "$(component_version "$pkg")" = "$ver" ] || return 1
     apk --network=no info -e "$pkg><$identity" >/dev/null 2>&1 || return 1
-  done <"$1/plan"
+  done <"$component_work/plan"
 }
 
-component_backup_row() {
-  local name="$1" number="$2" record
-  while read -r record; do
-    [ -n "$record" ] || continue
-    if apk --network=no info -e "$name><${record##* }" >/dev/null 2>&1; then
-      echo "$record"
-      return 0
-    fi
-  done <<EOF
-$(awk -v b="$branch" -v a="$arch" -v n="$name" -v v="$number" \
-  '$1==b && $2==a && $3==n && $4==v && NF==10 {print $3,$4,$5,$6,$7,$8,$9,$10}' "$component_dir/history")
-EOF
-  return 1
+# Leave the packages upgradable: apk records the exact build in world.
+component_release_pins() {
+  sed 's/^\(xray-core\|luci-app-passwall2\|luci-i18n-passwall2-ru\)><.*/\1/' /etc/apk/world >/etc/apk/world.dx &&
+    chmod 644 /etc/apk/world.dx && sync && mv -f /etc/apk/world.dx /etc/apk/world
 }
 
 component_running() {
   local pid
   for pid in $(pidof xray); do
-    if tr '\0' '\n' <"/proc/$pid/cmdline" 2>/dev/null | grep -qxF /tmp/etc/passwall2/acl/acl_default.json; then
+    if tr '\0' '\n' <"/proc/$pid/cmdline" 2>/dev/null | grep -qxF "$component_config"; then
+      # A process that still runs a replaced binary has not been restarted.
+      case "$(readlink "/proc/$pid/exe")" in *'(deleted)') continue ;; esac
       return 0
     fi
   done
@@ -87,16 +123,20 @@ component_running() {
 }
 
 component_health() {
-  local n=0
-  [ -f "$component_dir/changed" ] || return 0
-  if [ ! -f "$component_dir/running" ]; then
+  local n=0 good=0
+  /usr/bin/xray version >/dev/null 2>&1 || return 1
+  if [ ! -f "$component_prev/running" ]; then
     ! component_running
     return
   fi
-  while [ "$n" -lt 12 ]; do
+  while [ "$n" -lt 20 ]; do
     if component_running && nft list table inet passwall2 >/dev/null 2>&1 &&
        timeout 4 nslookup example.com 127.0.0.1 >/dev/null 2>&1; then
-      /usr/bin/xray run -test -config /tmp/etc/passwall2/acl/acl_default.json >/dev/null 2>&1 && component_running && return 0
+      good=$((good + 1))
+      # A core that dies right after the start must not pass.
+      [ "$good" -lt 3 ] || return 0
+    else
+      good=0
     fi
     n=$((n + 1))
     sleep 1
@@ -104,113 +144,261 @@ component_health() {
   return 1
 }
 
-component_prepare() {
-  local version="$1" mode="$2" lock="$component_dir/usr/share/doxfie/components.lock"
-  local arch branch pkg old target row need free mountpoint next prev baseline=0
-  next="$component_dir/next"
-  prev="$component_dir/prev"
-  if [ "$mode" = rollback ] && [ ! -s "$lock" ] && [ -f "$cache/$version.before" ]; then
-    lock="$cache/$version.before"
-    baseline=1
-  fi
-  [ -s "$lock" ] || { component_error 'В релизе нет списка компонентов'; return 1; }
-  . /etc/openwrt_release
-  branch=$(echo "$DISTRIB_RELEASE" | cut -d. -f1,2)
-  arch=$DISTRIB_ARCH
-  component_platform="$branch-$arch"
-  mkdir "$next" "$prev" "$component_dir/keys" || return 1
-  : >"$next/plan"
-  : >"$prev/plan"
-  # A previous panel may carry the source for the version being replaced.
-  cat "$lock" >"$component_dir/history" || return 1
-  if [ -f /usr/share/doxfie/components.lock ]; then
-    cat /usr/share/doxfie/components.lock >>"$component_dir/history" || return 1
-  fi
-  for pkg in xray-core luci-app-passwall2 luci-i18n-passwall2-ru; do
-    old=$(component_version "$pkg")
-    if [ "$mode" != fresh ] && [ -z "$old" ]; then
-      [ "$pkg" = luci-i18n-passwall2-ru ] && continue
-      component_error "Не установлен $pkg"; return 1
-    fi
-    row=$(awk -v b="$branch" -v a="$arch" -v n="$pkg" -v v="$version" -v legacy="$baseline" \
-      '$1==b && $2==a && $3==n && (legacy || $5==v) && NF==10 {print $3,$4,$5,$6,$7,$8,$9,$10; exit}' "$lock")
-    [ -n "$row" ] || { component_error "Нет проверенного $pkg для $component_platform"; return 1; }
-    target=$(echo "$row" | cut -d' ' -f2)
-    if [ "$mode" != fresh ]; then
-      if [ "$old" = "$target" ]; then
-        echo "$branch $arch $row" >>"$component_dir/before" || return 1
-        continue
-      fi
-      if [ "$mode" != rollback ] && [ "$(apk version -t "$old" "$target")" != '<' ]; then
-        component_error "Установлен более новый $pkg ($old), понижение отменено"; return 1
-      fi
-      component_backup_row "$pkg" "$old" >>"$prev/plan" ||
-        { component_error "Нет точной сборки для отката $pkg $old"; return 1; }
-    elif [ -n "$old" ] && [ "$old" != "$target" ]; then
-      component_error "Обнаружена другая версия $pkg ($old)"; return 1
-    fi
-    echo "$row" >>"$next/plan"
+# A start in progress keeps temporary UCI changes and ignores another restart.
+component_settle() {
+  local n=0
+  while ! flock -n /var/lock/passwall2.lock true 2>/dev/null; do
+    n=$((n + 1))
+    [ "$n" -lt 60 ] || return 1
+    sleep 2
   done
-  if [ "$mode" = install ]; then
-    awk -v b="$branch" -v a="$arch" '{print b,a,$0}' "$prev/plan" >>"$component_dir/before" || return 1
-  fi
-  [ -s "$next/plan" ] || return 0
-  cp /etc/apk/keys/passwall.pub "$component_dir/keys/" || return 1
-  [ "$(sha256sum "$component_dir/keys/passwall.pub" | cut -d' ' -f1)" = '52802b143489214e13b78f96599a147a638205cc22d9dd6d71229504e38ddc00' ] ||
-    { component_error 'Неизвестный ключ PassWall'; return 1; }
-  need=$(awk '{n+=$6} END {print int(n/1024)+8192}' "$prev/plan" "$next/plan")
-  free=$(df -Pk /tmp | awk 'NR==2 {print $4}')
-  [ "$free" -ge "$need" ] || { component_error 'Мало места в /tmp для компонентов и отката'; return 1; }
-  free=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
-  [ "$free" -ge "$((need + 16384))" ] || { component_error 'Недостаточно оперативной памяти для обновления'; return 1; }
-  if [ "$mode" != fresh ]; then
-    mountpoint=/overlay
-    [ -d "$mountpoint" ] || mountpoint=/
-    need=$(awk '{n+=$7} END {print int(n/1024)+4096}' "$next/plan")
-    free=$(df -Pk "$mountpoint" | awk 'NR==2 {print $4}')
-    [ "$free" -ge "$need" ] || { component_error "Недостаточно места для обновления компонентов ($need КиБ)"; return 1; }
-    [ -z "$(uci changes passwall2)" ] || { component_error 'Сначала сохраните настройки PassWall2'; return 1; }
-    cp -p /etc/config/passwall2 "$component_dir/passwall2" || return 1
-    if [ "$(uci -q get 'passwall2.@global[0].enabled')" = 1 ]; then
-      component_running || { component_error 'Включенный VPN не запущен'; return 1; }
-      touch "$component_dir/running" || return 1
-    fi
-    component_stage "$prev" || { component_error 'Не удалось проверить пакеты для отката'; return 1; }
-  fi
-  component_stage "$next" || { component_error 'Не удалось проверить пакеты релиза'; return 1; }
-  component_apk "$next" "$mode" --simulate >"$component_dir/simulation" || return 1
-  if [ "$mode" != fresh ]; then
-    # Refuse unrelated changes (such as an automatic replacement of geoip.dat).
-    awk 'NR==FNR {wanted[$1]=1; count++; next}
-         /^\([0-9]+\/[0-9]+\)/ {if (!($3 in wanted) || ($2!="Upgrading" && $2!="Downgrading")) exit 1; delete wanted[$3]; count--}
-         END {if (count) exit 1}' "$next/plan" "$component_dir/simulation" ||
-      { component_error 'План APK содержит неожиданные изменения'; return 1; }
-  fi
-}
-
-component_apply() {
-  local mode="$1" next="$component_dir/next"
-  [ -s "$next/plan" ] || return 0
-  if [ "$mode" != fresh ]; then
-    [ -z "$(uci changes passwall2)" ] && cmp -s /etc/config/passwall2 "$component_dir/passwall2" || return 1
-    touch "$component_dir/changed" || return 1
-  fi
-  component_apk "$next" "$mode" && component_match "$next"
 }
 
 component_restart() {
-  [ -f "$component_dir/changed" ] || return 0
-  if [ -f "$component_dir/running" ]; then
-    /etc/init.d/passwall2 restart || return 1
+  component_settle
+  if [ -f "$component_prev/running" ]; then
+    /etc/init.d/passwall2 restart >/dev/null 2>&1
   else
-    /etc/init.d/passwall2 stop || return 1
+    /etc/init.d/passwall2 stop >/dev/null 2>&1
   fi
   component_health
 }
 
-component_restore() {
-  [ -f "$component_dir/changed" ] || return 0
-  component_apk "$component_dir/prev" rollback --force-reinstall &&
-    component_match "$component_dir/prev" &&
-    cp -p "$component_dir/passwall2" /etc/config/passwall2
+component_compressed() {
+  awk -v r="$(component_root)" '$2==r && $3=="ubifs" {f=1} END {exit !f}' /proc/mounts
 }
+
+# UBIFS stores the binary compressed, about 1.25 of the APK size. Other file
+# systems get no such discount. A wrong estimate ends in a rollback, not a loss.
+component_need() {
+  if component_compressed; then
+    awk '{n+=$6} END {print int(n*1.3/1024)+512}' "$component_work/plan"
+  else
+    awk '{n+=$7} END {print int(n/1024)+4096}' "$component_work/plan"
+  fi
+}
+
+component_geo_codes() {
+  { cat /etc/config/passwall2; find /tmp/etc/passwall2 -name '*.json' -exec cat {} + 2>/dev/null; } |
+    grep -oE "$1:!?[A-Za-z0-9_.!-]+" | sed "s/^$1:!*//" | sort -u
+}
+
+# Free flash by keeping only the categories this router uses. The VPN works on
+# these files as is, and doxfie-cron downloads the complete ones afterwards.
+component_slim() {
+  local kind dir="$component_work/geo" asset
+  asset=$(uci -q get 'passwall2.@global_rules[0].v2ray_location_asset')
+  asset=${asset:-/usr/share/v2ray}
+  [ "${asset%/}" = /usr/share/v2ray ] || return 1
+  if grep -q 'ext:geo' /etc/config/passwall2; then return 1; fi
+  mkdir "$dir" || return 1
+  for kind in geoip geosite; do
+    [ -f "/usr/share/v2ray/$kind.dat" ] && [ ! -L "/usr/share/v2ray/$kind.dat" ] || return 1
+    component_geo_codes "$kind" >"$dir/$kind.codes"
+    grep -oE "$kind:[A-Za-z0-9_.!-]+" /usr/share/doxfie/presets.json | cut -d: -f2 >"$dir/$kind.extra"
+    echo private >>"$dir/$kind.extra"
+    lua /usr/libexec/doxfie-geo-slim "/usr/share/v2ray/$kind.dat" "$dir/$kind.dat" "$dir/$kind.codes" "$dir/$kind.extra" || return 1
+  done
+  if [ -f "$component_config" ]; then
+    # Under memory pressure lose this check, not the working VPN.
+    (echo 1000 >/proc/self/oom_score_adj
+     XRAY_LOCATION_ASSET="$dir" exec /usr/bin/xray run -test -config "$component_config") >/dev/null 2>&1 || return 1
+  fi
+  mkdir -p /etc/doxfie-components && : >/etc/doxfie-components/geo || return 1
+  for kind in geoip geosite; do
+    cp "$dir/$kind.dat" "/usr/share/v2ray/$kind.dat.dx" && chmod 644 "/usr/share/v2ray/$kind.dat.dx" && sync &&
+      mv -f "/usr/share/v2ray/$kind.dat.dx" "/usr/share/v2ray/$kind.dat" || return 1
+  done
+  sync
+}
+
+component_space() {
+  local root need free geo
+  root=$(component_root)
+  need=$(component_need)
+  free=$(component_free "$root")
+  [ "$free" -lt "$need" ] || return 0
+  geo=$(($(cat /usr/share/v2ray/geoip.dat /usr/share/v2ray/geosite.dat 2>/dev/null | wc -c) / 1024))
+  # On UBIFS the databases take between a quarter and a third of their size.
+  if component_compressed; then geo=$((geo / 3)); fi
+  if [ "$((free + geo))" -ge "$need" ] && component_slim; then
+    free=$(component_free "$root")
+  fi
+  [ "$free" -ge "$need" ] ||
+    component_error "На роутере недостаточно места для нового Xray. Нужно $((need / 1024 + 1)) МБ, доступно $((free / 1024)) МБ"
+}
+
+component_snapshot() {
+  local pkg file rest
+  rm -rf /etc/doxfie-components/prev
+  mkdir -p "$component_prev/db" && chmod 700 "$component_prev" || return 1
+  : >"$component_work/files"
+  : >"$component_work/new"
+  while read -r pkg rest; do
+    apk --network=no info -L "$pkg" 2>/dev/null | sed '/ contains:$/d; /^$/d; s|^/*||' >>"$component_work/files"
+    apk --network=no manifest --allow-untrusted "$component_work/$pkg-${rest%% *}.apk" | sed 's/^[^ ]* *//; s|^/*||' >>"$component_work/new"
+  done <"$component_work/plan"
+  [ -s "$component_work/files" ] && [ -s "$component_work/new" ] || return 1
+  echo etc/config/passwall2.apk-new >>"$component_work/new"
+  echo etc/config/passwall2_server.apk-new >>"$component_work/new"
+  while read -r file; do
+    [ -e "/$file" ] || echo "$file"
+  done <"$component_work/new" >"$component_prev/added"
+  if grep -qxF usr/bin/xray "$component_work/files"; then
+    # The binary must be in the writable layer, or the link would copy it.
+    [ ! -d /overlay/upper ] || [ -f /overlay/upper/usr/bin/xray ] || return 1
+    ln /usr/bin/xray "$component_prev/xray" || return 1
+  fi
+  { sed '\|^usr/bin/xray$|d; \|^etc/config/|d' "$component_work/files"; cd / && find etc/config -type f; } |
+    while read -r file; do [ ! -e "/$file" ] || echo "$file"; done >"$component_work/keep"
+  tar -czf "$component_prev/files.tgz" -C / -T "$component_work/keep" || return 1
+  [ "$(tar -tzf "$component_prev/files.tgz" | wc -l)" = "$(wc -l <"$component_work/keep")" ] || return 1
+  for file in installed scripts.tar.gz triggers; do
+    [ ! -f "/lib/apk/db/$file" ] || cp -p "/lib/apk/db/$file" "$component_prev/db/" || return 1
+  done
+  cp -p /etc/apk/world "$component_prev/world" && cp /etc/openwrt_release "$component_prev/system" || return 1
+  if [ "$1" = 1 ]; then : >"$component_prev/running" || return 1; fi
+  (cd "$component_prev" && find . -type f ! -name sums -exec sha256sum {} + >sums) || return 1
+  # The journal may reach flash only after the complete snapshot.
+  sync
+  echo pending >"$component_state.tmp" && mv "$component_state.tmp" "$component_state" && sync
+}
+
+# Idempotent: a power cut here leaves the journal in place for the next boot.
+component_restore() {
+  local file name
+  (cd "$component_prev" && [ -s sums ] && sha256sum -c sums >/dev/null 2>&1) || return 1
+  # Unfinished files of the interrupted apk may occupy the flash.
+  find /etc /lib /usr /www -xdev -type f -name '.apk.*' -exec rm -f {} +
+  rm -f /lib/apk/db/*.tmp.* /etc/apk/*.tmp.*
+  if [ -f "$component_prev/xray" ]; then
+    rm -f /usr/bin/xray.dx
+    ln "$component_prev/xray" /usr/bin/xray.dx && mv -f /usr/bin/xray.dx /usr/bin/xray || return 1
+    # Renaming a link over the same file leaves both names.
+    rm -f /usr/bin/xray.dx
+  fi
+  while read -r file; do
+    name=${file#*/}
+    case "$file" in
+      usr/?*) rm -f "/usr/$name" ;;
+      www/?*) rm -f "/www/$name" ;;
+      etc/?*) rm -f "/etc/$name" ;;
+      lib/?*) rm -f "/lib/$name" ;;
+    esac
+  done <"$component_prev/added"
+  tar -xzf "$component_prev/files.tgz" -C / || return 1
+  for file in installed scripts.tar.gz triggers; do
+    [ -f "$component_prev/db/$file" ] || continue
+    cp -p "$component_prev/db/$file" "/lib/apk/db/$file.dx" && sync && mv -f "/lib/apk/db/$file.dx" "/lib/apk/db/$file" || return 1
+  done
+  cp -p "$component_prev/world" /etc/apk/world.dx && sync && mv -f /etc/apk/world.dx /etc/apk/world && sync
+}
+
+component_forget() {
+  sync
+  rm -f /etc/doxfie-components/state && sync && rm -rf /etc/doxfie-components/prev
+}
+
+component_result() {
+  mkdir -p /etc/doxfie-components &&
+    printf '{"release":"%s","state":"%s","message":"%s"}\n' "$(component_version luci-app-doxfie)" "$1" "$2" >/etc/doxfie-components/status.tmp &&
+    mv /etc/doxfie-components/status.tmp /etc/doxfie-components/status
+  [ -z "$2" ] || logger -t doxfie "$2"
+}
+
+component_rollback() {
+  /etc/init.d/passwall2 stop >/dev/null 2>&1
+  component_restore || { component_error 'Не удалось вернуть прежние версии Xray и PassWall2. Перезагрузи роутер, восстановление повторится'; return 1; }
+  if component_restart; then
+    component_forget
+    return 0
+  fi
+  component_forget
+  component_error 'Прежние версии Xray и PassWall2 восстановлены, но VPN не запустился'
+}
+
+component_update() {
+  local active=0 bytes
+  if [ -f "$component_state" ]; then
+    component_rollback || return 1
+  fi
+  component_plan update
+  case $? in 0) ;; 2) return 0 ;; *) return 1 ;; esac
+  [ -s "$component_work/plan" ] || return 0
+  if [ "$(uci -q get 'passwall2.@global[0].enabled')" = 1 ]; then
+    # PassWall2 delays its start after boot, by a minute by default.
+    while ! component_running && [ "$(cut -d. -f1 /proc/uptime)" -lt 240 ]; do sleep 3; done
+    component_running || { component_error 'VPN включен, но не работает. Сначала запусти его'; return 1; }
+    active=1
+  fi
+  component_settle || { component_error 'PassWall2 занят другой операцией. Повтори позже'; return 1; }
+  # Package scripts commit every pending change, not only their own.
+  [ -z "$(uci changes)" ] || { component_error 'В настройках роутера есть несохраненные изменения. Сохрани или отмени их'; return 1; }
+  /etc/init.d/doxfie-components enable && /etc/init.d/doxfie-components enabled ||
+    { component_error 'Не удалось включить восстановление при загрузке'; return 1; }
+  bytes=$(awk '{n+=$6} END {print int(n/1024)+4096}' "$component_work/plan")
+  [ "$(component_free /tmp)" -ge "$bytes" ] &&
+    [ "$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)" -ge "$((bytes + 20480))" ] ||
+    { component_error 'Недостаточно оперативной памяти для обновления Xray и PassWall2. Перезагрузи роутер и повтори'; return 1; }
+  component_stage || return 1
+  component_apk update --simulate >"$component_work/simulation" 2>&1 &&
+    # Refuse unrelated changes (such as an automatic replacement of geoip.dat).
+    awk 'NR==FNR {wanted[$1]=1; count++; next}
+         /^\([ 0-9]+\/[0-9]+\)/ {sub(/^\([^)]*\) */, ""); if (!($2 in wanted) || $1!="Upgrading") exit 1; delete wanted[$2]; count--}
+         END {if (count) exit 1}' "$component_work/plan" "$component_work/simulation" ||
+    { component_error 'Новым версиям Xray и PassWall2 нужны другие изменения в системе'; return 1; }
+  component_space || return 1
+  component_snapshot "$active" ||
+    { rm -rf /etc/doxfie-components/prev; component_error 'Не удалось сохранить прежние версии для отката'; return 1; }
+  if component_apk update && component_match; then
+    component_release_pins
+    # Return the memory before the new core starts.
+    rm -f /tmp/doxfie-components/*.apk
+    if component_restart; then
+      component_forget
+      return 0
+    fi
+  fi
+  rm -f /tmp/doxfie-components/*.apk
+  component_rollback || return 1
+  component_error 'Новые версии Xray и PassWall2 не заработали, прежние восстановлены'
+}
+
+component_main() {
+  umask 077
+  case "${1:-}" in
+    update)
+      [ -s "$component_lock" ] || exit 0
+      mkdir /tmp/doxfie-install.lock 2>/dev/null || { echo 'Установка уже выполняется'; exit 1; }
+      trap 'rm -rf /tmp/doxfie-components; rmdir /tmp/doxfie-install.lock' EXIT
+      rm -rf /tmp/doxfie-components
+      mkdir /tmp/doxfie-components || exit 1
+      if component_update >/tmp/doxfie-components/log 2>&1; then
+        component_result done ''
+        exit 0
+      fi
+      cat /tmp/doxfie-components/log
+      # The last line is the reason shown in the panel.
+      component_result failed "$(tail -n 1 /tmp/doxfie-components/log | tr -d '"\\')"
+      exit 1
+      ;;
+    boot)
+      if [ -f "$component_state" ]; then
+        if [ -s "$component_prev/system" ] && ! cmp -s "$component_prev/system" /etc/openwrt_release; then
+          # Another firmware brought its own packages.
+          component_forget
+        elif component_restore; then
+          component_forget
+          component_result failed 'Обновление Xray и PassWall2 прервалось, прежние версии восстановлены'
+        else
+          component_result failed 'Не удалось восстановить Xray и PassWall2 после прерванного обновления'
+          exit 1
+        fi
+      fi
+      rm -rf /etc/doxfie-components/prev
+      ;;
+    *) exit 1 ;;
+  esac
+}
+
+case "${0##*/}" in doxfie-components) component_main "$@" ;; esac

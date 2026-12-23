@@ -818,6 +818,7 @@ body:has(> .dx-modal) { overflow: hidden; }
 :is(.dx, .dx-modal) .dx-update ul { margin: 6px 0 0; padding-inline-start: 20px; color: inherit; font: inherit; list-style: disc outside; overflow-wrap: anywhere; }
 :is(.dx, .dx-modal) .dx-update li { display: list-item; color: inherit; font: inherit; list-style: inherit; }
 :is(.dx, .dx-modal) .dx-update li + li { margin-block-start: 6px; }
+.dx .dx-update-reason { margin: 0; color: inherit; font: inherit; overflow-wrap: anywhere; }
 .dx .dx-update .dx-action-error { padding: 10px 0 0; }
 .dx .dx-wizard-title, .dx .dx-page-title { margin: 0; font-size: var(--size-title); }
 .dx .dx-page-title { margin-bottom: 12px; }

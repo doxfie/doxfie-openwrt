@@ -862,6 +862,23 @@ function build_info() {
 	return result;
 }
 
+// A panel release pins Xray and PassWall2. Each release gets one automatic attempt.
+function components(installed) {
+	if (!access('/usr/share/doxfie/components.lock'))
+		return { state: 'done' };
+	const job = state();
+	if (job.state == 'running' && job.action == 'components_update')
+		return { state: 'running' };
+	let status;
+	try {
+		status = json(readfile('/etc/doxfie-components/status', 4096));
+	} catch {}
+	if (access('/etc/doxfie-components/state') || type(status) != 'object' ||
+		status.release != (installed ?? build_info().doxfie))
+		return { state: 'pending' };
+	return { state: status.state == 'done' ? 'done' : 'failed', message: status.message || null };
+}
+
 function compare_release_versions(left, right) {
 	const a = split(left, /[.-]r?/);
 	const b = split(right, /[.-]r?/);
@@ -937,6 +954,7 @@ function details(ctx, active, shunt, has_subscription) {
 		devices: dhcp_devices(ctx),
 		dns: dns.details(ctx),
 		versions,
+		components: components(versions.doxfie),
 		update: release_info(versions.doxfie),
 		previous: previous_release(versions.doxfie),
 		check_due: time() - (stat('/tmp/doxfie-release/checked')?.mtime ?? 0) >= 21600,
@@ -1316,7 +1334,7 @@ function action(name, data, ctx, active, nodes, shared) {
 			return { state: 'invalid_url' };
 		return launch(name, { url: data.url });
 	}
-	if (index(['subscription_save', 'subscription_refresh', 'checks', 'dns_check', 'geo', 'panel_check', 'panel_cached', 'zapret_install',
+	if (index(['subscription_save', 'subscription_refresh', 'checks', 'dns_check', 'geo', 'panel_check', 'panel_cached', 'zapret_install', 'components_update',
 		'restart', 'backup', 'restore', 'reset', 'presets_sync', 'leak_check'], name) >= 0)
 		return launch(name, name == 'restore' ? { backup: data.backup } :
 			name == 'subscription_save' ? { receipt: data.receipt } : {});
@@ -1394,7 +1412,7 @@ function logs(only_errors) {
 		});
 }
 
-export { hostname, catalog, presets, state, finish, route_apply_file, route_apply_state, subscription_info, subscription_link, details, update_preset_rule, action, logs, plain_log, launch, configured_routes };
+export { components, hostname, catalog, presets, state, finish, route_apply_file, route_apply_state, subscription_info, subscription_link, details, update_preset_rule, action, logs, plain_log, launch, configured_routes };
 export { is_personal_proxy, proxy_public, proxy_host, proxy_kind, proxy_sni, proxy_node, proxy_references,
 	valid_proxy_auth, proxy_draft, save_proxy, delete_proxy, configure_xray };
 

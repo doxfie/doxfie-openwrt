@@ -21,7 +21,7 @@ const { assets } = dxRouting;
 const { setupScreen, bindWizard } = dxWizard;
 const { sites, bindLists } = dxSites;
 const { devicesTab, bindDevices } = dxNetwork;
-const { serviceTab, offerPanelUpdate, bindService } = dxService;
+const { serviceTab, offerPanelUpdate, continueComponents, bindService } = dxService;
 const { home, bindHome } = dxHome;
 const { subscriptionMotion, bindSubscription } = dxSubscription;
 const { bindPresets } = dxPresets;
@@ -456,7 +456,7 @@ return view.extend({
 						{ state: 'unknown', message: 'Не удалось подтвердить состояние VPN.' };
 			}
 			if (refresh && !updated && ['done', 'restart_failed'].includes(reply.state) &&
-				!['checks', 'panel_check', 'panel_update', 'panel_rollback', 'zapret_install'].includes(action)) {
+				!['checks', 'panel_check', 'panel_update', 'panel_rollback', 'zapret_install', 'components_update'].includes(action)) {
 				updated = await waitForOverview(reply.state === 'restart_failed' ?
 					'Перезапуск не удался. Данные на экране устарели' :
 					'Изменения приняты. Не удалось прочитать настройки, данные на экране могут быть устаревшими');
@@ -579,7 +579,11 @@ return view.extend({
 			});
 		}
 		// The first draw happens before LuCI attaches the view.
-		requestAnimationFrame(offerUpdate);
+		requestAnimationFrame(() => {
+			if (panel.isConnected && data?.configured && L.hasViewPermission() && !data.management.setup)
+				continueComponents(ui);
+			offerUpdate();
+		});
 		return E('div', { class: 'dx' }, [
 			E('div', { class: 'dx-shell' }, [
 				heading, navigation, recovery, panel, bar, toast

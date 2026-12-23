@@ -69,7 +69,8 @@ function serviceTab(data, ui) {
 			serviceAction('Версия ' + (management.versions.doxfie ?? '—'),
 				make('Проверить обновления', 'panel_check', '', 'Проверяем…')),
 			...ui.errors('panel_check'),
-			...panelUpdate(management, ui, disabled)
+			...panelUpdate(management, ui, disabled),
+			...componentsUpdate(management, ui, disabled)
 		]),
 		updateSchedule(management, ui, disabled, make),
 		section('Zapret', [
@@ -208,6 +209,35 @@ function panelUpdate(management, ui, disabled) {
 		]),
 		...updateDetails(update, ui),
 		...ui.errors('panel_update')
+	])];
+}
+
+// The panel is already new. Finish the release or follow a run started by the scheduler.
+function runComponents(ui, following) {
+	ui.notify('Обновляем Xray и PassWall2. VPN ненадолго прервется');
+	return ui.run('components_update', {}, 'Xray и PassWall2 проверены', following ? {
+		start: () => Promise.resolve({ state: 'running' })
+	} : {});
+}
+
+function continueComponents(ui) {
+	const state = ui.data.management?.components?.state;
+	if (!ui.busy && (state === 'pending' || state === 'running'))
+		runComponents(ui, state === 'running');
+}
+
+function componentsUpdate(management, ui, disabled) {
+	const { state, message } = management.components ?? {};
+	if (ui.pending('components_update'))
+		return [E('p', { class: 'dx-update', role: 'status' }, 'Обновляем Xray и PassWall2. VPN ненадолго прервется')];
+	if (state !== 'failed')
+		return ui.errors('components_update');
+	return [E('div', { class: 'dx-update' }, [
+		E('div', { class: 'dx-update-version', role: 'status' }, [
+			E('strong', {}, 'Xray и PassWall2 не обновлены'),
+			ui.action('components_update', 'Повторить', () => runComponents(ui), disabled, 'Обновляем…')
+		]),
+		...(message ? [E('p', { class: 'dx-update-reason' }, message)] : [])
 	])];
 }
 
@@ -443,4 +473,4 @@ function bindService(ui) {
 	return syncLogTimer;
 }
 
-return baseclass.extend({ serviceTab, offerPanelUpdate, bindService });
+return baseclass.extend({ serviceTab, offerPanelUpdate, continueComponents, bindService });

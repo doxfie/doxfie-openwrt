@@ -81,7 +81,23 @@ case "${1:-}" in
 esac
 
 [ -x /usr/bin/ucode ] || exit 0
-/usr/bin/ucode -e '
+
+# An update of Xray may leave only the geo categories in use. Get the complete
+# databases as soon as they fit, retrying once an hour.
+read -r now rest </proc/uptime
+now=${now%%.*}
+full=/tmp/doxfie-geo-full
+geo=no
+if [ -f /etc/doxfie-components/geo ]; then
+	next=0
+	if [ ! -L "$full" ] && [ -f "$full" ]; then read -r next <"$full" || next=0; fi
+	case "$next" in ''|*[!0-9]*) next=0 ;; esac
+	root=/
+	[ ! -d /overlay/upper ] || root=/overlay
+	if [ "$now" -ge "$next" ] && [ "$(df -Pk "$root" | awk 'NR==2 {print $4}')" -ge 12288 ]; then geo=yes; fi
+fi
+
+DOXFIE_FULL_GEO=$geo /usr/bin/ucode -e '
 	import * as app from "doxfie.settings";
 	import * as updates from "doxfie.updates";
 	import { cursor } from "uci";
@@ -89,6 +105,15 @@ esac
 	const now = localtime(time());
 	if (now.year < 2025 || app.state().state == "running" || length(ctx.changes("passwall2") ?? {}))
 		exit(0);
+	if (app.components(null).state == "pending") {
+		app.launch("components_update", {});
+		exit(0);
+	}
+	if (getenv("DOXFIE_FULL_GEO") == "yes") {
+		if (app.launch("geo", {}).state == "running")
+			system("umask 077; echo '$((now + 3600))' >/tmp/doxfie-geo-full");
+		exit(0);
+	}
 	if (length(updates.due(ctx, app.subscription_info(ctx), now)) &&
 		app.launch("updates_tick", {}).state == "failed")
 		exit(1);

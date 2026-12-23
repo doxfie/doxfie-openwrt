@@ -22,7 +22,7 @@ cp -R "$source/htdocs/." "$stage/package/www/"
 find "$stage/package" -type d -exec chmod 755 {} +
 find "$stage/package" -type f -exec chmod 644 {} +
 chmod 755 "$stage/package/usr/libexec/"doxfie-* "$stage/package/etc/uci-defaults/91-doxfie"
-chmod 755 "$stage/package/etc/init.d/doxfie-support" "$stage/package/etc/init.d/doxfie-schedule"
+chmod 755 "$stage/package/etc/init.d/doxfie-support" "$stage/package/etc/init.d/doxfie-schedule" "$stage/package/etc/init.d/doxfie-components"
 
 version=$(sed -n 's/^PKG_VERSION:=//p' "$source/Makefile" | tr -d '\r')
 release=$(sed -n 's/^PKG_RELEASE:=//p' "$source/Makefile" | tr -d '\r')

@@ -208,5 +208,6 @@ arg = { "log", "geoip,geosite" }
 dofile("/usr/share/passwall2/rule_update.lua")
 if move_failed or not (found.geoip and found.geosite and assets_ready()) then os.exit(1) end
 fs.rmdir(pending)
+os.remove("/etc/doxfie-components/geo")
 -- The scheduler verifies the installed files after the asynchronous restart.
 os.remove("/tmp/doxfie-geo-retry")

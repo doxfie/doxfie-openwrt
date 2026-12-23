@@ -1,0 +1,46 @@
+#!/usr/bin/lua
+-- Copy selected categories of geoip.dat or geosite.dat byte for byte, one at a
+-- time to spare memory. Usage: source target required-codes optional-codes
+local source, target = arg[1], arg[2]
+local wanted, required = {}, {}
+for index = 3, 4 do
+    for code in io.lines(arg[index]) do
+        code = code:upper()
+        wanted[code] = true
+        if index == 3 then required[code] = true end
+    end
+end
+
+local input = assert(io.open(source, "rb"))
+local output = assert(io.open(target, "wb"))
+local size, pos = input:seek("end"), 0
+
+-- Protobuf length: its value and the position after it.
+local function varint(text, i)
+    local value, factor = 0, 1
+    while true do
+        local byte = assert(text:byte(i), "truncated file")
+        value, factor, i = value + byte % 128 * factor, factor * 128, i + 1
+        if byte < 128 then return value, i end
+    end
+end
+
+while pos < size do
+    input:seek("set", pos)
+    local head = input:read(256)
+    assert(head:byte(1) == 10, "unexpected format")
+    local length, body = varint(head, 2)
+    local total = body - 1 + length
+    assert(pos + total <= size, "truncated file")
+    assert(head:byte(body) == 10, "category without a name")
+    local name_length, first = varint(head, body + 1)
+    local name = head:sub(first, first + name_length - 1):upper()
+    if wanted[name] then
+        input:seek("set", pos)
+        assert(output:write(input:read(total)))
+        required[name] = nil
+    end
+    pos = pos + total
+end
+assert(output:close())
+assert(next(required) == nil, "missing category")

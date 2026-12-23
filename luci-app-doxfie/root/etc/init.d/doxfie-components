@@ -1,0 +1,12 @@
+#!/bin/sh /etc/rc.common
+
+# Before the network, DNS and PassWall2: they must start with a complete set.
+START=11
+
+boot() {
+	[ ! -d /etc/doxfie-components ] || /usr/libexec/doxfie-components boot
+}
+
+start() {
+	:
+}

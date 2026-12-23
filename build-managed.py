@@ -92,16 +92,13 @@ def prepare(apk, folder, branch, arch, version, out):
 def manifest(out, version, branch, versions, notes):
     bundle = out / f'luci-app-doxfie-{version}.apk'
     changes = [f'Компоненты релиза: Xray {versions[0]}, PassWall2 {versions[1]}. '
-               'При обновлении компонентов возможен краткий перерыв связи.']
+               'После обновления панели они установятся сами, VPN ненадолго прервется.']
     if notes:
         changes.extend(line.strip() for line in notes.read_text(encoding='utf-8').splitlines() if line.strip())
     result = dict(version=version, min_openwrt=branch, sha256=digest(bundle), changes=changes,
                   url=f'https://github.com/doxfie/doxfie-openwrt/releases/download/v{version}/{bundle.name}')
     releases = ROOT / 'releases'
-    channel = json.loads((releases / 'latest.json').read_bytes())
-    prior = channel
-    if 'managed_release' in prior:
-        prior = json.loads((releases / ('v' + prior['managed_release']) / 'latest.json').read_bytes())
+    prior = json.loads((releases / 'latest.json').read_bytes())
     result['history'] = []
     for item in [prior, *prior.get('history', [])]:
         if item['version'] == version:
@@ -114,12 +111,6 @@ def manifest(out, version, branch, versions, notes):
     if len(data.encode()) > 32768:
         raise ValueError('Release notes exceed the router manifest limit')
     (out / 'latest.json').write_text(data, encoding='utf-8')
-    # Older updaters must continue to see the last panel-only release.
-    channel['managed_release'] = version
-    pointer = json.dumps(channel, ensure_ascii=False) + '\n'
-    if len(pointer.encode()) > 32768:
-        raise ValueError('Bridge manifest exceeds the router limit')
-    (out / 'channel.json').write_text(pointer, encoding='utf-8')
 
 
 def main():
@@ -128,7 +119,6 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('architectures', nargs='+')
     parser.add_argument('--branch', default='25.12')
-    parser.add_argument('--previous', type=Path, help='components.lock from the previous release')
     parser.add_argument('--notes', type=Path, help='Release notes, one change per line')
     parser.add_argument('--feed-only', action='store_true', help='prepare a test snapshot without release manifests')
     args = parser.parse_args()
@@ -140,14 +130,9 @@ def main():
     if args.output.exists():
         parser.error('Use a new output directory')
     if not args.feed_only:
-        channel = json.loads((ROOT / 'releases/latest.json').read_bytes())
-        last = channel.get('managed_release', channel['version'])
+        last = json.loads((ROOT / 'releases/latest.json').read_bytes())['version']
         if subprocess.check_output([args.apk, 'version', '-t', version, last], text=True).strip() != '>':
             parser.error('Increase the DoxfieVPN release version first')
-        if not args.previous:
-            args.previous = ROOT / 'releases' / ('v' + last) / 'components.lock'
-        if not args.previous.is_file():
-            parser.error('Missing archived components.lock for rollback. See COMPONENTS.md')
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         out = folder / 'release'
@@ -171,22 +156,6 @@ def main():
                 raise ValueError('Different versions across architectures')
             versions = current
             lines.extend(' '.join(r) for r in records)
-        if args.previous:
-            # Keep one signed source per older version for offline recovery.
-            seen = {tuple(row[:4] + row[-1:]) for row in map(str.split, lines)}
-            for line in args.previous.read_text().splitlines():
-                row = line.split()
-                if (len(row) != 10 or row[4] == version or
-                        not re.fullmatch(r'\d+\.\d+\.\d+-r\d+', row[4]) or
-                        not re.fullmatch(r'\d+\.\d+\.\d+(?:-r\d+)?', row[3]) or
-                        not all(re.fullmatch('[a-f0-9]{64}', value) for value in row[5:7]) or
-                        not all(value.isdecimal() for value in row[7:9]) or
-                        not re.fullmatch(r'Q1[A-Za-z0-9+/]{27}=', row[9])):
-                    raise ValueError('Invalid previous release')
-                key = tuple(row[:4] + row[-1:])
-                if key not in seen:
-                    lines.append(line)
-                    seen.add(key)
         lock = out / 'components.lock'
         lock.write_text('\n'.join(lines) + '\n')
         subprocess.run(['sh', ROOT / 'build-apk.sh', args.apk.resolve(), out],

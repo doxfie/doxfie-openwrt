@@ -53,10 +53,8 @@ with tempfile.TemporaryDirectory() as work:
     make = root / 'luci-app-doxfie/Makefile'
     make.write_text('PKG_VERSION:=99.0.1\nPKG_RELEASE:=1\nLUCI_DEPENDS:=+xray-core +luci-app-passwall2\n')
     releases = root / 'releases'
-    base = rows[0][4]
-    (releases / ('v' + base)).mkdir(parents=True)
-    shutil.copyfile(snapshot / 'components.lock', releases / ('v' + base) / 'components.lock')
-    (releases / 'latest.json').write_text(json.dumps(dict(version=base, changes=['Bridge'])))
+    releases.mkdir()
+    (releases / 'latest.json').write_text(json.dumps(dict(version='1.0.0-r1', changes=['Old'])))
     dump = ''.join(f'\n  - name: xray-core\n    version: {v}\n    arch: {a}\n'
                    for v, a in [('26.9.9-r1', arch), ('26.10.1-r10', arch),
                                 ('26.10.1-r2', arch), ('27.1.1-r1', 'other')])
@@ -67,9 +65,7 @@ with tempfile.TemporaryDirectory() as work:
     out = root / 'valid'
     build(out, True)
     manifest = json.loads((out / 'latest.json').read_bytes())
-    pointer = json.loads((out / 'channel.json').read_bytes())
-    assert pointer['version'] == base
-    assert pointer['managed_release'] == manifest['version'] == '99.0.1-r1'
+    assert manifest['version'] == '99.0.1-r1' and manifest['history'][0]['version'] == '1.0.0-r1'
     assert xray in manifest['changes'][0] and pw in manifest['changes'][0]
     bundle = out / 'luci-app-doxfie-99.0.1-r1.apk'
     assert manifest['sha256'] == tool['digest'](bundle)
@@ -78,4 +74,6 @@ with tempfile.TemporaryDirectory() as work:
     subprocess.run([apk, 'extract', '--allow-untrusted', '--no-chown', '--destination', extracted, bundle], check=True)
     assert (out / 'components.lock').read_bytes() == (extracted / 'usr/share/doxfie/components.lock').read_bytes()
     assert (extracted / 'usr/libexec/doxfie-components').is_file()
+    rows = [line.split() for line in (out / 'components.lock').read_text().splitlines()]
+    assert len(rows) == 3 and all(row[4] == '99.0.1-r1' for row in rows)
     print('Managed release tests passed')

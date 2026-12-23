@@ -62,42 +62,6 @@ health() {
 install_checked() {
   apk --network=no --no-cache --repositories-file /dev/null add --allow-untrusted "$1" && [ "$(installed)" = "$2" ] && health
 }
-prepare_set() {
-  component_dir=$(mktemp -d /tmp/doxfie-components.XXXXXX) || fail 'Нет места для подготовки обновления'
-  apk --network=no extract --allow-untrusted --destination "$component_dir" "$1" ||
-    fail 'Не удалось прочитать проверенный APK панели'
-  # Use a private copy: the installation replaces the scripts on disk.
-  cp "${0%/*}/doxfie-components" "$component_dir/transaction" || fail 'Не найден обработчик компонентов'
-  . "$component_dir/transaction"
-  component_prepare "$v" "$action" || exit 1
-  if [ "$action" = install ] && [ ! -s /usr/share/doxfie/components.lock ]; then
-    cp "$component_dir/before" "$cache/$old.before.tmp" && mv "$cache/$old.before.tmp" "$cache/$old.before" ||
-      fail 'Не удалось сохранить список компонентов для отката'
-  fi
-}
-apply_set() {
-  if [ -z "$component_dir" ]; then
-    install_checked "$1" "$v"
-    return
-  fi
-  component_apply "$action" && install_checked "$1" "$v" && component_restart
-}
-recover_set() {
-  if [ -n "$component_dir" ]; then
-    component_restore || return 1
-  fi
-  install_checked "$cache/$old.apk" "$old" || return 1
-  [ -z "$component_dir" ] || component_restart
-}
-component_dir=
-recovery_failed() {
-  if [ -n "$component_dir" ] && [ -f "$component_dir/changed" ]; then
-    echo "Не удалось восстановить рабочую версию. Файлы восстановления: $component_dir"
-    component_dir=
-    exit 1
-  fi
-  fail 'Не удалось восстановить рабочую версию'
-}
 action=${1:?}
 if [ "$action" = previous ]; then
   previous "${2:-}"
@@ -106,37 +70,27 @@ fi
 if [ "$action" = install ] || [ "$action" = rollback ]; then
   lock=/tmp/doxfie-install.lock
   mkdir "$lock" 2>/dev/null || fail 'Установка уже выполняется'
-  trap 'if [ -n "$component_dir" ]; then rm -rf "$component_dir"; fi; rmdir "$lock"' EXIT
+  trap 'rmdir "$lock"' EXIT
 fi
 if [ "$action" = rollback ]; then
   old=$(installed)
   v=${2:-}
   valid_version "$v" && [ "$(previous "$old")" = "$v" ] || fail 'Резервная версия изменилась'
   verify_cached "$old" && verify_cached "$v" || fail 'Не прошла проверка резервных APK'
-  if [ -s /usr/share/doxfie/components.lock ]; then
-    prepare_set "$cache/$v.apk"
-  fi
   /usr/libexec/doxfie-support set off || fail 'Не удалось закрыть доступ для поддержки'
-  if apply_set "$cache/$v.apk"; then
+  if install_checked "$cache/$v.apk" "$v"; then
     rm -f "$dir/available"
     date +%s >"$dir/checked"
     exit 0
   fi
-  recover_set || recovery_failed
+  install_checked "$cache/$old.apk" "$old" ||
+    fail 'Не удалось восстановить рабочую версию'
   fail 'Откат не удался, рабочая версия восстановлена'
 fi
 now=$(date +%s)
 if [ "$action" = cached ] && [ -f "$dir/checked" ] && [ $((now - $(cat "$dir/checked"))) -lt 21600 ]; then exit 0; fi
 echo "$now" > "$dir/checked"
 fetch 8 32768 "$dir/next" "$manifest" || fail 'Не удалось скачать манифест'
-managed=$(get managed_release 2>/dev/null || true)
-if [ -n "$managed" ]; then
-  valid_version "$managed" || fail 'Неверная версия набора компонентов'
-  fetch 10 32768 "$dir/next" "${manifest%/*}/v$managed/latest.json" || fail 'Не удалось скачать описание релиза'
-  [ "$(get version)" = "$managed" ] || fail 'Версия набора компонентов не совпадает'
-elif [ -s /usr/share/doxfie/components.lock ]; then
-  fail 'Не найден канал обновления компонентов'
-fi
 v=$(get version)
 valid_version "$v" || fail 'Некорректная версия'
 url=$(get url)
@@ -162,18 +116,15 @@ path="$dir/luci-app-doxfie-$v.apk"
 mirror=https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/v$v/luci-app-doxfie-$v.apk
 fetch 12 2097152 "$path" "$mirror" || fetch 35 2097152 "$path" "$release" || fail 'Не удалось скачать APK'
 [ "$(sha256sum "$path" | cut -d' ' -f1)" = "$hash" ] || fail 'SHA256 APK не совпадает'
-if [ -n "$managed" ]; then
-  prepare_set "$path"
-fi
 (cd "$cache" && cp "$path" "$v.apk.tmp" && printf '%s  %s\n' "$hash" "$v.apk" > "$v.sha256.tmp" &&
   mv -f "$v.apk.tmp" "$v.apk" && mv -f "$v.sha256.tmp" "$v.sha256") || fail 'Недостаточно места для копии APK'
-if apply_set "$path"; then
+if install_checked "$path" "$v"; then
   rm -f "$dir/available"
   for f in "$cache"/*.apk; do
-    case "$f" in "$cache/$old.apk"|"$cache/$v.apk") ;; *) rm -f "$f" "${f%.apk}.sha256" "${f%.apk}.before";; esac
+    case "$f" in "$cache/$old.apk"|"$cache/$v.apk") ;; *) rm -f "$f" "${f%.apk}.sha256";; esac
   done
   exit 0
 fi
-recover_set || recovery_failed
+install_checked "$cache/$old.apk" "$old" || fail 'Не удалось восстановить прежнюю версию'
 rm -f "$cache/$v.apk" "$cache/$v.sha256"
 fail 'Ошибка установки, прежняя версия восстановлена'

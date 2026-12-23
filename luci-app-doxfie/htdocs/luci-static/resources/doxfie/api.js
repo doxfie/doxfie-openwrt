@@ -67,9 +67,9 @@ function fetchOverview() {
 async function send(action, payload, start, progress) {
 	try {
 		const initial = start ? await start() : await manage(action, payload);
-		const reply = await pollOperation(initial, ['zapret_install', 'panel_update', 'panel_rollback'].includes(action) ? 840 : 190, {
+		const reply = await pollOperation(initial, ['zapret_install', 'panel_update', 'panel_rollback', 'components_update'].includes(action) ? 840 : 190, {
 			action, progress,
-			reconnect: ['dns_change', 'panel_update', 'panel_rollback', 'zapret_install'].includes(action)
+			reconnect: ['dns_change', 'panel_update', 'panel_rollback', 'zapret_install', 'components_update'].includes(action)
 		});
 		return reply.state === 'running' ? { state: 'unknown' } : reply;
 	} catch {
