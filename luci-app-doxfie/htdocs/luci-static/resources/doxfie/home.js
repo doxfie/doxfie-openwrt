@@ -7,7 +7,7 @@
 
 const {
 	switchButton, statusTransition, switchMotion, actionRow, checkDescription, section, row, dot, linkRow, checkedServices,
-	confirmDialog
+	confirmDialog, connectionWarning, actionButton
 } = dxComponents;
 const { needsProtectionCheck, passwall } = dxRouting;
 const { supportRemaining, supportSeconds, supportStatus } = dxSupport;
@@ -22,10 +22,24 @@ function vpnSwitch(onChange) {
 	return button;
 }
 
+function restartButton(ui, restarting) {
+	const label = 'Перезапустить VPN';
+	const button = actionButton([], () => ui.toggleVpn(true, { restart: true }),
+		!L.hasViewPermission() || (ui.busy && !restarting), { className: 'dx-vpn-restart' });
+	button.dataset.dxAction = 'vpn_restart';
+	button.title = label;
+	button.setAttribute('aria-label', label);
+	button.setAttribute('aria-busy', String(restarting));
+	button.setAttribute('aria-disabled', String(button.disabled || restarting));
+	return button;
+}
+
 function home(data, ui) {
 	const pending = ui.pending('vpn');
+	const restarting = pending && !!ui.vpnRestarting;
 	const failed = !data.running && (data.enabled || ui.vpnStartFailed);
-	const [status, color] = pending ? [ui.vpnTarget ? 'Запускаем VPN…' : 'Выключаем VPN…', 'neutral'] :
+	const [status, color] = restarting ? ['Перезапускаем VPN…', 'neutral'] :
+		pending ? [ui.vpnTarget ? 'Запускаем VPN…' : 'Выключаем VPN…', 'neutral'] :
 		data.running && data.enabled ? ['VPN работает', 'good'] :
 		failed ? ['VPN не запустился', 'bad'] : ['VPN выключен', 'neutral'];
 	const title = statusTransition(ui.vpnStatus, status);
@@ -56,6 +70,8 @@ function home(data, ui) {
 		E('section', { class: 'dx-card dx-hero' }, [
 			E('div', { class: 'dx-hero-status' }, [
 				dot(color), E('h1', {}, [E('span', { role: 'status' }, title)]),
+				...(data.management && data.enabled && data.running && (!pending || restarting) ?
+					[restartButton(ui, restarting)] : []),
 				...(data.management ? [ui.vpnSwitch] : [])
 			]),
 			...(failed && !pending && data.management && L.hasViewPermission() ? [
@@ -84,18 +100,25 @@ function home(data, ui) {
 }
 
 function bindHome(ui) {
-	ui.toggleVpn = async enabled => {
+	ui.toggleVpn = async (enabled, { restart = false } = {}) => {
 		if (ui.busy)
+			return;
+		if (restart && !await confirmDialog({
+			title: 'Перезапустить VPN?', text: connectionWarning, confirm: 'Перезапустить'
+		}))
 			return;
 		if (!enabled && !await confirmDialog({
 			title: 'Выключить VPN?', text: 'Сервисы с защитой от прямого доступа могут стать недоступны',
 			confirm: 'Выключить', danger: true
 		}))
 			return;
+		if (ui.busy || !L.hasViewPermission() || (restart && (!ui.data.enabled || !ui.data.running)))
+			return;
+		ui.vpnRestarting = restart;
 		ui.vpnTarget = enabled;
 		const action = enabled && ui.data.enabled ? 'restart' : 'vpn';
 		await ui.run(action, action === 'vpn' ? { enabled, expected: ui.data.enabled } : {},
-			enabled ? 'VPN включен' : 'VPN выключен', { key: 'vpn' });
+			restart ? 'VPN перезапущен' : enabled ? 'VPN включен' : 'VPN выключен', { key: 'vpn' });
 	};
 }
 

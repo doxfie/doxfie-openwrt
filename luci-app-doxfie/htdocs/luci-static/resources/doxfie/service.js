@@ -7,7 +7,7 @@
 'require doxfie.api as dxApi';
 
 const {
-	confirmDialog, section, emptyList, connectionWarning, row, dot, linkRow, switchRow, localSwitch, actionButton, actionRow,
+	confirmDialog, section, emptyList, row, dot, linkRow, switchRow, localSwitch, actionButton, actionRow,
 	copyText
 } = dxComponents;
 const { supportCard } = dxSupport;
@@ -69,12 +69,7 @@ function serviceTab(data, ui) {
 			serviceAction('Версия ' + (management.versions.doxfie ?? '—'),
 				make('Проверить обновления', 'panel_check', '', 'Проверяем…')),
 			...ui.errors('panel_check'),
-			...panelUpdate(management, ui, disabled),
-			serviceAction('Соединение ненадолго прервется',
-				make('Перезапустить VPN', 'restart', 'VPN перезапущен', 'Перезапускаем…', {
-					title: 'Перезапустить VPN?', text: connectionWarning, confirm: 'Перезапустить'
-				})),
-			...ui.errors('restart')
+			...panelUpdate(management, ui, disabled)
 		]),
 		updateSchedule(management, ui, disabled, make),
 		section('Zapret', [
