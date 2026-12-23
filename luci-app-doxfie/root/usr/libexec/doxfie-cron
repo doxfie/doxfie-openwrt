@@ -95,7 +95,17 @@ if [ -f /etc/doxfie-components/geo ]; then
 	if [ "$now" -ge "$next" ] && /usr/libexec/doxfie-components geo-fits; then geo=yes; fi
 fi
 
-DOXFIE_FULL_GEO=$geo /usr/bin/ucode -e '
+# Rules written by an older version do not cover FakeDNS. Refresh them, retrying once an hour.
+protection=/tmp/doxfie-protection
+protect=no
+if [ -f /etc/nftables.d/30-doxfie-leak.nft ] && ! grep -qF 198.18.0.0/16 /etc/nftables.d/30-doxfie-leak.nft; then
+	next=0
+	if [ ! -L "$protection" ] && [ -f "$protection" ]; then read -r next <"$protection" || next=0; fi
+	case "$next" in ''|*[!0-9]*) next=0 ;; esac
+	if [ "$now" -ge "$next" ]; then protect=yes; fi
+fi
+
+DOXFIE_PROTECT=$protect DOXFIE_FULL_GEO=$geo /usr/bin/ucode -e '
 	import * as app from "doxfie.settings";
 	import * as updates from "doxfie.updates";
 	import { cursor } from "uci";
@@ -105,6 +115,11 @@ DOXFIE_FULL_GEO=$geo /usr/bin/ucode -e '
 		exit(0);
 	if (app.components(null).state == "pending") {
 		app.launch("components_update", {});
+		exit(0);
+	}
+	if (getenv("DOXFIE_PROTECT") == "yes") {
+		if (app.launch("protection_sync", {}).state == "running")
+			system("umask 077; echo '$((now + 3600))' >/tmp/doxfie-protection");
 		exit(0);
 	}
 	if (getenv("DOXFIE_FULL_GEO") == "yes") {

@@ -461,7 +461,7 @@ return view.extend({
 					'Перезапуск не удался. Данные на экране устарели' :
 					'Изменения приняты. Не удалось прочитать настройки, данные на экране могут быть устаревшими');
 			}
-			if (reply.state === 'conflict' && key === 'rules' && !data.management.setup) {
+			if (reply.state === 'conflict' && key === 'rules' && action !== 'preset_lock' && !data.management.setup) {
 				const reviewed = updated && !document.querySelector('.dx-modal') && await ui.reviewSites(updated);
 				reply.message = reviewed ? 'Черновик перенесен. Проверь изменения перед сохранением' :
 					'Сохранение отменено. Черновик остался на странице. Повтори сохранение для сверки';

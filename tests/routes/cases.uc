@@ -449,6 +449,62 @@ expect(length(after.doxfie_shared_rules) == 1 && after.doxfie_shared_rules[0] ==
 expect(after.dx_list_1 == 'proxy1' && after.default_node == '_direct', 'lists and direct route preserved');
 expect(settings.restore_passwall(snapshot), 'restore before rollback test');
 
+// A locked server rejects edits until the lock is removed.
+const lockctx = cursor();
+for (let key, value in { dx_claude: 'srv', dx_claude_dof_strict: '1' })
+	lockctx.set(conf, 'profile', key, value);
+mocknode(lockctx, 'srv', 'QA [RU-bridge]', 'sub', '443');
+mocknode(lockctx, 'other', 'Other [RU-bridge]', 'sub', '443');
+lockctx.set(conf, 'profile', 'doxfie_shared_rules', ['dx_claude', 'dx_openai']);
+lockctx.commit(conf);
+function lock(data) {
+	const c = cursor();
+	return settings.preset_lock(c, settings.active_profile(c), { id: 'claude', profile: 'profile', expected: 'srv', ...data }).state;
+}
+function claude_edit(changes) {
+	const c = cursor(), nodes = settings.route_nodes(c);
+	const entries = preset_entries('claude', 'srv', true);
+	for (let entry in entries) {
+		const id = 'dx_' + entry.id, active = settings.active_profile(c);
+		entry.expected = active[id] ?? '';
+		entry.expected_strict = active[id + '_dof_strict'] == '1';
+		if (entry.id == 'claude')
+			for (let key in changes)
+				entry[key] = changes[key];
+	}
+	return settings.configured_routes(c, settings.active_profile(c), { presets: entries },
+		[...nodes.nodes, ...nodes.proxies], { linked: [], stored_target: 'srv' }).state;
+}
+expect(lock({ locked: true, id: 'telegram' }) == 'invalid', 'only protected services can be locked');
+expect(lock({ locked: true, expected: 'other' }) == 'conflict', 'lock rejects a stale server');
+expect(lock({ locked: true }) == 'done' && cursor().get(conf, 'profile', 'dx_claude_dof_lock') == '1', 'lock saved');
+const locked = settings.active_profile(cursor());
+expect(sprintf('%J', locked.doxfie_shared_rules) == '[ "dx_openai" ]' && locked.dx_claude == 'srv' &&
+	locked.dx_claude_dof_name == 'QA [RU-bridge]' && !locked.dx_claude_dof_proxy, 'locked rule leaves the shared server');
+expect(claude_edit({}) == 'valid', 'other rules can be saved with a locked server');
+expect(claude_edit({ target: 'other' }) == 'locked', 'locked server');
+expect(claude_edit({ target: '@shared' }) == 'locked', 'locked against auto selection');
+expect(claude_edit({ strict: false }) == 'locked', 'locked Kill switch');
+expect(claude_edit({ enabled: false }) == 'locked', 'locked rule');
+const lost = cursor();
+lost.set(conf, 'profile', 'dx_claude', '_blackhole');
+lost.commit(conf);
+expect(claude_edit({ target: '_blackhole' }) == 'valid' && claude_edit({ target: 'other' }) == 'locked',
+	'lost locked server stays closed');
+expect(lock({ locked: true, expected: '_blackhole' }) == 'conflict' &&
+	lock({ locked: false, expected: '_blackhole' }) == 'done' && claude_edit({ target: 'other' }) == 'valid', 'unlock');
+const viaproxy = cursor();
+mocknode(viaproxy, 'proxy3', 'Local', 'proxy', '19998');
+viaproxy.set(conf, 'profile', 'dx_claude', 'proxy3');
+viaproxy.commit(conf);
+expect(lock({ locked: true, expected: 'proxy3' }) == 'done', 'lock a proxy');
+const lockedProxy = settings.proxy_public(cursor().get_all(conf, 'proxy3'));
+const proxyEdit = { id: 'proxy3', revision: lockedProxy.revision, name: 'Renamed', kind: 'socks5',
+	host: '127.0.0.1', port: 19998, auth: 'none' };
+expect(settings.save_proxy(cursor(), proxyEdit).state == 'valid', 'locked proxy can be renamed');
+expect(settings.save_proxy(cursor(), { ...proxyEdit, port: 19999 }).state == 'locked', 'locked proxy keeps its address');
+expect(settings.restore_passwall(snapshot), 'restore after lock tests');
+
 // No fw4 in the chroot. Applying the new protection must restore the snapshot.
 expect(perform('apply', {requested: 'rules', previous: original}).state == 'protection_failed' &&
 	settings.passwall_snapshot() == original, 'failed protection restores previous config');

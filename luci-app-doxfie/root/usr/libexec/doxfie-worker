@@ -73,6 +73,10 @@ function protection(ctx, catalog) {
 				contents += interface + (substr(set, -1) == '4' ? 'ip' : 'ip6') +
 					' daddr @doxfie_' + set + ' counter reject with icmpx admin-prohibited\n';
 			}
+			// FakeDNS addresses only work inside PassWall2. A mark means it has taken the packet.
+			for (let range in ['ip daddr 198.18.0.0/16', 'ip6 daddr 2001:2::/48'])
+				contents += interface + (hook == 'output' ? 'meta mark 0 ' : '') + range +
+					' counter reject with icmpx admin-prohibited\n';
 			contents += '}\n';
 		}
 	}
@@ -771,10 +775,12 @@ function perform(action, data) {
 			routes: length(protected_routes) > 0 && !length(filter(protected_routes, id =>
 				active[id] != '_blackhole' && active[id] != strict_target(ctx, active, null, id))),
 			fake: !length(filter(keys(expected_fake), key => (active?.[key] ?? null) != expected_fake[key])),
-			firewall: index(chains, 'chain doxfie_leak') >= 0 && index(output, 'chain doxfie_leak_output') >= 0,
+			firewall: index(chains, '198.18.0.0/16') >= 0 && index(output, '198.18.0.0/16') >= 0,
 			dns: type(ctx.get('dhcp', 'doxfie_leak', 'domain')) == 'array'
 		} };
 	}
+	if (action == 'protection_sync')
+		return { state: protection(cursor()) ? 'done' : 'protection_failed' };
 	if (action == 'presets_sync')
 		return sync_presets();
 	if (action == 'apply' || action == 'restart') {

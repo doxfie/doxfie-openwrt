@@ -3,7 +3,7 @@
 'require doxfie.components as dxComponents';
 'require doxfie.routing as dxRouting';
 
-const { compactSwitch, confirmDialog, confirmRestart, control, emptyList } = dxComponents;
+const { buttonControl, compactSwitch, confirmDialog, confirmRestart, control, emptyList } = dxComponents;
 const { sharedRoute, siteChoices, defaultTarget } = dxRouting;
 
 function presetSwitch(label, checked, onChange, disabled, id, protectionFor) {
@@ -50,6 +50,27 @@ function presetProtectionAvailable(preset) {
 	return preset.protectable && preset.id === 'claude';
 }
 
+function presetLock(ui, preset, name, disabled) {
+	const { id, locked } = preset;
+	const label = locked ? 'Снять замок с сервера для ' + name : 'Закрепить сервер для ' + name;
+	return buttonControl([], async () => {
+		if (!ui.data.management.setup && (ui.configDraft || ui.listDrafts.size || ui.pendingEntries().length)) {
+			ui.setError('rules', 'Сначала сохрани или отмени изменения');
+			ui.draw();
+			return;
+		}
+		if (locked && !await confirmDialog({
+			title: 'Снять замок?',
+			text: 'После этого можно будет сменить сервер для ' + name + ' или выключить Kill switch',
+			confirm: 'Снять замок'
+		}) || ui.busy)
+			return;
+		await ui.run('preset_lock', { id, locked: !locked, expected: preset.raw, profile: ui.data.shunt?.id },
+			locked ? 'Замок снят' : 'Сервер закреплен', { key: 'rules' });
+	}, disabled, 'dx-button dx-button-secondary dx-preset-lock dx-swap-icon' + (locked ? ' dx-preset-locked' : ''),
+	{ id: 'dx-p-lock-' + id, title: label, 'aria-label': label });
+}
+
 function proxyOverrideWarning(data, target, ui) {
 	if (data.xray?.override_destination !== false || !data.proxies?.some(proxy => proxy.id === target))
 		return [];
@@ -78,7 +99,7 @@ function presetRows(data, ui, wizard) {
 	for (const preset of view.presets) {
 		const current = data.management.presets.find(entry => entry.id === preset.id);
 		const id = preset.id;
-		const presetDisabled = disabled || !current.owned;
+		const presetDisabled = disabled || !current.owned || !!current.locked;
 		const toggleId = 'dx-p-' + id;
 		const name = id === 'github' ? 'GitHub и обновления' : current.name;
 		const toggle = presetSwitch(name, preset.enabled, async enabled => {
@@ -120,11 +141,13 @@ function presetRows(data, ui, wizard) {
 				presetDisabled, 'dx-p-target-' + id, 'Выбрать сервер');
 			select.setAttribute('aria-label', serverLabel.textContent);
 			if (blocked)
-				select.title = 'Доступ закрыт. Выбери сервер';
+				select.title = current.locked ? 'Доступ закрыт. Сними замок и выбери сервер' : 'Доступ закрыт. Выбери сервер';
 			select.classList.toggle('dx-preset-blocked', blocked);
 			if (invalid)
 				select.setAttribute('aria-invalid', 'true');
-			controls.push(select);
+			controls.push(current.locked || (current.lockable && !wizard) ? E('div', { class: 'dx-preset-server' }, [
+				select, presetLock(ui, current, name, disabled || !current.owned)
+			]) : select);
 		}
 		rows.push(E('div', { class: 'dx-row dx-preset-row' + (protectedRow ? ' dx-preset-row-protected' : '') }, controls));
 		if (preset.enabled && !wizard)

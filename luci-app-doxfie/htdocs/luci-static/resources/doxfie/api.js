@@ -44,6 +44,7 @@ const operationMessages = {
 	geo_unavailable: 'Не удалось прочитать базы geo. Проверь геоданные и geoview в PassWall2.',
 	geo_invalid_code: 'Код не найден в установленной базе geo или не удалось прочитать категорию.',
 	list_restored: 'PassWall2 не запустился. Предыдущий список восстановлен.',
+	locked: 'Сервер закреплен замком. Сначала сними замок',
 	invalid_url: 'Нужна ссылка подписки https://sub.doxfie.top/…',
 	subscription_failed: 'Подписка не открылась или в ней нет серверов DoxfieVPN',
 	subscription_device_limit: 'Достигнут лимит устройств. Освободите одно место в подписке и попробуйте снова',

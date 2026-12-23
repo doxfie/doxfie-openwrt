@@ -191,6 +191,16 @@ function proxy_draft(ctx, data) {
 	return { state: 'valid', name, host, port, kind, sni, username, password, previous };
 }
 
+function proxy_locked(ctx, id) {
+	let locked = false;
+	ctx.foreach(conf, 'nodes', node => {
+		for (let option in node)
+			if (match(option, /_dof_lock$/) && node[option] == '1' && node[replace(option, /_dof_lock$/, '')] == id)
+				locked = true;
+	});
+	return locked;
+}
+
 function save_proxy(ctx, data) {
 	const draft = proxy_draft(ctx, data);
 	if (draft.state != 'valid')
@@ -202,6 +212,11 @@ function save_proxy(ctx, data) {
 		proxy_kind(previous) == kind && (!tls || proxy_sni(previous) == sni) &&
 		(previous.username || '') == (username || '') && (previous.password || '') == (password || ''))
 		return { state: 'done', id: data.id, restart: false };
+	// Renaming is safe. Another address or login can change the country of a locked service.
+	if (previous && (previous.address != host || +previous.port != +port || proxy_kind(previous) != kind ||
+		(tls && proxy_sni(previous) != sni) || (previous.username || '') != (username || '') ||
+		(previous.password || '') != (password || '')) && proxy_locked(ctx, data.id))
+		return { state: 'locked' };
 	const uuid = !editing ? replace(trim(readfile('/proc/sys/kernel/random/uuid') ?? ''), /-/g, '') : null;
 	const id = editing ? data.id : 'doxfie_proxy_' + uuid;
 	if ((!editing && (!match(uuid, /^[a-f0-9]{32}$/) || ctx.get_all(conf, id) || !ctx.set(conf, id, 'nodes'))) ||
@@ -407,6 +422,13 @@ function supports_strict_shared(id) {
 	return id == 'dx_claude';
 }
 
+// Only a protected rule with its own server can be locked: auto selection changes servers by design.
+function preset_lockable(active, id) {
+	const shared = type(active?.doxfie_shared_rules) == 'array' ? active.doxfie_shared_rules : [];
+	return supports_strict_shared(id) && active?.[id + '_dof_strict'] == '1' && !!active[id] &&
+		active[id] != '_blackhole' && (index(shared, id) < 0 || active.doxfie_shared_mode == 'manual');
+}
+
 function preset_rows(ctx, active, rules) {
 	const list = [];
 	for (let p in presets()?.presets ?? []) {
@@ -419,6 +441,7 @@ function preset_rows(ctx, active, rules) {
 			id: p.id, name: p.name, icon: p.icon,
 			default: !!p.default, required: !!p.required, strict_default: !!p.strict_default,
 			protectable: supports_strict_shared(id) && !!p.leak, owned, enabled: !!route, strict,
+			locked: active?.[id + '_dof_lock'] == '1', lockable: preset_lockable(active, id),
 			target: rules[id]?.linked && active.doxfie_shared_mode != 'manual' ? '@shared' : route ?? '',
 			blocked: route == '_blackhole', raw: route ?? '', linked: !!rules[id]?.linked
 		});
@@ -561,6 +584,27 @@ function strict_options(active, id, strict, target, node) {
 		[id + '_dof_group']: blocked ? active[id + '_dof_group'] : pinned ? node?.group : null,
 		[id + '_dof_proxy']: blocked ? active[id + '_dof_proxy'] : proxy
 	};
+}
+
+function preset_lock(ctx, active, data) {
+	const id = 'dx_' + data.id;
+	if (type(data.id) != 'string' || type(data.locked) != 'bool' || !supports_strict_shared(id))
+		return { state: 'invalid' };
+	if (data.profile != active['.name'] || data.expected !== (active[id] ?? '') ||
+		(data.locked && !preset_lockable(active, id)))
+		return { state: 'conflict' };
+	const options = { [id + '_dof_lock']: data.locked ? '1' : null };
+	const shared = type(active.doxfie_shared_rules) == 'array' ? active.doxfie_shared_rules : [];
+	if (data.locked && index(shared, id) >= 0) {
+		// A locked rule must not follow the shared server.
+		const node = ctx.get_all(conf, active[id]);
+		if (node?.['.type'] != 'nodes')
+			return { state: 'conflict' };
+		options.doxfie_shared_rules = filter(shared, rule => rule != id);
+		for (let key, value in strict_options(active, id, true, active[id], node))
+			options[key] = value;
+	}
+	return { state: set_options(ctx, conf, active['.name'], options) && ctx.commit(conf) ? 'done' : 'failed' };
 }
 
 function auto_used_elsewhere(ctx, profile, auto_id, linked, changes) {
@@ -1075,6 +1119,8 @@ function configured_routes(ctx, shunt, data, nodes, shared) {
 			!!entry.expected_linked != !!linked[id] ||
 			!!entry.expected_strict != (shunt[id + '_dof_strict'] == '1'))
 			return { state: 'conflict' };
+		if (shunt[id + '_dof_lock'] == '1' && (!entry.enabled || !entry.strict || entry.target !== shunt[id]))
+			return { state: 'locked' };
 		if (entry.enabled) {
 			const same_direct = !entry.strict && index(['_direct', '_default'], entry.target) >= 0 &&
 				shunt[id] == entry.target;
@@ -1348,6 +1394,9 @@ function action(name, data, ctx, active, nodes, shared) {
 		return { state: ctx.set(conf, active['.name'], 'doxfie_setup', '1') && ctx.commit(conf) ? 'done' : 'failed' };
 	}
 
+	if (name == 'preset_lock')
+		return active.protocol == '_shunt' && active.type == 'Xray' ? preset_lock(ctx, active, data) : { state: 'invalid' };
+
 	let result;
 	if (name == 'vpn') {
 		if (type(data.enabled) != 'bool' || type(data.expected) != 'bool' ||
@@ -1412,7 +1461,7 @@ function logs(only_errors) {
 		});
 }
 
-export { components, hostname, catalog, presets, state, finish, route_apply_file, route_apply_state, subscription_info, subscription_link, details, update_preset_rule, action, logs, plain_log, launch, configured_routes };
+export { components, hostname, catalog, presets, state, finish, route_apply_file, route_apply_state, subscription_info, subscription_link, details, update_preset_rule, action, logs, plain_log, launch, configured_routes, preset_lock };
 export { is_personal_proxy, proxy_public, proxy_host, proxy_kind, proxy_sni, proxy_node, proxy_references,
 	valid_proxy_auth, proxy_draft, save_proxy, delete_proxy, configure_xray };
 
