@@ -7,7 +7,7 @@
 'require doxfie.presets as dxPresets';
 
 const {
-	row, section, emptyList, disclosure, listIntro, checkDescription, heightMotion, motionAllowed, buttonControl, actionButton, editButton, editInput, editKeys, control, confirmDeleteList,
+	row, section, emptyList, disclosure, listIntro, checkDescription, heightMotion, motionAllowed, buttonControl, actionButton, editableName, editInput, control, confirmDeleteList,
 	confirmDialog, confirmRestart
 } = dxComponents;
 const { routeLabel, modeLabel, sitesAndServicesLabel, siteChoices, defaultTarget } = dxRouting;
@@ -127,58 +127,6 @@ function listCard(data, ui, list) {
 		current = ui.listDrafts.get(key) ?? list;
 		ui.updateSitesBar();
 	};
-	const field = E('div', { class: 'dx-sub-field dx-list-name' });
-	const titleId = 'dx-list-name-' + key;
-	const nameText = E('span', { class: 'dx-list-name-text' });
-	nameText.addEventListener('click', () => toggle.click());
-	const display = E('span', { class: 'dx-sub-link dx-sub-display' }, [nameText]);
-	const pencil = editButton('Редактировать название списка', () => startEdit(true), disabled);
-	const showName = () => {
-		nameText.textContent = (ui.listDrafts.get(key) ?? list).name.trim() || 'Новый список';
-		field.replaceChildren(display, ...(L.hasViewPermission() ? [pencil] : []));
-		const context = ' «' + display.textContent + '»';
-		pencil.setAttribute('aria-label', pencil.title = 'Редактировать название списка' + context);
-		input.setAttribute('aria-label', 'Записи списка' + context);
-		search.setAttribute('aria-label', 'Поиск по списку' + context);
-		target.setAttribute('aria-label', 'Сервер для списка «' + display.textContent + '»');
-		toggle.setAttribute('aria-label', 'Записи списка «' + display.textContent + '»');
-	};
-	const startEdit = focus => {
-		const previous = (ui.listDrafts.get(key) ?? list).name;
-		const rename = name => {
-			edit(next => { next.name = name; });
-			const add = ui.panel.querySelector('.dx-list-new');
-			const geo = ui.panel.querySelector('#dx-geo-list');
-			if (add)
-				add.disabled = disabled || !!unnamedList(ui);
-			if (geo) {
-				const option = Array.from(geo.options).find(item => item.value === key);
-				if (option)
-					option.textContent = name.trim() || 'Без названия';
-				syncNewOption(geo, ui);
-			}
-		};
-		const title = editInput(titleId, 'Название списка', previous, {
-			class: 'dx-input dx-sub-link', maxlength: 40, placeholder: 'Название списка'
-		});
-		title.disabled = disabled;
-		title.addEventListener('input', () => rename(title.value));
-		title.addEventListener('blur', showName, { once: true });
-		const finish = () => {
-			title.blur();
-			pencil.focus({ preventScroll: true });
-		};
-		editKeys(title, title, finish, () => {
-			rename(previous);
-			finish();
-		});
-		field.replaceChildren(title);
-		if (focus) {
-			title.focus({ preventScroll: true });
-			title.setSelectionRange(title.value.length, title.value.length);
-		}
-	};
-
 	const input = editInput('dx-list-input-' + key, 'Записи списка', view.input, {
 		placeholder: window.matchMedia('(max-width: 540px)').matches ? 'example.com' : 'example.com, geosite:youtube, 192.0.2.0/24',
 		autocapitalize: 'none', autocorrect: 'off'
@@ -352,6 +300,32 @@ function listCard(data, ui, list) {
 			toggle.click();
 		return add(true);
 	};
+	const field = editableName({
+		id: 'dx-list-name-' + key, label: 'Название списка', action: 'Редактировать название списка',
+		read: () => (ui.listDrafts.get(key) ?? list).name, fallback: 'Новый список', disabled,
+		fieldClass: 'dx-list-name', textClass: 'dx-list-name-text', onClick: () => toggle.click(),
+		initial: !list.id && !current.name.trim(),
+		onDisplay: name => {
+			const context = ' «' + name + '»';
+			input.setAttribute('aria-label', 'Записи списка' + context);
+			search.setAttribute('aria-label', 'Поиск по списку' + context);
+			target.setAttribute('aria-label', 'Сервер для списка' + context);
+			toggle.setAttribute('aria-label', 'Записи списка' + context);
+		},
+		change: name => {
+			edit(next => { next.name = name; });
+			const add = ui.panel.querySelector('.dx-list-new');
+			const geo = ui.panel.querySelector('#dx-geo-list');
+			if (add)
+				add.disabled = disabled || !!unnamedList(ui);
+			if (geo) {
+				const option = Array.from(geo.options).find(item => item.value === key);
+				if (option)
+					option.textContent = name.trim() || 'Без названия';
+				syncNewOption(geo, ui);
+			}
+		}
+	});
 	const caption = E('div', { class: 'dx-list-caption' }, [field]);
 	const syncOpen = () => {
 		if (view.open)
@@ -363,9 +337,6 @@ function listCard(data, ui, list) {
 	card.append(E('div', { class: 'dx-row dx-list-head' }, [
 		caption, target, toggle
 	]), ...proxyOverrideWarning(data, current.target, ui), body, ...ui.errors(action));
-	showName();
-	if (!list.id && !current.name.trim() && L.hasViewPermission())
-		startEdit(false);
 	syncOpen();
 	return card;
 }

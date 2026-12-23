@@ -135,7 +135,51 @@ for (let target in ['@shared', 'srv', 'proxy1']) {
 deviceCtx.set(conf, aclId, 'acl_rule');
 deviceChange('@normal', '@direct', 'conflict');
 deviceChange('@normal', '@normal', 'conflict');
+const otherMac = '02:00:00:00:00:02';
+const changes = [
+	{ mac: deviceMac, expected: '@normal', target: '@normal', expectedAlias: '', alias: 'Планшет' },
+	{ mac: otherMac, expected: '@normal', target: '@direct', expectedAlias: '', alias: 'TV' }
+];
+function batchDevices(items) {
+	const c = cursor();
+	return settings.action('devices_save', { changes: items, profile: 'profile', revision: 'r' },
+		c, settings.active_profile(c), [], { revision: 'r' });
+}
+writefile('/tmp/dhcp.leases', '0 ' + deviceMac + ' 192.0.2.15 * *\n1 ' + otherMac + ' 192.0.2.16 tv *\n');
+expect(length(settings.dhcp_devices(cursor())) == 1, 'expired lease ignored');
+expect(batchDevices(changes).state == 'conflict' && readfile('/etc/config/passwall2') == original,
+	'missing second device leaves first rename uncommitted');
+writefile('/tmp/dhcp.leases', '0 ' + deviceMac + ' 192.0.2.15 * *\n0 ' + otherMac + ' 192.0.2.16 tv *\n');
+expect(batchDevices([changes[0], changes[0]]).state == 'conflict', 'duplicate MAC rejected');
+expect(batchDevices([{ ...changes[0], alias: 'unsafe\nname' }]).state == 'invalid', 'control character rejected');
+expect(batchDevices([changes[0]]).state == 'done', 'rename without restart');
+expect(batchDevices([changes[0]]).state == 'conflict', 'stale alias rejected');
 unlink('/tmp/dhcp.leases');
+const savedDevice = settings.dhcp_devices(cursor())[0];
+expect(savedDevice.mac == deviceMac && savedDevice.alias == 'Планшет' && !savedDevice.ip &&
+	savedDevice.target == '@normal', 'saved name survives loss of lease without creating a route');
+expect(batchDevices([{ ...changes[0], alias: '', expectedAlias: 'Планшет' }]).state == 'done' &&
+	!length(settings.dhcp_devices(cursor())), 'clear offline name');
+writefile('/tmp/dhcp.leases', '0 ' + deviceMac + ' 192.0.2.15 * *\n0 ' + otherMac + ' 192.0.2.16 tv *\n');
+const pair = [{ ...changes[0], target: '@direct' }, changes[1]];
+expect(batchDevices(pair).state == 'failed' && !settings.dhcp_devices(cursor())[0].alias,
+	'unavailable worker restores the entire batch');
+writefile('/usr/libexec/doxfie-worker', "import { writefile } from 'fs'; writefile('/tmp/launched', 'ok');");
+expect(batchDevices(pair).state == 'running', 'one apply job for two routes and names');
+const jobData = json(readfile('/tmp/doxfie-job/job'));
+expect(jobData.action == 'apply' && jobData.requested == 'devices_save', 'poll batch by requested action');
+const savedPair = settings.dhcp_devices(cursor());
+expect(length(savedPair) == 2 && length(filter(savedPair, item => item.target == '@direct' && item.alias)) == 2,
+	'both device routes and names committed together');
+for (let retry = 0; retry < 20 && !access('/tmp/launched'); retry++)
+	sleep(10);
+expect(access('/tmp/launched'), 'batch worker started');
+unlink('/usr/libexec/doxfie-worker');
+unlink('/tmp/doxfie-job/job');
+system('rmdir /tmp/doxfie-job');
+unlink('/var/run/doxfie-operation');
+unlink('/tmp/dhcp.leases');
+writefile('/etc/config/passwall2', original);
 
 const listid = 'dx_list_1';
 const listdata = {

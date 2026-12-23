@@ -20,7 +20,7 @@ const { actionButton, row, section } = dxComponents;
 const { assets } = dxRouting;
 const { setupScreen, bindWizard } = dxWizard;
 const { sites, bindLists } = dxSites;
-const { devicesTab } = dxNetwork;
+const { devicesTab, bindDevices } = dxNetwork;
 const { serviceTab, offerPanelUpdate, bindService } = dxService;
 const { home, bindHome } = dxHome;
 const { subscriptionMotion, bindSubscription } = dxSubscription;
@@ -139,9 +139,9 @@ return view.extend({
 		const discardButton = actionButton('Отмена');
 		const applyNote = E('div', { class: 'dx-route-note', role: 'status' });
 		const dismissApply = actionButton('Закрыть', () => {
-			ui.setError('rules');
+			ui.setError(activeTab === 'devices' ? 'devices_save' : 'rules');
 			drawBar();
-			(applyButton.hidden ? links.find(link => link.hash === '#sites') : applyButton)?.focus();
+			(applyButton.hidden ? links.find(link => link.hash === '#' + activeTab) : applyButton)?.focus();
 		});
 		const bar = E('div', { class: 'dx-card dx-route-actions', hidden: '' }, [
 			applyNote, E('div', { class: 'dx-route-buttons' }, [dismissApply, discardButton, applyButton])
@@ -192,17 +192,24 @@ return view.extend({
 			const hint = panel.querySelector('.dx-geo-saved');
 			if (hint)
 				hint.hidden = !hasDrafts();
-			const error = errors.get('rules');
-			const saving = ui.pending('rules');
-			bar.hidden = activeTab !== 'sites' || !!data?.management?.setup || (!hasDrafts() && !saving && !error);
+			const devices = activeTab === 'devices';
+			const key = devices ? 'devices_save' : 'rules';
+			const dirty = devices ? ui.deviceDrafts.size > 0 : hasDrafts();
+			const error = errors.get(key) || (devices && ui.deviceConflict ? 'Проверь изменившиеся устройства перед сохранением' : '');
+			const saving = ui.pending(key);
+			bar.hidden = (!devices && activeTab !== 'sites') || !!data?.management?.setup || (!dirty && !saving && !error);
 			applyNote.textContent = error || 'Есть несохраненные изменения';
 			applyNote.classList.toggle('dx-route-error', !!error);
 			applyButton.setPending(saving);
-			applyButton.hidden = !hasDrafts() && !saving;
-			discardButton.hidden = !hasDrafts();
-			dismissApply.hidden = !error;
-			applyButton.disabled = ui.busy && !saving;
+			applyButton.hidden = !dirty && !saving;
+			discardButton.hidden = !dirty;
+			dismissApply.hidden = !errors.get(key);
+			applyButton.disabled = (ui.busy && !saving) || (devices && ui.deviceConflict);
 			discardButton.disabled = saving || ui.busy;
+		};
+		ui.updateDeviceBar = () => {
+			ui.setError('devices_save');
+			drawBar();
 		};
 		ui.updateSitesBar = () => {
 			ui.setError('rules');
@@ -269,7 +276,7 @@ return view.extend({
 			heading.hidden = navigation.hidden;
 			links.forEach((link, i) => { link.hidden = i >= visibleTabs.length; });
 			const animate = activeTab != null && activeTab !== id;
-			const editorScroll = !animate && (id === 'sites' || (id === 'servers')) ? window.scrollY : null;
+			const editorScroll = !animate && ['sites', 'servers', 'devices'].includes(id) ? window.scrollY : null;
 			activeTab = id;
 			syncSubscriptionLink(id === 'home' && data?.configured && !navigation.hidden &&
 				data.has_subscription && data.management?.subscription.refreshable && L.hasViewPermission());
@@ -329,6 +336,13 @@ return view.extend({
 			offerUpdate();
 		};
 		discardButton.addEventListener('click', () => {
+			if (activeTab === 'devices') {
+				ui.deviceDrafts.clear();
+				ui.setError('devices_save');
+				draw();
+				links.find(link => link.hash === '#devices')?.focus({ preventScroll: true });
+				return;
+			}
 			ui.discardSites();
 			if (conflictSnapshot) {
 				data = conflictSnapshot;
@@ -339,7 +353,11 @@ return view.extend({
 			links.find(link => link.hash === '#sites')?.focus();
 		});
 		applyButton.addEventListener('click', () => {
-			if (!ui.busy && hasDrafts())
+			if (ui.busy)
+				return;
+			if (activeTab === 'devices')
+				ui.saveDevices();
+			else if (hasDrafts())
 				ui.saveSites();
 		});
 		retry.addEventListener('click', async () => {
@@ -354,6 +372,23 @@ return view.extend({
 			window.clearTimeout(toastTimer);
 			toast.textContent = message;
 			toastTimer = window.setTimeout(() => { toast.textContent = ''; }, 6000);
+		};
+		ui.refreshDevices = async () => {
+			if (ui.busy)
+				return;
+			readVersion++;
+			ui.busy = true;
+			pendingAction = 'devices_read';
+			ui.setError(pendingAction);
+			draw();
+			const snapshot = await fetchOverview();
+			if (snapshot?.management?.devices)
+				data = snapshot;
+			else
+				ui.setError(pendingAction, 'Не удалось обновить список устройств. Попробуй еще раз');
+			ui.busy = false;
+			pendingAction = null;
+			draw();
 		};
 		ui.run = async (action, payload, success, { refresh = true, key = action, start } = {}) => {
 			if (ui.busy)
@@ -430,6 +465,8 @@ return view.extend({
 				conflictSnapshot = null;
 				data = updated;
 			}
+			if (action === 'devices_save' && ['done', 'restart_failed'].includes(reply.state))
+				ui.deviceDrafts.clear();
 			if (key === 'vpn')
 				ui.vpnStartFailed = ui.vpnTarget && !!updated && !updated.running && reply.state !== 'done';
 			if (['subscription_save', 'subscription_refresh', 'restore', 'reset'].includes(action) &&
@@ -461,8 +498,8 @@ return view.extend({
 			if (originTab === activeTab && document.activeElement === document.body && !document.querySelector('.dx-modal')) {
 				if (originId)
 					document.getElementById(originId)?.focus({ preventScroll: true });
-				if (document.activeElement === document.body && key === 'rules' && !data.management?.setup)
-					(applyButton.hidden ? links.find(link => link.hash === '#sites') : applyButton)?.focus({ preventScroll: true });
+				if (document.activeElement === document.body && ['rules', 'devices_save'].includes(key) && !data.management?.setup)
+					(applyButton.hidden ? links.find(link => link.hash === '#' + activeTab) : applyButton)?.focus({ preventScroll: true });
 			}
 			return reply;
 		};
@@ -471,6 +508,7 @@ return view.extend({
 		bindHome(ui);
 		bindPresets(ui);
 		bindLists(ui);
+		bindDevices(ui);
 		bindProxies(ui);
 		const renderServers = createServersPage(ui);
 		const syncSubscriptionLink = bindSubscription(ui);
@@ -480,7 +518,7 @@ return view.extend({
 
 		const editorChanged = () => ui.proxyEdit?.dirty || (ui.subscriptionEditing && ui.subscriptionChanged());
 		window.addEventListener('beforeunload', event => {
-			if (panel.isConnected && !data?.management?.setup && (hasDrafts() || editorChanged())) {
+			if (panel.isConnected && !data?.management?.setup && (hasDrafts() || ui.deviceDrafts.size || editorChanged())) {
 				event.preventDefault();
 				event.returnValue = true;
 			}

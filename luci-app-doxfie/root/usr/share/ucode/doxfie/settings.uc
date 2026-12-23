@@ -744,27 +744,39 @@ function list_change(ctx, active, data, allowed, shared_target) {
 	return stage_list(ctx, active, data, allowed, shared_target);
 }
 
+const device_names = 'doxfie_devices';
+const mac_pattern = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/;
+
 function dhcp_devices(ctx) {
 	const auto_id = 'doxfie_auto_' + ctx.get(conf, '@global[0]', 'node');
 	const leasefile = ctx.get('dhcp', '@dnsmasq[0]', 'leasefile') || '/tmp/dhcp.leases';
 	const list = {};
 	for (let line in split(readfile(leasefile, 65536) ?? '', '\n')) {
 		const fields = split(trim(line), /\s+/);
-		if (length(fields) < 4)
+		if (length(fields) < 4 || !match(fields[0], /^[0-9]+$/) || (+fields[0] && +fields[0] <= time()))
 			continue;
 		const mac = lc(fields[1]);
-		if (!match(mac, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/))
+		if (!match(mac, mac_pattern))
 			continue;
 		list[mac] = { mac, ip: fields[2], name: fields[3] == '*' ? fields[2] : fields[3], target: '@normal' };
 	}
 	ctx.foreach(conf, 'acl_rule', rule => {
 		const mac = rule.doxfie_mac;
-		if (rule.doxfie_owner == '1' && mac) {
+		if (rule.doxfie_owner == '1' && mac && match(mac, mac_pattern)) {
 			list[mac] ??= { mac, name: mac, ip: '' };
 			list[mac].target = rule.mode == '0' ? '@direct' :
 				rule.node == auto_id ? '@shared' : (rule.node ?? '');
 		}
 	});
+	// Names are metadata, independent of PassWall2 ACLs and DHCP reservations.
+	const names = ctx.get_all(conf, device_names) ?? {};
+	for (let key in names) {
+		if (!match(key, /^mac_[0-9a-f]{12}$/) || type(names[key]) != 'string')
+			continue;
+		const mac = join(':', map(match(substr(key, 4), /../g), pair => pair[0]));
+		list[mac] ??= { mac, name: mac, ip: '', target: '@normal' };
+		list[mac].alias = names[key];
+	}
 	return values(list);
 }
 
@@ -779,7 +791,7 @@ function proxy_references(ctx, ids) {
 	const active_nodes = [global?.node];
 	const devices = {};
 	for (let device in dhcp_devices(ctx))
-		devices[device.mac] = device.name;
+		devices[device.mac] = device.alias || device.name;
 	ctx.foreach(conf, 'acl_rule', acl => {
 		if (global?.acl_enable == '1' && acl.enabled == '1' && acl.mode != '0' && acl.mode != '2')
 			push(active_nodes, acl.node);
@@ -1123,12 +1135,12 @@ function configured_routes(ctx, shunt, data, nodes, shared) {
 	return { state: 'valid' };
 }
 
-function device_route(ctx, active, data) {
+function device_route(ctx, active, data, known) {
 	const mac = data.mac;
-	if (type(mac) != 'string' || !match(mac, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/) ||
+	if (type(mac) != 'string' || !match(mac, mac_pattern) ||
 		type(data.target) != 'string' || !length(data.target) || length(data.target) > 80)
 		return { state: 'invalid' };
-	const entry = filter(dhcp_devices(ctx), device => device.mac == mac)[0];
+	const entry = known ?? filter(dhcp_devices(ctx), device => device.mac == mac)[0];
 	if (!entry || data.expected !== entry.target || data.profile != active['.name'])
 		return { state: 'conflict' };
 	const id = 'dx_mac_' + replace(mac, /:/g, '');
@@ -1149,6 +1161,41 @@ function device_route(ctx, active, data) {
 		}) || !ctx.set(conf, '@global[0]', 'acl_enable', '1'))
 		return { state: 'failed' };
 	return { state: 'valid' };
+}
+
+function device_changes(ctx, active, data) {
+	if (type(data.changes) != 'array' || !length(data.changes) || length(data.changes) > 512)
+		return { state: 'invalid' };
+	const entries = {};
+	for (let device in dhcp_devices(ctx))
+		entries[device.mac] = device;
+	let routes = false;
+	for (let item in data.changes) {
+		if (type(item) != 'object' || type(item.mac) != 'string' || !match(item.mac, mac_pattern) ||
+			type(item.alias) != 'string' || length(item.alias) > 160 || match(item.alias, /[[:cntrl:]]/))
+			return { state: 'invalid' };
+		const entry = entries[item.mac];
+		if (!entry || item.expected !== entry.target || item.expectedAlias !== (entry.alias ?? '') ||
+			data.profile != active['.name'])
+			return { state: 'conflict' };
+		delete entries[item.mac];
+		if (item.target !== entry.target) {
+			const result = device_route(ctx, active, { ...item, profile: data.profile }, entry);
+			if (result.state != 'valid')
+				return result;
+			routes = true;
+		}
+		const alias = trim(item.alias);
+		if (alias != (entry.alias ?? '')) {
+			const section = ctx.get(conf, device_names);
+			if (section && section != device_names)
+				return { state: 'conflict' };
+			if ((!section && !ctx.set(conf, device_names, device_names)) ||
+				!set_options(ctx, conf, device_names, { ['mac_' + replace(item.mac, /:/g, '')]: alias }))
+				return { state: 'failed' };
+		}
+	}
+	return { state: 'valid', routes };
 }
 
 function valid_list(data) {
@@ -1305,6 +1352,14 @@ function action(name, data, ctx, active, nodes, shared) {
 		result = configured_routes(ctx, active, data, nodes, shared);
 	} else if (name == 'device') {
 		result = device_route(ctx, active, data);
+	} else if (name == 'devices_save') {
+		result = device_changes(ctx, active, data);
+		if (result.state != 'valid') {
+			ctx.revert(conf);
+			return result;
+		}
+		if (!result.routes)
+			return { state: ctx.commit(conf) ? 'done' : 'failed' };
 	} else {
 		return { state: 'invalid' };
 	}

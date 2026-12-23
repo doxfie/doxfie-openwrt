@@ -544,6 +544,50 @@ function editInput(id, label, value, options) {
 	return input;
 }
 
+// Inline draft names share the subscription pencil and keyboard behavior.
+function editableName({ id, label, action, read, change, fallback, disabled, fieldClass, textClass,
+	onDisplay, onClick, initial = false }) {
+	const field = E('div', { class: 'dx-sub-field dx-editable-name ' + fieldClass });
+	const caption = E('span', { class: textClass || '' });
+	if (onClick)
+		caption.addEventListener('click', onClick);
+	const display = E('span', { class: 'dx-sub-link dx-sub-display' }, [caption]);
+	const pencil = editButton(action, () => start(true), disabled);
+	pencil.id = id + '-edit';
+	const show = () => {
+		caption.textContent = read().trim() || fallback;
+		pencil.setAttribute('aria-label', pencil.title = action + ' «' + caption.textContent + '»');
+		field.replaceChildren(display, ...(L.hasViewPermission() ? [pencil] : []));
+		onDisplay?.(caption.textContent);
+	};
+	const start = focus => {
+		const previous = read();
+		const input = editInput(id, label, previous, {
+			class: 'dx-input dx-sub-link', maxlength: 40, placeholder: fallback
+		});
+		input.disabled = disabled;
+		input.addEventListener('input', () => change(input.value));
+		input.addEventListener('blur', show, { once: true });
+		const finish = () => {
+			input.blur();
+			pencil.focus({ preventScroll: true });
+		};
+		editKeys(input, input, finish, () => {
+			change(previous);
+			finish();
+		});
+		field.replaceChildren(input);
+		if (focus) {
+			input.focus({ preventScroll: true });
+			input.setSelectionRange(input.value.length, input.value.length);
+		}
+	};
+	show();
+	if (initial && L.hasViewPermission())
+		start(false);
+	return field;
+}
+
 function editKeys(field, input, accept, cancel) {
 	field.addEventListener('keydown', event => {
 		if (event.isComposing || input.readOnly || input.disabled)
@@ -560,7 +604,7 @@ function editKeys(field, input, accept, cancel) {
 
 return baseclass.extend({
 	switchButton, compactSwitch, switchMotion, heightMotion, suspendAnchoring, disclosure, confirmDialog, control, copyButton, copyText, motionAllowed,
-	buttonControl, actionButton, pendingButton, actionRow, emptyList, listIntro, segments, checkDescription, editKeys, editButton, section, editInput, statusTransition, row, dot, linkRow,
+	buttonControl, actionButton, pendingButton, actionRow, emptyList, listIntro, segments, checkDescription, editKeys, editButton, editableName, section, editInput, statusTransition, row, dot, linkRow,
 	latencyValue, checkedServices, confirmDeleteList, restartWarning, confirmRestart, labeled, switchRow,
 	connectionWarning, waitForMotion
 });
