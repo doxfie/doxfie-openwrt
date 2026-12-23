@@ -6,11 +6,35 @@ local files = { "geoip.dat", "geosite.dat" }
 local backup = "/tmp/bak_v2ray"
 local pending = "/tmp/doxfie-geo-pending"
 
+-- A geo base is a list of length-prefixed categories. A copy cut short by a full
+-- flash does not end on a category boundary.
+local function complete(path)
+    local file = io.open(path, "rb")
+    if not file then return false end
+    local size, pos = file:seek("end") or 0, 0
+    local valid = size > 0
+    while valid and pos < size do
+        file:seek("set", pos)
+        local head = file:read(6) or ""
+        valid = head:byte(1) == 10
+        local length, factor, i = 0, 1, 2
+        while valid do
+            local byte = head:byte(i)
+            if not byte then valid = false break end
+            length = length + byte % 128 * factor
+            if byte < 128 then break end
+            factor, i = factor * 128, i + 1
+        end
+        pos = pos + i + length
+    end
+    file:close()
+    return valid and pos == size
+end
+
 local function assets_ready()
     local dir = api.uci_get_c("@global_rules[0]", "v2ray_location_asset") or "/usr/share/v2ray"
     for _, file in ipairs(files) do
-        local st = fs.stat(dir .. "/" .. file)
-        if not st or st.type ~= "reg" or st.size == 0 then return false end
+        if not complete(dir .. "/" .. file) then return false end
     end
     return true
 end

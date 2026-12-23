@@ -77,7 +77,12 @@ case "${1:-}" in
 		done
 		exit 0
 		;;
-	--tick) ;;
+	--tick)
+		# PassWall2 keeps old geo bases in RAM after its own scheduled or manual update.
+		if [ -f /tmp/bak_v2ray/geoip.dat ] || [ -f /tmp/bak_v2ray/geosite.dat ]; then
+			/usr/bin/lua /usr/libexec/doxfie-geo-update --cleanup
+		fi
+		;;
 	'') exit 0 ;;
 	*) exit 1 ;;
 esac
