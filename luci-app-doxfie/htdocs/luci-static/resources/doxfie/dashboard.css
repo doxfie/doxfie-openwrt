@@ -35,6 +35,7 @@
 	--row-padding: 10px var(--row-gutter);
 	--duration-fast: 150ms;
 	--duration-normal: 200ms;
+	--status-fade-out: 75ms;
 	--duration-slow: 250ms;
 	--ease-standard: ease;
 	--ease-out: ease-out;
@@ -213,9 +214,9 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx-hero-status { display: flex; align-items: center; gap: 12px; padding: 24px 20px; }
 .dx .dx-hero-status h1 { flex: 1; min-width: 0; overflow-wrap: anywhere; margin: 0; color: var(--text); font: inherit; font-size: var(--size-title); font-weight: var(--weight-bold); }
 .dx-hero-status h1 > [role='status'] { display: block; }
-.dx .dx-vpn-restart {
-	--button-bg: transparent;
-	--button-hover: var(--row-hover);
+.dx .dx-vpn-control {
+	--button-height: 48px;
+	--icon-size: 26px;
 	--button-text: var(--muted);
 	display: grid;
 	place-items: center;
@@ -223,12 +224,20 @@ body:has(> .dx-modal) { overflow: hidden; }
 	width: var(--button-height);
 	padding: 0;
 }
-.dx-vpn-restart::before {
+.dx .dx-vpn-toggle {
+	--vpn-icon: url('power.svg');
+}
+.dx .dx-vpn-toggle[aria-checked='true'] {
+	--button-text: var(--accent);
+	--button-bg: color-mix(in srgb, var(--accent) 12%, transparent);
+	--button-hover: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.dx-vpn-control::before {
 	content: '';
-	width: 20px;
-	height: 20px;
+	width: var(--icon-size);
+	height: var(--icon-size);
 	background: currentColor;
-	mask: url('refresh-cw.svg') center / contain no-repeat;
+	mask: var(--vpn-icon, url('refresh-cw.svg')) center / contain no-repeat;
 }
 @media (prefers-reduced-motion: no-preference) {
 	.dx-vpn-restart[aria-busy='true']::before { animation: dx-restart-spin 1s linear infinite; }
@@ -869,8 +878,14 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx-check-swap > span { grid-area: 1 / 1; }
 .dx-check-outgoing { display: none; }
 @media (prefers-reduced-motion: no-preference) {
-	.dx-check-outgoing, .dx-check-incoming, .dx-geo-fade { animation: dx-check-fade var(--motion-fast) both; }
-	.dx-check-outgoing { display: block; pointer-events: none; animation-direction: reverse; }
+	.dx-geo-fade { animation: dx-check-fade var(--motion-fast) both; }
+	.dx-check-outgoing {
+		display: block;
+		pointer-events: none;
+		animation: dx-check-fade var(--status-fade-out) var(--ease-standard) reverse both;
+	}
+	.dx-check-incoming { animation: dx-check-fade calc(var(--duration-normal) - var(--status-fade-out)) var(--ease-out) both; }
+	.dx-check-swap > .dx-check-incoming { animation-delay: var(--status-fade-out); }
 	@keyframes dx-check-fade { from { opacity: 0; } to { opacity: 1; } }
 }
 .dx .dx-wizard-next { display: flex; justify-content: flex-end; }

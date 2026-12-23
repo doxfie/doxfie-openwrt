@@ -6,31 +6,25 @@
 'require doxfie.subscription as dxSubscription';
 
 const {
-	switchButton, statusTransition, switchMotion, actionRow, checkDescription, section, row, dot, linkRow, checkedServices,
+	statusTransition, actionRow, checkDescription, section, row, dot, linkRow, checkedServices,
 	confirmDialog, connectionWarning, actionButton
 } = dxComponents;
 const { needsProtectionCheck, passwall } = dxRouting;
 const { supportRemaining, supportSeconds, supportStatus } = dxSupport;
 const { openSubscription } = dxSubscription;
 
-function vpnSwitch(onChange) {
-	const button = switchButton('VPN', { 'data-dx-action': 'vpn_toggle' });
-	button.addEventListener('click', () => {
-		if (button.getAttribute('aria-disabled') !== 'true')
-			onChange(button.getAttribute('aria-checked') !== 'true');
-	});
-	return button;
-}
-
-function restartButton(ui, restarting) {
-	const label = 'Перезапустить VPN';
-	const button = actionButton([], () => ui.toggleVpn(true, { restart: true }),
-		!L.hasViewPermission() || (ui.busy && !restarting), { className: 'dx-vpn-restart' });
-	button.dataset.dxAction = 'vpn_restart';
+function vpnButton(ui, action, label, pending, onClick) {
+	const button = actionButton([], onClick, !L.hasViewPermission() || (ui.busy && !pending),
+		{ className: 'dx-vpn-control dx-vpn-' + action });
+	button.dataset.dxAction = 'vpn_' + action;
 	button.title = label;
-	button.setAttribute('aria-label', label);
-	button.setAttribute('aria-busy', String(restarting));
-	button.setAttribute('aria-disabled', String(button.disabled || restarting));
+	button.setAttribute('aria-label', action === 'toggle' ? 'VPN' : label);
+	if (action === 'toggle') {
+		button.setAttribute('role', 'switch');
+		button.setAttribute('aria-checked', String(!!(ui.data.enabled && ui.data.running)));
+	}
+	button.setAttribute('aria-busy', String(pending));
+	button.setAttribute('aria-disabled', String(button.disabled || pending));
 	return button;
 }
 
@@ -44,16 +38,9 @@ function home(data, ui) {
 		failed ? ['VPN не запустился', 'bad'] : ['VPN выключен', 'neutral'];
 	const title = statusTransition(ui.vpnStatus, status);
 	ui.vpnStatus = status;
-	if (data.management) {
-		ui.vpnSwitch ??= vpnSwitch(enabled => ui.toggleVpn(enabled));
-		const checked = String(pending ? ui.vpnTarget : data.enabled && data.running);
-		if (ui.vpnSwitch.isConnected && ui.vpnSwitch.getAttribute('aria-checked') !== checked)
-			ui.animateVpnSwitch = switchMotion(ui.vpnSwitch);
-		ui.vpnSwitch.setAttribute('aria-checked', checked);
-		ui.vpnSwitch.setAttribute('aria-disabled', String(ui.busy || !L.hasViewPermission()));
-	}
+	const running = data.enabled && data.running;
 	const checkBlocked = data.enabled ?
-		(data.running ? '' : 'VPN не запустился. Включи его тумблером, чтобы проверить сервисы') :
+		(data.running ? '' : 'VPN не запустился. Включи его, чтобы проверить сервисы') :
 		'VPN выключен. Включи его, чтобы проверить сервисы';
 	const support = data.support;
 	const protectionWarning = needsProtectionCheck(data);
@@ -70,12 +57,13 @@ function home(data, ui) {
 		E('section', { class: 'dx-card dx-hero' }, [
 			E('div', { class: 'dx-hero-status' }, [
 				dot(color), E('h1', {}, [E('span', { role: 'status' }, title)]),
-				...(data.management && data.enabled && data.running && (!pending || restarting) ?
-					[restartButton(ui, restarting)] : []),
-				...(data.management ? [ui.vpnSwitch] : [])
+				...(data.management && running && (!pending || restarting) ?
+					[vpnButton(ui, 'restart', 'Перезапустить VPN', restarting, () => ui.toggleVpn(true, { restart: true }))] : []),
+				...(data.management ? [vpnButton(ui, 'toggle', running ? 'Выключить VPN' : 'Включить VPN',
+					pending && !restarting, () => ui.toggleVpn(!running))] : [])
 			]),
 			...(failed && !pending && data.management && L.hasViewPermission() ? [
-				E('div', { class: 'dx-row dx-help' }, 'Включи VPN тумблером, чтобы попробовать снова')
+				E('div', { class: 'dx-row dx-help' }, 'Нажми кнопку питания, чтобы попробовать снова')
 			] : []),
 			...ui.errors('vpn')
 		]),

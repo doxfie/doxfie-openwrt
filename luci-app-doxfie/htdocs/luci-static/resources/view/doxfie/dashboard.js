@@ -319,8 +319,6 @@ return view.extend({
 			else
 				dom.content(tabsContent.firstElementChild, content);
 			animateLink?.();
-			ui.animateVpnSwitch?.(ui.vpnSwitch);
-			ui.animateVpnSwitch = null;
 			const focusOverride = (ui.focusProxyOverride || focusedOverride) && id === 'servers';
 			if (focusOverride) {
 				const input = panel.querySelector('#dx-xray-destination');
