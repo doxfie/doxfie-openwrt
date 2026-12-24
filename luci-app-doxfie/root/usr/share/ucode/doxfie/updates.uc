@@ -1,6 +1,6 @@
 'use strict';
 
-import { popen, readfile, rename, writefile } from 'fs';
+import { popen, readfile, rename, stat, unlink, writefile } from 'fs';
 import timezones from 'luci.zoneinfo';
 
 const config = 'passwall2';
@@ -8,10 +8,9 @@ const section = 'doxfie_updates';
 const geo_rules = '@global_rules[0]';
 const status_file = '/etc/doxfie-updates-status.json';
 const default_time = '05:00';
-// Keep clear of a geo update that PassWall2 still runs from its own schedule.
-const native_offsets = { subscription_refresh: '05:15', presets_sync: '05:30', geo: default_time };
+const merge_retry = '/tmp/doxfie-updates-merge';
 // Geo goes last: its restart runs in the background.
-const actions = keys(native_offsets);
+const actions = ['subscription_refresh', 'presets_sync', 'geo'];
 const clock_pattern = /^(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$/;
 const system_section = '@system[0]';
 
@@ -86,7 +85,6 @@ function entries(ctx, subscription) {
 	const options = ctx.get_all(config, section);
 	const last = history();
 	const items = {};
-	const native_geo = !!ctx.get(config, geo_rules, 'update_week_mode');
 	for (let action in actions) {
 		const geo = action == 'geo';
 		const sub = action == 'subscription_refresh';
@@ -94,8 +92,7 @@ function entries(ctx, subscription) {
 		const native = !!(native_section && ctx.get(config, native_section, 'update_week_mode'));
 		const native_time = (native_section && ctx.get(config, native_section, 'update_time_mode')) || '';
 		const padded = length(native_time) == 4 ? '0' + native_time : native_time;
-		const fallback = native && match(padded, clock_pattern) ? padded :
-			native_geo ? native_offsets[action] : default_time;
+		const fallback = native && match(padded, clock_pattern) ? padded : default_time;
 		const scheduled = options?.[action + '_time'] ?? fallback;
 		// A fresh installation sets only geo. Keep the other defaults until first save.
 		const configured = options?.[action + '_enabled'];
@@ -129,14 +126,18 @@ function due(ctx, subscription, clock) {
 	});
 }
 
+function write_history(last) {
+	return writefile(status_file + '.next', sprintf('%J\n', last)) &&
+		rename(status_file + '.next', status_file);
+}
+
 function record(action, state, started, tick) {
 	const last = history();
 	last[action] = {
 		at: started, state, automatic: tick != null,
 		auto_day: tick != null ? day(localtime(tick)) : last[action]?.auto_day ?? 0
 	};
-	return writefile(status_file + '.next', sprintf('%J\n', last)) &&
-		rename(status_file + '.next', status_file);
+	return write_history(last);
 }
 
 function save(ctx, items, subscription) {
@@ -176,4 +177,38 @@ function save(ctx, items, subscription) {
 	return { state: 'done' };
 }
 
-export { actions, entries, due, record, save, router_clock, check_clock, save_clock };
+// The panel shows one schedule. Older versions and PassWall2 itself could leave several.
+function split(ctx, subscription) {
+	if (!subscription.managed || time() - (stat(merge_retry)?.mtime ?? 0) < 3600)
+		return false;
+	const items = values(entries(ctx, subscription));
+	return length(filter(items, item => item.native || item.enabled != items[0].enabled ||
+		item.scheduled != items[0].scheduled)) > 0;
+}
+
+// Keep the earliest active time for every source.
+function merge(ctx, subscription, clock) {
+	const items = entries(ctx, subscription);
+	const active = filter(values(items), item => item.enabled);
+	const times = sort(filter(map(length(active) ? active : values(items), item => item.scheduled),
+		value => match(value, clock_pattern)));
+	const item = { enabled: length(active) > 0, scheduled: times[0] ?? default_time };
+	const waiting = due(ctx, subscription, clock);
+	const result = save(ctx, { subscription_refresh: item, presets_sync: item, geo: item }, subscription);
+	if (result.state != 'done') {
+		writefile(merge_retry, '');
+		return result;
+	}
+	unlink(merge_retry);
+	// A source that was not due must not start in the middle of the day.
+	const added = filter(due(ctx, subscription, clock), action => index(waiting, action) < 0);
+	if (length(added)) {
+		const last = history();
+		for (let action in added)
+			last[action] = { ...(last[action] ?? {}), auto_day: day(clock) };
+		write_history(last);
+	}
+	return result;
+}
+
+export { actions, entries, due, split, merge, record, save, router_clock, check_clock, save_clock };

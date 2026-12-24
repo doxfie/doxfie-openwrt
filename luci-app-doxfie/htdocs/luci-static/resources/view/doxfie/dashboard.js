@@ -109,6 +109,8 @@ return view.extend({
 		let data = initial;
 		let activeTab;
 		let pendingAction;
+		let pressedKey;
+		let idleDisabled;
 		let readVersion = 0;
 		let conflictSnapshot;
 		let toastTimer;
@@ -165,6 +167,21 @@ return view.extend({
 					focusAction(key);
 				})
 			]));
+		// Actions disable every control. Dim only the pressed one and those that were unavailable before.
+		const controls = () => {
+			const seen = new Map();
+			return [...panel.querySelectorAll('button, input, select, textarea')].map(control => {
+				const name = control.id || control.dataset.dxAction ||
+					control.tagName + (control.getAttribute('aria-label') || control.textContent);
+				const count = (seen.get(name) ?? 0) + 1;
+				seen.set(name, count);
+				return [control, name + ' ' + count];
+			});
+		};
+		const holdControls = () => {
+			for (const [control, key] of controls())
+				control.classList.toggle('dx-held', control.disabled && key !== pressedKey && !idleDisabled.has(key));
+		};
 		const hasDrafts = () => !!ui.configDraft || ui.listDrafts.size > 0 || ui.pendingEntries().length > 0;
 		const recovery = E('div', { class: 'dx-card dx-action-error dx-recovery', hidden: '' });
 		// Suspend the original operation until a read succeeds. Never replay a write.
@@ -199,7 +216,7 @@ return view.extend({
 			const dirty = service ? !!ui.updateDraft : devices ? ui.deviceDrafts.size > 0 : hasDrafts();
 			const error = errors.get(key) || (devices && ui.deviceConflict ? 'Проверь изменившиеся устройства перед сохранением' : '');
 			const saving = ui.pending(key);
-			bar.hidden = (!service && !devices && activeTab !== 'sites') || !!data?.management?.setup || (!dirty && !saving && !error);
+			bar.hidden = (!service && !devices && activeTab !== 'sites') || !!data?.management?.setup || (!dirty && !error);
 			applyNote.textContent = error || 'Есть несохраненные изменения';
 			applyNote.classList.toggle('dx-route-error', !!error);
 			applyButton.setPending(saving);
@@ -208,6 +225,8 @@ return view.extend({
 			dismissApply.hidden = !errors.get(key);
 			applyButton.disabled = (ui.busy && !saving) || (devices && ui.deviceConflict);
 			discardButton.disabled = saving || ui.busy;
+			applyButton.classList.toggle('dx-held', ui.busy && !(devices && ui.deviceConflict));
+			discardButton.classList.toggle('dx-held', ui.busy);
 		};
 		ui.updateScheduleBar = () => {
 			ui.setError('updates_save');
@@ -269,6 +288,10 @@ return view.extend({
 				cancelAnimationFrame(pickerFrame);
 				pickerFrame = null;
 			}
+			if (!ui.busy)
+				idleDisabled = pressedKey = null;
+			else
+				idleDisabled ??= new Set(controls().filter(([control]) => control.disabled).map(([, key]) => key));
 			const focusedPicker = closingPicker?.contains(document.activeElement) ? closingPicker.id : null;
 			closingPicker = null;
 			const focusedId = panel.contains(document.activeElement) ? document.activeElement.id : '';
@@ -319,6 +342,8 @@ return view.extend({
 			else
 				dom.content(tabsContent.firstElementChild, content);
 			animateLink?.();
+			if (ui.busy)
+				holdControls();
 			const focusOverride = (ui.focusProxyOverride || focusedOverride) && id === 'servers';
 			if (focusOverride) {
 				const input = panel.querySelector('#dx-xray-destination');
@@ -404,6 +429,7 @@ return view.extend({
 				return null;
 			const originId = document.activeElement?.id;
 			const originTab = activeTab;
+			pressedKey = controls().find(([control]) => control === document.activeElement)?.[1];
 			ui.cancelGeo();
 			readVersion++;
 			ui.busy = true;

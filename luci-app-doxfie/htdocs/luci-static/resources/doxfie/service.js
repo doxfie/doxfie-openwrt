@@ -7,8 +7,8 @@
 'require doxfie.api as dxApi';
 
 const {
-	confirmDialog, section, emptyList, row, dot, linkRow, switchRow, localSwitch, actionButton, actionRow,
-	copyText
+	confirmDialog, section, emptyList, row, dot, linkRow, switchRow, localSwitch, actionRow,
+	copyButton, copyText
 } = dxComponents;
 const { supportCard } = dxSupport;
 const { passwall, sitesAndServicesLabel } = dxRouting;
@@ -73,6 +73,8 @@ function serviceTab(data, ui) {
 			...componentsUpdate(management, ui, disabled)
 		]),
 		updateSchedule(management, ui, disabled, make),
+		...(data.support ? [supportCard(data.support, ui)] : []),
+		logCard(ui),
 		section('Zapret', [
 			...(data.management.zapret_installed ? [
 				row('Состояние', data.zapret ? 'Запущен' : 'Остановлен', dot(data.zapret ? 'good' : 'neutral'))
@@ -86,15 +88,19 @@ function serviceTab(data, ui) {
 				row('Исключения DoxfieVPN', management.zapret_excluded ? 'Добавлены' : 'Не добавлены')
 			] : [])
 		]),
-		...(data.support ? [supportCard(data.support, ui)] : []),
-		logCard(ui),
 		section('Резервная копия', [
-			serviceAction('Настройки PassWall2, включая серверы и правила. Файл может содержать ключи доступа',
-				ui.action('backup', 'Скачать', ui.downloadBackup, disabled, 'Готовим файл…')),
-			...ui.errors('backup'),
-			serviceAction('Заменить текущие настройки VPN данными из файла',
-				ui.action('restore', 'Восстановить', () => file.click(), disabled, 'Восстанавливаем…')),
+			E('div', { class: 'dx-row dx-backup' }, [
+				E('span', { class: 'dx-label' }, [
+					'Настройки VPN',
+					E('span', { class: 'dx-help' }, 'Серверы, правила и ключи доступа в одном файле')
+				]),
+				E('div', { class: 'dx-backup-actions' }, [
+					ui.action('backup', 'Скачать', ui.downloadBackup, disabled, 'Читаем…', { icon: 'download' }),
+					ui.action('restore', 'Восстановить', () => file.click(), disabled, 'Загружаем…', { icon: 'upload' })
+				])
+			]),
 			file,
+			...ui.errors('backup'),
 			...ui.errors('restore')
 		]),
 		section('Информация', [
@@ -252,9 +258,10 @@ function logCard(ui) {
 	const content = E('div', { class: 'dx-list-content' }, [
 		switchRow('Только ошибки', ui.onlyErrors, state => ui.showLogs(state), ui.busy, 'dx-log-errors'),
 		...ui.errors('logs'), log,
-		E('div', { class: 'dx-row' }, [
-			actionButton('Скопировать', () => ui.copyLog(), ui.busy || !ui.logs?.length, { className: 'dx-log-copy' })
-		])
+		E('div', { class: 'dx-row' }, copyButton({
+			action: 'log_copy', label: 'Скопировать журнал', success: 'Журнал скопирован', text: 'Скопировать',
+			feedbackMs: 2000, disabled: ui.busy || !ui.logs?.length, copy: ui.copyLog
+		}))
 	]);
 	const label = E('span');
 	const { body, toggle } = dxComponents.disclosure('logs', content, !!ui.logOpen, open => {
@@ -286,19 +293,6 @@ function updateDate(date, clock) {
 	return day === yesterday.toLocaleDateString('ru-RU', { timeZone: 'UTC' }) ? 'Вчера в ' + time : date;
 }
 
-function routerOffset(zone) {
-	if (!zone)
-		return '';
-	try {
-		const parts = new Intl.DateTimeFormat('en', {
-			timeZone: zone.replaceAll(' ', '_'), timeZoneName: 'shortOffset'
-		}).formatToParts();
-		return parts.find(part => part.type === 'timeZoneName')?.value.replace('GMT', 'UTC') || zone;
-	} catch {
-		return zone;
-	}
-}
-
 function updateStatus(last, clock) {
 	if (!last)
 		return { tone: 'neutral', text: 'Еще не обновлялось' };
@@ -328,16 +322,12 @@ function updateSource(label, status, button) {
 	return line;
 }
 
-// The router stores a schedule per source. The panel keeps them all the same.
+// The router stores a schedule per source and keeps them all the same.
 function commonSchedule(sources) {
 	const all = Object.values(sources);
 	const active = all.filter(source => source.enabled);
 	const times = (active.length ? active : all).map(source => source.scheduled).sort();
-	return {
-		item: { enabled: active.length > 0, scheduled: times[0] },
-		mixed: all.some(source => source.native) || new Set(times).size > 1 ||
-			(sources.subscription_refresh.ready && active.length > 0 && all.some(source => !source.enabled))
-	};
+	return { enabled: active.length > 0, scheduled: times[0] };
 }
 
 function updateSchedule({ auto_updates: sources, subscription, router_clock: clock }, ui, disabled, make) {
@@ -354,17 +344,11 @@ function updateSchedule({ auto_updates: sources, subscription, router_clock: clo
 	if (!sources)
 		return section('Обновления', rows);
 
-	const { item: saved, mixed } = commonSchedule(sources);
+	const saved = commonSchedule(sources);
 	const item = { ...(ui.updateDraft ?? saved) };
-	const merge = mixed ? serviceAction('Сейчас у обновлений разное расписание', actionButton('Объединить', () => {
-		changed(true);
-		toggle.focus({ preventScroll: true });
-	}, disabled)) : null;
-	function changed(force) {
-		const dirty = force || item.enabled !== saved.enabled || item.scheduled !== saved.scheduled;
+	function changed() {
+		const dirty = item.enabled !== saved.enabled || item.scheduled !== saved.scheduled;
 		ui.updateDraft = dirty ? { ...item } : null;
-		if (merge)
-			merge.hidden = dirty;
 		ui.updateScheduleBar();
 	}
 	const time = E('input', { class: 'dx-input dx-update-time', id: 'dx-update-time', type: 'time',
@@ -382,19 +366,16 @@ function updateSchedule({ auto_updates: sources, subscription, router_clock: clo
 			time.value = item.scheduled = saved.scheduled;
 		changed();
 	}, disabled, 'dx-update-auto');
-	if (merge)
-		merge.hidden = !!ui.updateDraft;
 	return section('Обновления', [
 		...rows,
 		E('div', { class: 'dx-row dx-update-auto' }, [
 			E('span', { class: 'dx-label' }, [
 				E('label', { for: toggle.id }, 'Автообновление'),
 				E('span', { class: 'dx-help' }, 'Каждый день по времени роутера' +
-					(clock?.zone ? ' (' + routerOffset(clock.zone) + ')' : ''))
+					(clock?.zone ? ' (' + clock.zone + ')' : ''))
 			]),
 			E('div', { class: 'dx-schedule-controls' }, [time, toggle])
-		]),
-		...(merge ? [merge] : [])
+		])
 	]);
 }
 
@@ -421,7 +402,7 @@ function bindService(ui) {
 			const log = ui.panel.querySelector('.dx-log');
 			if (log)
 				log.textContent = 'Загружаем журнал…';
-			const copy = ui.panel.querySelector('.dx-log-copy');
+			const copy = ui.panel.querySelector('[data-dx-action="log_copy"]');
 			if (copy)
 				copy.disabled = true;
 		}
@@ -444,7 +425,7 @@ function bindService(ui) {
 			log.replaceChildren(logContent(text, onlyErrors));
 			if (atEnd)
 				log.scrollTop = log.scrollHeight;
-			const copy = ui.panel.querySelector('.dx-log-copy');
+			const copy = ui.panel.querySelector('[data-dx-action="log_copy"]');
 			if (copy)
 				copy.disabled = ui.busy || !lines.length;
 		} catch {
@@ -480,11 +461,13 @@ function bindService(ui) {
 	ui.copyLog = async () => {
 		const text = (ui.logs ?? []).join('\n');
 		if (await copyText(text, ui.panel))
-			return ui.notify('Журнал скопирован');
+			return true;
 		const log = ui.panel.querySelector('.dx-log');
 		const selection = window.getSelection();
-		if (!log || !selection)
-			return ui.notify('Не удалось скопировать журнал');
+		if (!log || !selection) {
+			ui.notify('Не удалось скопировать журнал');
+			return false;
+		}
 		const range = document.createRange();
 		range.selectNodeContents(log);
 		selection.removeAllRanges();
@@ -492,6 +475,7 @@ function bindService(ui) {
 		ui.notify(window.matchMedia('(pointer: coarse)').matches ?
 			'Журнал выделен. Нажми и удерживай текст, затем выбери «Скопировать».' :
 			'Журнал выделен. Нажми Ctrl+C.');
+		return false;
 	};
 	ui.downloadBackup = async () => {
 		if (!await confirmDialog({

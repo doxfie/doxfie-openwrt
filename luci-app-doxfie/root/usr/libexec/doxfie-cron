@@ -127,7 +127,9 @@ DOXFIE_PROTECT=$protect DOXFIE_FULL_GEO=$geo /usr/bin/ucode -e '
 			system("umask 077; echo '$((now + 3600))' >/tmp/doxfie-geo-full");
 		exit(0);
 	}
-	if (length(updates.due(ctx, app.subscription_info(ctx), now)) &&
+	const subscription = app.subscription_info(ctx);
+	const setup = index(["pending", "checking"], app.active_profile(ctx)?.doxfie_setup) >= 0;
+	if (((!setup && updates.split(ctx, subscription)) || length(updates.due(ctx, subscription, now))) &&
 		app.launch("updates_tick", {}).state == "failed")
 		exit(1);
 '

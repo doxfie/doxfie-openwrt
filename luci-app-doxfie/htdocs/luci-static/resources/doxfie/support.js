@@ -46,7 +46,7 @@ function supportStatus(support, seconds = supportSeconds(support)) {
 function supportCopy(code, ui, disabled) {
 	return copyButton({
 		action: 'support_copy', label: 'Копировать публичный ключ', success: 'Публичный ключ скопирован',
-		feedbackMs: 1500, code, disabled, copy: ui.copySupportKey
+		feedbackMs: 1500, text: E('code', {}, code), disabled, copy: ui.copySupportKey
 	});
 }
 
@@ -74,7 +74,7 @@ function supportCard(support, ui, previousStatus) {
 		]),
 		E('div', { class: 'dx-row dx-support-key-row' }, [
 			E('span', { class: 'dx-label' }, 'Код роутера'),
-			...(support.code ? supportCopy(support.code, ui, readOnly || ui.supportBusy) : [
+			...(support.code ? supportCopy(support.code, ui, readOnly) : [
 				E('span', { class: 'dx-value', 'aria-label': 'Ключ недоступен' }, '—')
 			])
 		]),

@@ -16,15 +16,21 @@ function actionButton(title, callback, disabled, { variant = 'secondary', classN
 	return buttonControl(title, callback, disabled, ('dx-button dx-button-' + variant + ' ' + className).trim());
 }
 
-function pendingButton(ui, key, title, callback, disabled, busyTitle, options) {
+function buttonIcon(name) {
+	return E('span', { class: 'dx-button-icon ' + name, 'aria-hidden': 'true' });
+}
+
+function pendingButton(ui, key, title, callback, disabled, busyTitle, { icon, ...options } = {}) {
 	const label = E('span', {}, title);
 	const reserve = E('span', { class: 'dx-action-width', 'aria-hidden': 'true' }, busyTitle);
-	const button = actionButton([label, reserve], event => {
+	const button = actionButton([...(icon ? [buttonIcon('dx-icon-' + icon)] : []), label, reserve], event => {
 		if (ui.pending(key) || button.getAttribute('aria-disabled') === 'true')
 			event.preventDefault();
 		else
 			callback?.(event);
 	}, false, options);
+	if (icon)
+		button.classList.add('dx-button-labeled');
 	button.dataset.dxAction = key;
 	// Long-running checks update in place to preserve keyboard focus and scroll.
 	button.setPending = pending => {
@@ -518,13 +524,10 @@ async function copyText(text, container) {
 	}
 }
 
-function copyButton({ action, label, success, copy, disabled, code, feedbackMs }) {
+function copyButton({ action, label, success, copy, disabled, text, feedbackMs }) {
 	const status = E('span', { class: 'dx-copy-status', role: 'status' });
 	const icon = 'dx-swap-icon dx-copy-icon';
-	const content = code ? [
-		E('code', {}, code),
-		E('span', { class: 'dx-support-copy-icon ' + icon, 'aria-hidden': 'true' })
-	] : '';
+	const content = text ? [buttonIcon(icon), text] : '';
 	let timer;
 	const button = actionButton(content, async () => {
 		if (!await copy(button) || !button.isConnected)
@@ -537,7 +540,7 @@ function copyButton({ action, label, success, copy, disabled, code, feedbackMs }
 			button.title = label;
 			status.textContent = '';
 		}, feedbackMs);
-	}, disabled, { className: 'dx-copy ' + (code ? 'dx-support-copy' : 'dx-sub-copy ' + icon) });
+	}, disabled, { className: 'dx-copy ' + (text ? 'dx-button-labeled' : 'dx-sub-copy ' + icon) });
 	button.dataset.dxAction = action;
 	button.setAttribute('aria-label', label);
 	button.title = label;

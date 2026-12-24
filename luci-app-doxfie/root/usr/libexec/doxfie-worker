@@ -842,7 +842,10 @@ function scheduled_updates() {
 	if (settings.route_apply_state() == 'running' || length(ctx.changes(conf) ?? {}))
 		return { state: 'busy' };
 	const tick = time();
-	for (let source in updates.due(ctx, settings.subscription_info(ctx), localtime(tick))) {
+	const subscription = settings.subscription_info(ctx);
+	if (updates.split(ctx, subscription) && updates.merge(ctx, subscription, localtime(tick)).state != 'done')
+		system("logger -t doxfie -p daemon.err 'Не удалось объединить расписание обновлений'");
+	for (let source in updates.due(ctx, subscription, localtime(tick))) {
 		// All sources may share one time. Downloads need the VPN restarted by the previous one.
 		wait_socks(30);
 		track_update(source, {}, tick);
