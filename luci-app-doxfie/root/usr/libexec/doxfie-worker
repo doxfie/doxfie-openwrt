@@ -360,6 +360,18 @@ function service_socks() {
 	return null;
 }
 
+// PassWall2 can return from restart while Xray is still opening its SOCKS port.
+function wait_socks(seconds) {
+	let socks = service_socks();
+	for (let attempt = 0; !socks && attempt < seconds; attempt++) {
+		if (cursor().get(conf, '@global[0]', 'enabled') != '1')
+			return null;
+		system('sleep 1');
+		socks = service_socks();
+	}
+	return socks;
+}
+
 function test_service(url, socks) {
 	const response = trim(run('LC_ALL=C curl --disable --silent --noproxy "" --proxy ' + socks +
 		' --output /dev/null --connect-timeout 2 --max-time 3 --write-out "%{http_code} %{time_starttransfer} %{exitcode}" ' + url));
@@ -392,14 +404,9 @@ function server_pair(raw) {
 
 function check_services() {
 	const services = {};
-	let socks = service_socks();
-	// PassWall2 can return from restart while Xray is still opening its SOCKS port.
-	for (let attempt = 0; !socks && attempt < 5; attempt++) {
-		if (cursor().get(conf, '@global[0]', 'enabled') != '1')
-			return { state: 'done', vpn_state: 'off', services };
-		system('sleep 1');
-		socks = service_socks();
-	}
+	let socks = wait_socks(5);
+	if (!socks && cursor().get(conf, '@global[0]', 'enabled') != '1')
+		return { state: 'done', vpn_state: 'off', services };
 	for (let check in settings.service_checks) {
 		const id = check.id;
 		if (!socks) {
@@ -554,6 +561,8 @@ function sync_presets() {
 	const local = apply_catalog(curated, false);
 	if (local.state != 'done')
 		return local;
+	// Applying the local catalog may have restarted the VPN.
+	wait_socks(30);
 	const cmd = '/bin/sh /usr/libexec/doxfie-download -fsS --proto "=https" --connect-timeout 5 --max-time 15 --max-filesize 65536 ' +
 		'https://raw.githubusercontent.com/doxfie/doxfie-openwrt/main/luci-app-doxfie/root/usr/share/doxfie/presets.json ' +
 		'-o /tmp/doxfie-job/presets';
@@ -833,8 +842,11 @@ function scheduled_updates() {
 	if (settings.route_apply_state() == 'running' || length(ctx.changes(conf) ?? {}))
 		return { state: 'busy' };
 	const tick = time();
-	for (let source in updates.due(ctx, settings.subscription_info(ctx), localtime(tick)))
+	for (let source in updates.due(ctx, settings.subscription_info(ctx), localtime(tick))) {
+		// All sources may share one time. Downloads need the VPN restarted by the previous one.
+		wait_socks(30);
 		track_update(source, {}, tick);
+	}
 	return { state: 'done' };
 }
 

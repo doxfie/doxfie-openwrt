@@ -273,82 +273,128 @@ function logCard(ui) {
 	return section('Журнал', [E('div', { class: 'dx-row dx-log-heading' }, [toggle]), body]);
 }
 
+function updateDate(date, clock) {
+	const [day, time] = date.split(', ');
+	const today = clock?.date?.split(', ')[0];
+	if (!today || !time)
+		return date;
+	if (day === today)
+		return 'Сегодня в ' + time;
+	// Compare calendar days on the router, independently of the browser's timezone.
+	const [d, m, y] = today.split('.').map(Number);
+	const yesterday = new Date(Date.UTC(y, m - 1, d - 1));
+	return day === yesterday.toLocaleDateString('ru-RU', { timeZone: 'UTC' }) ? 'Вчера в ' + time : date;
+}
+
+function routerOffset(zone) {
+	if (!zone)
+		return '';
+	try {
+		const parts = new Intl.DateTimeFormat('en', {
+			timeZone: zone.replaceAll(' ', '_'), timeZoneName: 'shortOffset'
+		}).formatToParts();
+		return parts.find(part => part.type === 'timeZoneName')?.value.replace('GMT', 'UTC') || zone;
+	} catch {
+		return zone;
+	}
+}
+
+function updateStatus(last, clock) {
+	if (!last)
+		return { tone: 'neutral', text: 'Еще не обновлялось' };
+	const ok = last.state === 'done';
+	const error = last.state === 'conflict' ? 'Есть несохраненные настройки' : 'Ошибка';
+	const date = updateDate(last.date, clock);
+	return {
+		tone: ok ? 'good' : 'bad',
+		text: ok ? date : error + ', ' + date[0].toLowerCase() + date.slice(1),
+		title: [last.date, last.automatic ? 'Автоматически' : 'Вручную', ok ? 'Успешно' : error].join(' · ')
+	};
+}
+
+function updateSource(label, status, button) {
+	const line = row(label, status.text, dot(status.tone));
+	line.classList.add('dx-update-source');
+	const value = line.querySelector('.dx-value');
+	if (status.title)
+		value.title = status.title;
+	if (status.tone === 'bad')
+		value.classList.add('dx-update-failed');
+	button.classList.add('dx-schedule-refresh');
+	button.title = button.firstChild.textContent + ' · ' + label;
+	button.setAttribute('aria-label', button.title);
+	button.setAttribute('aria-busy', String(button.getAttribute('aria-disabled') === 'true'));
+	line.append(button);
+	return line;
+}
+
+// The router stores a schedule per source. The panel keeps them all the same.
+function commonSchedule(sources) {
+	const all = Object.values(sources);
+	const active = all.filter(source => source.enabled);
+	const times = (active.length ? active : all).map(source => source.scheduled).sort();
+	return {
+		item: { enabled: active.length > 0, scheduled: times[0] },
+		mixed: all.some(source => source.native) || new Set(times).size > 1 ||
+			(sources.subscription_refresh.ready && active.length > 0 && all.some(source => !source.enabled))
+	};
+}
+
 function updateSchedule({ auto_updates: sources, subscription, router_clock: clock }, ui, disabled, make) {
-	const items = ui.updateDraft ?? Object.fromEntries(Object.entries(sources ?? {}).map(([id, source]) =>
-		[id, { enabled: source.enabled, scheduled: source.scheduled }]));
 	const updates = [
-		['subscription_refresh', 'Подписка', 'Список серверов из подписки',
-			refreshSubscriptionButton(ui, disabled || !subscription?.refreshable, 'Обновить')],
-		['presets_sync', sitesAndServicesLabel, 'Встроенные правила маршрутизации',
-			make('Обновить', 'presets_sync', 'Правила проверены', 'Проверяем…')],
-		['geo', 'Базы сайтов', 'Списки доменов и IP-адресов по категориям',
-			make('Обновить', 'geo', 'Проверка баз завершена', 'Обновляем…')]
+		['subscription_refresh', 'Подписка', refreshSubscriptionButton(ui, disabled || !subscription?.refreshable, 'Обновить')],
+		['presets_sync', sitesAndServicesLabel, make('Обновить', 'presets_sync', 'Правила проверены', 'Проверяем…')],
+		['geo', 'Базы доменов и IP', make('Обновить', 'geo', 'Проверка баз завершена', 'Обновляем…')]
 	];
-	const managed = updates.filter(([id]) => sources?.[id]?.native);
-	const transfer = managed.length ? actionButton('Перенести', () => {
-		ui.updateDraft = items;
-		ui.updateScheduleBar();
-		transfer.hidden = true;
-		document.getElementById('dx-auto-' + managed[0][0])?.focus({ preventScroll: true });
-	}, disabled) : null;
-	if (transfer)
-		transfer.hidden = !!ui.updateDraft;
-	function changed() {
-		const dirty = Object.entries(items).some(([id, item]) =>
-			item.enabled !== sources[id].enabled || item.scheduled !== sources[id].scheduled);
-		ui.updateDraft = dirty ? items : null;
-		if (transfer)
-			transfer.hidden = dirty;
+	const rows = updates.flatMap(([id, label, button]) => {
+		const missing = id === 'subscription_refresh' && !subscription?.refreshable;
+		const status = missing ? { tone: 'neutral', text: 'Не добавлена' } : updateStatus(sources?.[id]?.last, clock);
+		return [updateSource(label, status, button), ...ui.errors(id)];
+	});
+	if (!sources)
+		return section('Обновления', rows);
+
+	const { item: saved, mixed } = commonSchedule(sources);
+	const item = { ...(ui.updateDraft ?? saved) };
+	const merge = mixed ? serviceAction('Сейчас у обновлений разное расписание', actionButton('Объединить', () => {
+		changed(true);
+		toggle.focus({ preventScroll: true });
+	}, disabled)) : null;
+	function changed(force) {
+		const dirty = force || item.enabled !== saved.enabled || item.scheduled !== saved.scheduled;
+		ui.updateDraft = dirty ? { ...item } : null;
+		if (merge)
+			merge.hidden = dirty;
 		ui.updateScheduleBar();
 	}
-	const rows = updates.flatMap(([id, label, description, button]) => {
-		const source = sources?.[id];
-		const item = items[id];
-		const last = source?.last;
-		const outcome = last?.state === 'done' ? 'успешно' : last?.state === 'conflict' ? 'есть несохраненные настройки' : 'ошибка';
-		const hint = id === 'subscription_refresh' && !subscription?.refreshable ? 'Сначала добавь подписку' :
-			source && !source.ready ? 'Обнови подписку вручную, чтобы включить расписание' : '';
-		button.setAttribute('aria-label', button.firstChild.textContent + ' · ' + label);
-		const fields = [
-			E('div', { class: 'dx-schedule-title' }, [
-				E('span', { class: 'dx-label' }, label), button
-			]),
-			E('span', { class: 'dx-help' }, description)
-		];
-		if (item) {
-			const time = E('input', { class: 'dx-input', id: 'dx-time-' + id, type: 'time',
-				'aria-label': 'Время обновления · ' + label, required: '' });
-			time.value = item.scheduled;
-			time.disabled = disabled || !item.enabled || !source.ready;
-			time.addEventListener('input', () => {
-				item.scheduled = time.value;
-				changed();
-			});
-			const toggle = localSwitch('Автообновление · ' + label, item.enabled, enabled => {
-				item.enabled = enabled;
-				time.disabled = !enabled;
-				if (!enabled && !item.scheduled)
-					time.value = item.scheduled = source.scheduled;
-				changed();
-			}, disabled || !source.ready, 'dx-auto-' + id);
-			fields.push(E('div', { class: 'dx-schedule-controls' }, [
-				E('label', { class: 'dx-label', for: toggle.id }, 'Авто'), time, toggle
-			]), E('span', { class: 'dx-help' }, last ? [
-				`${last.date} · ${last.automatic ? 'авто' : 'вручную'} · `,
-				E('span', { class: last.state === 'done' ? '' : 'dx-schedule-error' }, outcome)
-			] : 'Еще не обновлялось'));
-		}
-		if (hint)
-			fields.push(E('span', { class: 'dx-help' }, hint));
-		return [E('div', { class: 'dx-row dx-schedule-row' }, fields), ...ui.errors(id)];
+	const time = E('input', { class: 'dx-input dx-update-time', id: 'dx-update-time', type: 'time',
+		'aria-label': 'Время автообновления', required: '' });
+	time.value = item.scheduled;
+	time.disabled = disabled || !item.enabled;
+	time.addEventListener('input', () => {
+		item.scheduled = time.value;
+		changed();
 	});
-	const names = managed.map(([, label]) => '«' + label + '»').join(', ');
+	const toggle = localSwitch('Автообновление', item.enabled, enabled => {
+		item.enabled = enabled;
+		time.disabled = !enabled;
+		if (!enabled && !item.scheduled)
+			time.value = item.scheduled = saved.scheduled;
+		changed();
+	}, disabled, 'dx-update-auto');
+	if (merge)
+		merge.hidden = !!ui.updateDraft;
 	return section('Обновления', [
 		...rows,
-		...(sources ? [E('div', { class: 'dx-row dx-help' }, 'Ежедневно по времени роутера' +
-			(clock?.zone ? ' (' + clock.zone + ')' : ''))] : []),
-		...(transfer ? [serviceAction('Сейчас по расписанию PassWall2 — ' + names +
-			'. При сохранении расписание перейдет в DoxfieVPN', transfer)] : [])
+		E('div', { class: 'dx-row dx-update-auto' }, [
+			E('span', { class: 'dx-label' }, [
+				E('label', { for: toggle.id }, 'Автообновление'),
+				E('span', { class: 'dx-help' }, 'Каждый день по времени роутера' +
+					(clock?.zone ? ' (' + routerOffset(clock.zone) + ')' : ''))
+			]),
+			E('div', { class: 'dx-schedule-controls' }, [time, toggle])
+		]),
+		...(merge ? [merge] : [])
 	]);
 }
 
@@ -356,12 +402,11 @@ function bindService(ui) {
 	ui.saveSchedule = () => {
 		if (!ui.updateDraft || !L.hasViewPermission())
 			return;
-		for (const id of Object.keys(ui.updateDraft)) {
-			const time = document.getElementById('dx-time-' + id);
-			if (!time || !time.reportValidity())
-				return;
-		}
-		return ui.run('updates_save', { items: ui.updateDraft }, 'Расписание сохранено');
+		if (!document.getElementById('dx-update-time')?.reportValidity())
+			return;
+		return ui.run('updates_save', {
+			items: Object.fromEntries(Object.keys(ui.data.management.auto_updates).map(id => [id, ui.updateDraft]))
+		}, 'Расписание сохранено');
 	};
 	let logRequest;
 	ui.showLogs = async (onlyErrors, background) => {

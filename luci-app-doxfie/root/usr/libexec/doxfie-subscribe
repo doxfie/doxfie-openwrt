@@ -21,10 +21,9 @@ if data.action == "preview" then
 	if type(data.url) ~= "string" or not data.url:match("^https://sub%.doxfie%.top/[%w_/%-]+$") then os.exit(1) end
 	local hwid_headers = input .. ".hwid"
 	fs.unlink(input)
-	-- curl writes these response headers even when --fail rejects the HTTP status.
-	local fd = assert(io.popen("curl --disable --silent --fail --proto '=https' --connect-timeout 5 --max-time 15 --max-filesize 1048576 --user-agent v2rayN" ..
-		" --write-out '%header{x-hwid-max-devices-reached}\n%header{x-hwid-limit}\n'" ..
-		" -o " .. input .. ".partial --config - > " .. hwid_headers .. " && mv -f " .. input .. ".partial " .. input, "w"))
+	-- Retries reread the private request file. It keeps the URL out of argv.
+	local config = "/tmp/doxfie-job/curl.conf"
+	local fd = assert(io.open(config, "w"))
 	fd:write('url = "', data.url, '"\n')
 	header(fd, "x-device-os", "OpenWrt")
 	local release = read("/etc/openwrt_release")
@@ -45,7 +44,12 @@ if data.action == "preview" then
 		if not identity or not fs.writefile("/etc/doxfie-hwid.new", identity) or not fs.rename("/etc/doxfie-hwid.new", "/etc/doxfie-hwid") then os.exit(1) end
 	end
 	header(fd, "x-hwid", identity)
-	fd:close()
+	assert(fd:close())
+	-- curl writes these response headers even when --fail rejects the HTTP status.
+	sys.call("/bin/sh /usr/libexec/doxfie-download --silent --fail --proto '=https' --connect-timeout 5 --max-time 15 --max-filesize 1048576 --user-agent v2rayN" ..
+		" --write-out '%header{x-hwid-max-devices-reached}\n%header{x-hwid-limit}\n'" ..
+		" -o " .. input .. ".partial --config " .. config .. " > " .. hwid_headers .. " && mv -f " .. input .. ".partial " .. input)
+	fs.unlink(config)
 
 	for value in (read(hwid_headers) or ""):gmatch("[^\r\n]+") do
 		if api.trim(value):lower() == "true" then

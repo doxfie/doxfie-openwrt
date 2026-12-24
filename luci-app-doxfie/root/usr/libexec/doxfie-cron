@@ -135,8 +135,11 @@ status=$?
 
 # Dispatch scheduled work first. Use uptime so clock corrections cannot
 # suppress retries. Exit 2 means the core is still starting or a lock is busy.
+# Cleanup shares the PassWall2 update lock, so a running job goes first.
 retry=/tmp/doxfie-geo-retry
-if [ -f /tmp/bak_v2ray/geoip.dat ] || [ -f /tmp/bak_v2ray/geosite.dat ]; then
+if pgrep -f /usr/libexec/doxfie-worker >/dev/null; then
+	exit "$status"
+elif [ -f /tmp/bak_v2ray/geoip.dat ] || [ -f /tmp/bak_v2ray/geosite.dat ]; then
 	read -r now rest </proc/uptime
 	now=${now%%.*}
 	next=0

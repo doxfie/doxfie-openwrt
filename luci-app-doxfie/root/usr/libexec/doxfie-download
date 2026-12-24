@@ -16,6 +16,6 @@ while :; do
 done
 [ -z "$response" ] || printf '%s\n' "$response"
 if [ "$code" -ne 0 ]; then
-  logger -t doxfie -p daemon.err "Скачивание с GitHub: curl $code" || true
+  logger -t doxfie -p daemon.err "Ошибка скачивания: curl $code" || true
 fi
 exit "$code"
