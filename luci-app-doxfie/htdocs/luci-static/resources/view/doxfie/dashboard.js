@@ -424,6 +424,12 @@ return view.extend({
 			pendingAction = null;
 			draw();
 		};
+		const drawCheck = () => dxComponents.redrawCard(
+			() => panel.querySelector('[data-dx-action="panel_check"]')?.closest('.dx-card'), draw, previous => {
+				const results = card => [...card.querySelectorAll(':scope > .dx-update, :scope > .dx-action-error')];
+				const shown = new Set(results(previous).map(element => element.textContent));
+				return next => results(next).filter(element => !shown.has(element.textContent));
+			});
 		ui.run = async (action, payload, success, { refresh = true, key = action, start } = {}) => {
 			if (ui.busy)
 				return null;
@@ -435,13 +441,12 @@ return view.extend({
 			ui.busy = true;
 			pendingAction = key;
 			ui.setError(key);
-			if (action === 'panel_check')
-				ui.panelChecked = false;
 			if (action === 'checks') {
 				ui.services = null;
 				ui.serviceCheckState = null;
 			}
-			draw();
+			const redraw = action === 'panel_check' ? drawCheck : draw;
+			redraw();
 			const progress = action === 'dns_change' ? reply => {
 				if (reply.phase)
 					ui.dnsProgress?.(reply.phase);
@@ -513,10 +518,10 @@ return view.extend({
 			}
 			if (action === 'subscription_save' && reply.state === 'done')
 				ui.wizardPage = undefined;
-			if (action === 'panel_check' && reply.state === 'done') {
-				if (updated?.management)
-					ui.panelChecked = true;
-				else
+			// The previous result stays visible during a new check, so the card does not jump twice.
+			if (action === 'panel_check') {
+				ui.panelChecked = reply.state === 'done' && !!updated?.management;
+				if (reply.state === 'done' && !ui.panelChecked)
 					reply = { state: 'unknown', message: 'Не удалось прочитать результат проверки обновлений' };
 			}
 			ui.busy = false;
@@ -531,7 +536,7 @@ return view.extend({
 					operationMessages[reply.state] || operationMessages.unknown;
 				ui.setError(key, reply.message || message);
 			}
-			draw();
+			redraw();
 			if (originTab === activeTab && document.activeElement === document.body && !document.querySelector('.dx-modal')) {
 				if (originId)
 					document.getElementById(originId)?.focus({ preventScroll: true });

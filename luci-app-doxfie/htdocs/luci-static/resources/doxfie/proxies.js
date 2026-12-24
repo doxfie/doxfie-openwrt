@@ -4,7 +4,7 @@
 'require doxfie.routing as dxRouting';
 
 const {
-	labeled, control, buttonControl, actionButton, actionRow, listIntro, segments, row, dot, compactSwitch, heightMotion, section, confirmDialog, connectionWarning
+	labeled, described, settingRow, control, buttonControl, actionButton, actionRow, listIntro, segments, row, dot, compactSwitch, redrawCard, section, confirmDialog, connectionWarning
 } = dxComponents;
 const { proxyTypes, proxyTypeName } = dxRouting;
 
@@ -26,17 +26,11 @@ function parseProxyUrl(value) {
 }
 
 function drawEditor(ui) {
-	const card = () => document.querySelector('.dx-personal-proxies .dx-card');
-	const previous = card();
-	const wasOpen = !!previous?.querySelector('.dx-proxy-form');
-	const resize = heightMotion(previous);
-	ui.draw();
-	const next = card();
-	if (!next || !resize) return;
-	const form = next.querySelector('.dx-proxy-form');
-	if (wasOpen !== !!form)
-		(form || next.firstElementChild)?.classList.add('dx-tab-enter');
-	return resize(next);
+	const formOf = card => card.querySelector('.dx-proxy-form');
+	return redrawCard(() => document.querySelector('.dx-personal-proxies .dx-card'), ui.draw, previous => {
+		const wasOpen = !!formOf(previous);
+		return next => wasOpen !== !!formOf(next) ? [formOf(next) || next.firstElementChild] : [];
+	});
 }
 
 function startEditor(ui, proxy) {
@@ -253,16 +247,15 @@ function personalProxies(data, busy, ui) {
 		const references = proxy.references ?? [];
 		return [
 			E('div', { class: 'dx-row dx-proxy-row' }, [
-				E('div', { class: 'dx-proxy-address' }, [
-					E('div', { class: 'dx-label' }, [proxy.name]),
-					E('div', { class: 'dx-help' }, [proxyTypeName[proxy.kind] + ' · ' + endpoint + ':' + proxy.port]),
-					...(proxy.sni && proxy.sni !== proxy.host ? [E('div', { class: 'dx-help' }, 'SNI · ' + proxy.sni)] : [])
+				described(proxy.name, [
+					proxyTypeName[proxy.kind] + ' · ' + endpoint + ':' + proxy.port,
+					...(proxy.sni && proxy.sni !== proxy.host ? ['SNI · ' + proxy.sni] : [])
 				]),
 				E('div', { class: 'dx-inline-actions' }, [
 					ui.action('proxy_test:' + proxy.id, 'Проверить', () => ui.testProxy(proxy), disabled || !!ui.proxyEdit, 'Проверяем…'),
 					actionButton('Изменить', () => startEditor(ui, proxy), disabled || !!ui.proxyEdit),
 					ui.action('proxy_delete:' + proxy.id, 'Удалить', () => ui.deleteProxy(proxy),
-						disabled || !!ui.proxyEdit || !!references.length, 'Удаляем…', { variant: 'danger' })
+						disabled || !!ui.proxyEdit || !!references.length, 'Удаляем…', { variant: 'danger', icon: 'trash-2' })
 				])
 			]),
 			...(references.length ? [E('ul', { class: 'dx-proxy-references dx-help' },
@@ -275,7 +268,7 @@ function personalProxies(data, busy, ui) {
 	rows.unshift(...ui.errors('proxy_restart'));
 	if (ui.proxyEdit?.id === '')
 		rows.push(proxyEditor(ui.proxyEdit, disabled, ui));
-	const add = actionButton('Добавить', () => startEditor(ui), disabled);
+	const add = actionButton('Добавить', () => startEditor(ui), disabled, { icon: 'plus' });
 	if (!ui.proxyEdit) {
 		const hint = 'Добавь свой прокси, чтобы выбрать его на вкладке «Правила»';
 		rows.unshift(listIntro(hint, add, proxies.length));
@@ -292,9 +285,9 @@ function connectionSettings(data, busy, ui) {
 	const button = compactSwitch(label, id, enabled, busy || !L.hasViewPermission(),
 		ui.setXrayDestination, { 'aria-describedby': id + '-help' });
 	return section('Настройки подключения', [
-		E('div', { class: 'dx-row', 'aria-busy': String(ui.pending('xray_settings')) }, labeled(label, button)),
-		E('p', { class: 'dx-note', id: id + '-help' },
-			'Если роутер распознает домен, он передает его серверу вместо IP-адреса. Это помогает приложениям вроде Claude на ПК работать через серверы без IPv6. Настройка действует на все маршруты Xray'),
+		settingRow(label,
+			'Если роутер распознает домен, он передает его серверу вместо IP-адреса. Это помогает приложениям вроде Claude на ПК работать через серверы без IPv6. Настройка действует на все маршруты Xray',
+			button, { control: id, id: id + '-help', attributes: { 'aria-busy': String(ui.pending('xray_settings')) } }),
 		...ui.errors('xray_settings')
 	]);
 }

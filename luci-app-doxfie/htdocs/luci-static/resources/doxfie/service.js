@@ -8,7 +8,7 @@
 
 const {
 	confirmDialog, section, emptyList, row, dot, linkRow, switchRow, localSwitch, actionRow,
-	copyButton, copyText
+	copyButton, copyText, settingRow
 } = dxComponents;
 const { supportCard } = dxSupport;
 const { passwall, sitesAndServicesLabel } = dxRouting;
@@ -89,16 +89,11 @@ function serviceTab(data, ui) {
 			] : [])
 		]),
 		section('Резервная копия', [
-			E('div', { class: 'dx-row dx-backup' }, [
-				E('span', { class: 'dx-label' }, [
-					'Настройки VPN',
-					E('span', { class: 'dx-help' }, 'Серверы, правила и ключи доступа в одном файле')
-				]),
+			settingRow('Настройки VPN', 'Серверы, правила и ключи доступа в одном файле',
 				E('div', { class: 'dx-backup-actions' }, [
 					ui.action('backup', 'Скачать', ui.downloadBackup, disabled, 'Читаем…', { icon: 'download' }),
 					ui.action('restore', 'Восстановить', () => file.click(), disabled, 'Загружаем…', { icon: 'upload' })
-				])
-			]),
+				])),
 			file,
 			...ui.errors('backup'),
 			...ui.errors('restore')
@@ -208,7 +203,7 @@ function panelUpdate(management, ui, disabled) {
 	const install = ui.action('panel_update', 'Обновить', async () => {
 		if (await installPanelUpdate(ui, update.version))
 			window.location.reload();
-	}, disabled, 'Обновляем…');
+	}, disabled, 'Обновляем…', { icon: 'rotate-cw' });
 	return [E('div', { class: 'dx-update' }, [
 		E('div', { class: 'dx-update-version', role: 'status' }, [
 			E('strong', {}, 'Доступна новая версия DoxfieVPN ' + update.version), install
@@ -332,7 +327,7 @@ function commonSchedule(sources) {
 
 function updateSchedule({ auto_updates: sources, subscription, router_clock: clock }, ui, disabled, make) {
 	const updates = [
-		['subscription_refresh', 'Подписка', refreshSubscriptionButton(ui, disabled || !subscription?.refreshable, 'Обновить')],
+		['subscription_refresh', 'Подписка', refreshSubscriptionButton(ui, disabled || !subscription?.refreshable, { label: 'Обновить', icon: null })],
 		['presets_sync', sitesAndServicesLabel, make('Обновить', 'presets_sync', 'Правила проверены', 'Проверяем…')],
 		['geo', 'Базы доменов и IP', make('Обновить', 'geo', 'Проверка баз завершена', 'Обновляем…')]
 	];
@@ -368,14 +363,8 @@ function updateSchedule({ auto_updates: sources, subscription, router_clock: clo
 	}, disabled, 'dx-update-auto');
 	return section('Обновления', [
 		...rows,
-		E('div', { class: 'dx-row dx-update-auto' }, [
-			E('span', { class: 'dx-label' }, [
-				E('label', { for: toggle.id }, 'Автообновление'),
-				E('span', { class: 'dx-help' }, 'Каждый день по времени роутера' +
-					(clock?.zone ? ' (' + clock.zone + ')' : ''))
-			]),
-			E('div', { class: 'dx-schedule-controls' }, [time, toggle])
-		])
+		settingRow('Автообновление', 'Каждый день по времени роутера' + (clock?.zone ? ' (' + clock.zone + ')' : ''),
+			E('div', { class: 'dx-schedule-controls' }, [time, toggle]), { control: toggle.id })
 	]);
 }
 

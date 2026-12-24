@@ -12,28 +12,72 @@ function buttonControl(title, callback, disabled, className, attributes = {}) {
 	return button;
 }
 
-function actionButton(title, callback, disabled, { variant = 'secondary', className = '' } = {}) {
-	return buttonControl(title, callback, disabled, ('dx-button dx-button-' + variant + ' ' + className).trim());
-}
-
 function buttonIcon(name) {
 	return E('span', { class: 'dx-button-icon ' + name, 'aria-hidden': 'true' });
 }
 
-function pendingButton(ui, key, title, callback, disabled, busyTitle, { icon, ...options } = {}) {
+function actionButton(title, callback, disabled, { variant = 'secondary', className = '', icon } = {}) {
+	const content = icon ? [buttonIcon('dx-icon-' + icon), ...(Array.isArray(title) ? title : [E('span', {}, title)])] : title;
+	return buttonControl(content, callback, disabled,
+		('dx-button dx-button-' + variant + (icon ? ' dx-button-labeled ' : ' ') + className).trim());
+}
+
+// A redraw replaces the button, so its look is captured before the label changes.
+// Another redraw during the change continues it on the next button.
+function labelMotion(previous, from) {
+	const timing = motionTiming(previous);
+	if (!timing)
+		return null;
+	const iconOffset = button => {
+		const icon = button.querySelector('.dx-button-icon');
+		return icon ? icon.getBoundingClientRect().left - button.getBoundingClientRect().left : 0;
+	};
+	const { opacity } = getComputedStyle(previous);
+	const offset = iconOffset(previous);
+	const started = performance.now();
+	return {
+		from,
+		get active() { return performance.now() - started < timing.duration; },
+		// The new button is mounted at the end of the current redraw.
+		play: button => queueMicrotask(() => {
+			if (!button.isConnected)
+				return;
+			button.labelAnimations?.forEach(animation => animation.cancel());
+			button.labelAnimations = [button.animate([{ opacity }, { opacity: getComputedStyle(button).opacity }], timing)];
+			// The icon and the label are centered together: slide them once the old label has faded.
+			const delay = parseFloat(getComputedStyle(button).getPropertyValue('--status-fade-out')) || 0;
+			const slide = { ...timing, delay, duration: timing.duration - delay, fill: 'backwards' };
+			const shift = offset - iconOffset(button);
+			if (shift)
+				for (const part of button.querySelectorAll(':scope > span:not(.dx-action-width)'))
+					button.labelAnimations.push(part.animate(
+						[{ transform: `translateX(${shift}px)` }, { transform: 'none' }], slide));
+			const elapsed = performance.now() - started;
+			for (const animation of button.getAnimations({ subtree: true }))
+				animation.currentTime = elapsed;
+		})
+	};
+}
+
+function pendingButton(ui, key, title, callback, disabled, busyTitle, options) {
 	const label = E('span', {}, title);
 	const reserve = E('span', { class: 'dx-action-width', 'aria-hidden': 'true' }, busyTitle);
-	const button = actionButton([...(icon ? [buttonIcon('dx-icon-' + icon)] : []), label, reserve], event => {
+	const button = actionButton([label, reserve], event => {
 		if (ui.pending(key) || button.getAttribute('aria-disabled') === 'true')
 			event.preventDefault();
 		else
 			callback?.(event);
 	}, false, options);
-	if (icon)
-		button.classList.add('dx-button-labeled');
 	button.dataset.dxAction = key;
+	button.actionLabel = title;
+	const mounted = document.querySelector(`[data-dx-action="${CSS.escape(key)}"]`);
 	// Long-running checks update in place to preserve keyboard focus and scroll.
-	button.setPending = pending => {
+	button.setPending = (pending, source = button) => {
+		const text = pending ? busyTitle : title;
+		const previous = source?.actionLabel;
+		const changed = source?.isConnected && previous !== text && [title, busyTitle].includes(previous);
+		const motion = changed ? labelMotion(source, previous) :
+			source !== button && previous === text && source.labelMotion?.active ? source.labelMotion : null;
 		button.disabled = !!disabled && !pending;
 		if (pending)
 			button.setAttribute('aria-disabled', 'true');
@@ -42,11 +86,17 @@ function pendingButton(ui, key, title, callback, disabled, busyTitle, { icon, ..
 		const widthLabel = pending ? title : busyTitle;
 		if (reserve.textContent !== widthLabel)
 			reserve.textContent = widthLabel;
-		const text = pending ? busyTitle : title;
-		if (label.textContent !== text)
+		if (motion)
+			label.replaceChildren(statusTransition(motion.from, text));
+		else if (button.actionLabel !== text)
 			label.textContent = text;
+		button.actionLabel = text;
+		if (motion) {
+			button.labelMotion = motion;
+			motion.play(button);
+		}
 	};
-	button.setPending(ui.pending(key));
+	button.setPending(ui.pending(key), mounted);
 	return button;
 }
 
@@ -147,6 +197,21 @@ const restartWarning = 'VPN перезапустится, соединения �
 
 function confirmRestart(title, confirm = 'Сохранить') {
 	return confirmDialog({ title, confirm, text: restartWarning });
+}
+
+// A title with its description. The description is a string, an element or a list of them.
+function described(title, description, { control, id } = {}) {
+	return E('span', { class: 'dx-label' }, [
+		control ? E('label', { for: control }, [title]) : title,
+		...[description].flat().map(item => typeof item === 'string' ?
+			E('span', { class: 'dx-help dx-description', ...(id ? { id } : {}) }, [item]) : item)
+	]);
+}
+
+// Every setting with a description uses this row. The controls stay on the right.
+function settingRow(title, description, controls, { className = '', attributes, ...options } = {}) {
+	return E('div', { class: ('dx-row dx-setting ' + className).trim(), ...attributes },
+		[described(title, description, options), ...[controls].flat()]);
 }
 
 function confirmDeleteList(text = restartWarning) {
@@ -335,6 +400,20 @@ function heightMotion(element) {
 			return next.animate([{ height }, { height: target }], timing);
 		}
 	};
+}
+
+// Redraw the page while one card changes its height smoothly and its new content fades in.
+function redrawCard(find, draw, entering) {
+	const previous = find();
+	const resize = heightMotion(previous);
+	const incoming = previous && entering(previous);
+	draw();
+	const next = find();
+	if (!next || !resize)
+		return;
+	for (const element of incoming(next))
+		element.classList.add('dx-tab-enter');
+	return resize(next);
 }
 
 function disclosure(key, content, open, onChange) {
@@ -527,7 +606,7 @@ async function copyText(text, container) {
 function copyButton({ action, label, success, copy, disabled, text, feedbackMs }) {
 	const status = E('span', { class: 'dx-copy-status', role: 'status' });
 	const icon = 'dx-swap-icon dx-copy-icon';
-	const content = text ? [buttonIcon(icon), text] : '';
+	const content = text ? [buttonIcon(icon), typeof text === 'string' ? E('span', {}, [text]) : text] : '';
 	let timer;
 	const button = actionButton(content, async () => {
 		if (!await copy(button) || !button.isConnected)
@@ -621,8 +700,8 @@ function editKeys(field, input, accept, cancel) {
 }
 
 return baseclass.extend({
-	switchButton, compactSwitch, switchMotion, heightMotion, suspendAnchoring, disclosure, confirmDialog, control, copyButton, copyText, motionAllowed,
+	switchButton, compactSwitch, switchMotion, heightMotion, redrawCard, suspendAnchoring, disclosure, confirmDialog, control, copyButton, copyText, motionAllowed,
 	buttonControl, actionButton, pendingButton, actionRow, emptyList, listIntro, segments, checkDescription, editKeys, editButton, editableName, section, editInput, statusTransition, row, dot, linkRow,
-	latencyValue, checkedServices, confirmDeleteList, restartWarning, confirmRestart, labeled, localSwitch, switchRow,
+	latencyValue, checkedServices, confirmDeleteList, restartWarning, confirmRestart, labeled, described, settingRow, localSwitch, switchRow,
 	connectionWarning, waitForMotion
 });

@@ -4,7 +4,7 @@
 'require doxfie.routing as dxRouting';
 'require doxfie.presets as dxPresets';
 
-const { section, emptyList, confirmRestart, control, editInput, editableName, actionButton } = dxComponents;
+const { section, emptyList, confirmRestart, control, editInput, editableName, actionButton, described } = dxComponents;
 const { sharedRoute, bridgeName } = dxRouting;
 const { proxyOverrideWarning } = dxPresets;
 
@@ -61,7 +61,7 @@ function deviceRow(device, data, ui, stale) {
 	}, disabled, id, legacy ? deviceRouteName(data, target) : null);
 	if (legacy)
 		select.options[0].hidden = true;
-	const details = E('span', { class: 'dx-help', id: id + '-details' });
+	const details = E('span', { class: 'dx-help dx-description', id: id + '-details' });
 	const name = editableName({
 		id: id + '-name', label: 'Имя устройства ' + mac, action: 'Переименовать устройство',
 		fieldClass: 'dx-device-name', disabled, fallback: device.name, prefillFallback: true,
@@ -73,7 +73,7 @@ function deviceRow(device, data, ui, stale) {
 			details.hidden = !details.textContent;
 		}
 	});
-	const info = E('div', { class: 'dx-label' }, [name, details]);
+	const info = described(name, details);
 	select.setAttribute('aria-describedby', details.id);
 	const rows = [E('div', { class: 'dx-row dx-device-row' }, [info, select])];
 	if (stale) {
@@ -102,7 +102,7 @@ function devicesTab(data, ui) {
 		}
 	}
 	ui.deviceConflict = stale.size > 0;
-	const refresh = ui.action('devices_read', 'Обновить', ui.refreshDevices, ui.busy, 'Обновляем…');
+	const refresh = ui.action('devices_read', 'Обновить', ui.refreshDevices, ui.busy, 'Обновляем…', { icon: 'rotate-cw' });
 	const search = editInput('dx-device-search', 'Поиск по имени, IP или MAC', ui.deviceSearch,
 		{ type: 'search', placeholder: 'Имя, IP, MAC' });
 	search.disabled = ui.busy || (!devices.size && !ui.deviceSearch);

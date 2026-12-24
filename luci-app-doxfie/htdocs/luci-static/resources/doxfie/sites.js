@@ -196,7 +196,7 @@ function listCard(data, ui, list) {
 		if (entries.isConnected && view.open)
 			view.scroll = entries.scrollTop;
 	});
-	const addButton = actionButton('Добавить', () => add(), disabled);
+	const addButton = actionButton('Добавить', () => add(), disabled, { icon: 'plus' });
 	addButton.addEventListener('mousedown', event => {
 		if (event.button === 0 && document.activeElement === input)
 			event.preventDefault();
@@ -273,7 +273,7 @@ function listCard(data, ui, list) {
 		ui.updateSitesBar();
 		ui.draw();
 		resize?.(ui.panel.querySelector('.dx-list-editor'));
-	}, disabled, { variant: list.id ? 'danger' : 'secondary', className: 'dx-list-delete' });
+	}, disabled, { variant: list.id ? 'danger' : 'secondary', className: 'dx-list-delete', icon: list.id && 'trash-2' });
 	const tools = E('div', { class: 'dx-row dx-list-tools dx-list-actions' }, [remove]);
 	const content = E('div', { class: 'dx-list-content' }, [
 		searchRow,
@@ -455,7 +455,7 @@ function geoRows(data, ui, view, categoryTag, disabled) {
 		syncNewOption(fields[1], ui);
 		return E('div', { class: 'dx-row dx-list-tools' }, [...fields, actionButton('Добавить', () => {
 			ui.addEntryToList(fields[1].value, value);
-		}, disabled)]);
+		}, disabled, { icon: 'plus' })]);
 	};
 	if (result?.category) {
 		const count = E('span', { role: 'status' });
@@ -578,7 +578,7 @@ function listsSection(data, ui) {
 	const lists = data.management.lists;
 	const create = newLists(ui);
 	const add = actionButton('Добавить', () => ui.addEntryToList('new', null),
-		ui.busy || !L.hasViewPermission() || !!unnamedList(ui), { className: 'dx-list-new' });
+		ui.busy || !L.hasViewPermission() || !!unnamedList(ui), { className: 'dx-list-new', icon: 'plus' });
 	const hint = checkDescription('Выбери сервер для группы доменов', 'Объедини домены в список и выбери для них общий сервер');
 	const block = section('Мои списки', [
 		listIntro(hint, add, lists.length || create.length),

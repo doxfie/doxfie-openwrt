@@ -5,7 +5,7 @@
 'require doxfie.api as dxApi';
 'require doxfie.routing as dxRouting';
 
-const { copyButton, actionButton, segments, section, statusTransition, confirmDialog, copyText } = dxComponents;
+const { copyButton, actionButton, segments, section, statusTransition, confirmDialog, copyText, settingRow } = dxComponents;
 const { manage, overview } = dxApi;
 const { needsProtectionCheck } = dxRouting;
 
@@ -72,16 +72,10 @@ function supportCard(support, ui, previousStatus) {
 			]),
 			supportModes(support, ui, readOnly)
 		]),
-		E('div', { class: 'dx-row dx-support-key-row' }, [
-			E('span', { class: 'dx-label' }, 'Код роутера'),
-			...(support.code ? supportCopy(support.code, ui, readOnly) : [
-				E('span', { class: 'dx-value', 'aria-label': 'Ключ недоступен' }, '—')
-			])
-		]),
-		...(support.code ? [
-			E('p', { class: 'dx-note' },
-				'Нажми на код и отправь скопированный ключ в поддержку')
-		] : []),
+		settingRow('Код роутера', support.code ? 'Нажми на код и отправь скопированный ключ в поддержку' : [],
+			support.code ? supportCopy(support.code, ui, readOnly) :
+				E('span', { class: 'dx-value', 'aria-label': 'Ключ недоступен' }, '—'),
+			{ className: 'dx-support-key-row' }),
 		...ui.errors('support')
 	]);
 	card.dataset.dxSupportCard = '';
