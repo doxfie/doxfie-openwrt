@@ -116,7 +116,7 @@
 .dx-tab-sites { --icon: url('sites.svg'); }
 .dx-tab-devices { --icon: url('devices.svg'); }
 .dx-tab-service { --icon: url('service.svg'); }
-.dx .dx-tab[aria-current='page'] { color: var(--text); background: var(--seg-on); font-weight: var(--weight-semibold); }
+.dx .dx-tab[aria-current='page'] { color: var(--text); background: var(--seg-on); }
 .dx-tab-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; }
 
 .dx .dx-switch, .dx .dx-list-toggle { transition: none; }

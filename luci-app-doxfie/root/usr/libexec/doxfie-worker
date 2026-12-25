@@ -65,20 +65,28 @@ function protection(ctx, catalog) {
 			contents += sprintf('set doxfie_dynamic_%d { type ipv%d_addr; flags timeout; timeout 1h; }\n',
 				family, family);
 		}
+		const fakedns = ['ip daddr 198.18.0.0/16', 'ip6 daddr 2001:2::/48'];
 		for (let hook in ['forward', 'output']) {
 			const chain = hook == 'forward' ? 'doxfie_leak' : 'doxfie_leak_output';
-			const interface = hook == 'forward' ? 'iifname "' + device + '" ' : 'oifname != "lo" ';
+			// Unmarked packets and direct Xray connections (255) are refused at once. PassWall2 redirects
+			// packets with its own mark to lo later, so the last chain checks where they really go.
+			const interface = hook == 'forward' ? 'iifname "' + device + '" ' : 'oifname != "lo" meta mark { 0, 255 } ';
 			contents += 'chain ' + chain + ' { type filter hook ' + hook + ' priority filter - 10; policy accept;\n';
 			for (let set in ['static_4', 'static_6', 'dynamic_4', 'dynamic_6']) {
 				contents += interface + (substr(set, -1) == '4' ? 'ip' : 'ip6') +
 					' daddr @doxfie_' + set + ' counter reject with icmpx admin-prohibited\n';
 			}
-			// FakeDNS addresses only work inside PassWall2. A mark means it has taken the packet.
-			for (let range in ['ip daddr 198.18.0.0/16', 'ip6 daddr 2001:2::/48'])
-				contents += interface + (hook == 'output' ? 'meta mark 0 ' : '') + range +
-					' counter reject with icmpx admin-prohibited\n';
+			// FakeDNS addresses only work inside PassWall2.
+			for (let range in fakedns)
+				contents += interface + range + ' counter reject with icmpx admin-prohibited\n';
 			contents += '}\n';
 		}
+		// Whatever the mark, the router's own packets must not leave it. Reject is not available here.
+		contents += 'chain doxfie_leak_exit { type filter hook postrouting priority filter - 10; policy accept;\n';
+		for (let target in ['ip daddr @doxfie_static_4', 'ip6 daddr @doxfie_static_6',
+			'ip daddr @doxfie_dynamic_4', 'ip6 daddr @doxfie_dynamic_6', ...fakedns])
+			contents += 'oifname != "lo" fib saddr type local ' + target + ' counter drop\n';
+		contents += '}\n';
 	}
 
 	const previous = readfile(nftfile);
@@ -199,7 +207,8 @@ function restart() {
 	if (length(ctx.changes(conf) ?? {}) || !strict_routes(ctx, active, null) ||
 		!settings.sync_rule_fakedns(ctx, active?.['.name']) || (length(ctx.changes(conf) ?? {}) && !ctx.commit(conf)))
 		return false;
-	return system('/etc/init.d/passwall2 restart >/dev/null 2>&1') == 0;
+	// PassWall2 keeps this umask, and its dnsmasq must read dhcp-hosts without root.
+	return system('umask 022; /etc/init.d/passwall2 restart >/dev/null 2>&1') == 0;
 }
 
 function lifecycle_subscription(ctx, id) {
@@ -779,12 +788,14 @@ function perform(action, data) {
 		const protected_routes = active ? strict_ids(ctx, active) : [];
 		const chains = run('nft -t list chain inet fw4 doxfie_leak 2>/dev/null');
 		const output = run('nft -t list chain inet fw4 doxfie_leak_output 2>/dev/null');
+		const exit_chain = run('nft -t list chain inet fw4 doxfie_leak_exit 2>/dev/null');
 		const expected_fake = settings.fakedns_options(ctx, active);
 		return { state: 'done', protection: {
 			routes: length(protected_routes) > 0 && !length(filter(protected_routes, id =>
 				active[id] != '_blackhole' && active[id] != strict_target(ctx, active, null, id))),
 			fake: !length(filter(keys(expected_fake), key => (active?.[key] ?? null) != expected_fake[key])),
-			firewall: index(chains, '198.18.0.0/16') >= 0 && index(output, '198.18.0.0/16') >= 0,
+			firewall: index(chains, '198.18.0.0/16') >= 0 && index(output, '198.18.0.0/16') >= 0 &&
+				index(exit_chain, '198.18.0.0/16') >= 0,
 			dns: type(ctx.get('dhcp', 'doxfie_leak', 'domain')) == 'array'
 		} };
 	}

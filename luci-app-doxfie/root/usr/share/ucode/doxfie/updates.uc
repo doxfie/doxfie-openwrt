@@ -27,7 +27,7 @@ function router_clock(ctx, offer_selection) {
 }
 
 function apply_clock() {
-	return system('/etc/init.d/system reload >/dev/null 2>&1 && ' +
+	return system('umask 022; /etc/init.d/system reload >/dev/null 2>&1 && ' +
 		'if pidof crond >/dev/null; then /etc/init.d/cron restart >/dev/null 2>&1; fi') == 0;
 }
 

@@ -16,7 +16,7 @@ ensure_zapret_exclusions() {
       changed=1
     fi
   done
-  [ "$changed" = 0 ] || /etc/init.d/zapret restart || return 1
+  [ "$changed" = 0 ] || (umask 022; /etc/init.d/zapret restart) || return 1
   for domain in "$@"; do
     grep -qxF "$domain" "$file" || return 1
   done

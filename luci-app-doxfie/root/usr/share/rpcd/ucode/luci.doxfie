@@ -255,7 +255,8 @@ function apply_routes(request) {
 	if (!restart)
 		return { state: 'saved_no_restart' };
 
-	const command = "(if /etc/init.d/passwall2 restart; then printf applied; else printf restart_failed; fi > " +
+	// rpcd runs with umask 077, which PassWall2 must not inherit.
+	const command = "(if (umask 022; /etc/init.d/passwall2 restart); then printf applied; else printf restart_failed; fi > " +
 		apply_file + ".next && mv -f " + apply_file + ".next " + apply_file + ") </dev/null >/dev/null 2>&1 &";
 	if (system(command) != 0) {
 		writefile(apply_file, 'restart_failed');

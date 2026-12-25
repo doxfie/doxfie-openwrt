@@ -202,6 +202,8 @@ end
 -- PassWall2 reports success even if moving a downloaded file to flash failed.
 local call, move_failed = api.sys.call, false
 api.sys.call = function(command, ...)
+    -- PassWall2 keeps the umask of its restart, and its dnsmasq must read dhcp-hosts.
+    command = command:gsub("^/etc/init%.d/passwall2 restart", "umask 022; %0")
     local status = call(command, ...)
     if status ~= 0 and command:find("mv -f /tmp/geo", 1, true) then
         move_failed = true

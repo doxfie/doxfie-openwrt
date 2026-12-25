@@ -157,7 +157,7 @@ component_settle() {
 component_restart() {
   component_settle
   if [ -f "$component_prev/running" ]; then
-    /etc/init.d/passwall2 restart >/dev/null 2>&1
+    (umask 022; /etc/init.d/passwall2 restart) >/dev/null 2>&1
   else
     /etc/init.d/passwall2 stop >/dev/null 2>&1
   fi

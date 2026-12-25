@@ -95,10 +95,10 @@ if [ -f /etc/doxfie-components/geo ]; then
 	if [ "$now" -ge "$next" ] && /usr/libexec/doxfie-components geo-fits; then geo=yes; fi
 fi
 
-# Rules written by an older version do not cover FakeDNS. Refresh them, retrying once an hour.
+# Rules written by an older version lack the final check. Refresh them, retrying once an hour.
 protection=/tmp/doxfie-protection
 protect=no
-if [ -f /etc/nftables.d/30-doxfie-leak.nft ] && ! grep -qF 198.18.0.0/16 /etc/nftables.d/30-doxfie-leak.nft; then
+if [ -f /etc/nftables.d/30-doxfie-leak.nft ] && ! grep -qF doxfie_leak_exit /etc/nftables.d/30-doxfie-leak.nft; then
 	next=0
 	if [ ! -L "$protection" ] && [ -f "$protection" ]; then read -r next <"$protection" || next=0; fi
 	case "$next" in ''|*[!0-9]*) next=0 ;; esac
