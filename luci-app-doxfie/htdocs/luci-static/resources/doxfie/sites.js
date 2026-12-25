@@ -11,7 +11,7 @@ const {
 	confirmDialog, confirmRestart
 } = dxComponents;
 const { routeLabel, modeLabel, sitesAndServicesLabel, siteChoices, defaultTarget } = dxRouting;
-const { presetIntro, presetRows, proxyOverrideWarning } = dxPresets;
+const { presetIntro, presetRows, proxyOverrideWarning, addressOverrideWarning } = dxPresets;
 
 function sites(data, ui) {
 	const shunt = data.shunt;
@@ -114,6 +114,12 @@ function listCard(data, ui, list) {
 		choices.push([current.target, 'Сервер недоступен']);
 	const count = E('span', { class: 'dx-help dx-list-count' });
 	const card = E('div', { class: 'dx-list-card', id: 'dx-list-' + key });
+	const addressNote = E('div', { class: 'dx-list-address-note' });
+	const syncAddressNote = () => {
+		const note = addressOverrideWarning(data, current.entries, ui);
+		if (!!note.length !== addressNote.hasChildNodes())
+			dom.content(addressNote, note);
+	};
 	const edit = change => {
 		const next = ui.listDrafts.get(key) ?? {
 			...current, entries: [...current.entries], revision: data.management.lists_revision
@@ -125,6 +131,7 @@ function listCard(data, ui, list) {
 		else
 			ui.listDrafts.set(key, next);
 		current = ui.listDrafts.get(key) ?? list;
+		syncAddressNote();
 		ui.updateSitesBar();
 	};
 	const input = editInput('dx-list-input-' + key, 'Записи списка', view.input, {
@@ -336,7 +343,8 @@ function listCard(data, ui, list) {
 	};
 	card.append(E('div', { class: 'dx-row dx-list-head' }, [
 		caption, target, toggle
-	]), ...proxyOverrideWarning(data, current.target, ui), body, ...ui.errors(action));
+	]), ...proxyOverrideWarning(data, current.target, ui), addressNote, body, ...ui.errors(action));
+	syncAddressNote();
 	syncOpen();
 	return card;
 }

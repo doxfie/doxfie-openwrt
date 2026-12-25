@@ -12,6 +12,12 @@ remove_legacy_jobs() {
 	cmp -s "$tab" /etc/crontabs/root || crontab "$tab"
 }
 
+# PassWall2 removes this directory on stop, so a missing mark means new rules.
+sync_lists() {
+	[ -f /tmp/etc/passwall2/PSW2_RULE.nft ] && [ ! -f /tmp/etc/passwall2/doxfie-lists ] || return 0
+	/usr/libexec/doxfie-lists >/dev/null 2>&1
+}
+
 case "${1:-}" in
 	--install)
 		remove_legacy_jobs && "$service" enable || exit 1
@@ -67,11 +73,19 @@ case "${1:-}" in
 		# Check now, then at the start of each minute. A missing init script
 		# also stops the old process after downgrading to a cron-based build.
 		while [ -x "$service" ]; do
+			sync_lists
 			"$0" --tick >/dev/null 2>&1 || logger -t doxfie -p daemon.err 'Не удалось проверить расписание обновлений'
-			sleep "$((60 - $(date +%s) % 60))" &
-			delay=$!
-			wait "$delay"
-			delay=
+			left=$((60 - $(date +%s) % 60))
+			while [ "$left" -gt 0 ]; do
+				step=5
+				[ "$left" -ge "$step" ] || step=$left
+				sleep "$step" &
+				delay=$!
+				wait "$delay"
+				delay=
+				left=$((left - step))
+				sync_lists
+			done
 		done
 		exit 0
 		;;

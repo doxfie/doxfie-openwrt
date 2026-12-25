@@ -1,0 +1,36 @@
+#!/bin/sh
+# PassWall2 marks traffic to addresses from the rules for the VPN, but then its
+# set of direct addresses returns the packet before TPROXY and the connection
+# hangs. Let marked packets pass that check. PassWall2 rebuilds its rules on
+# every start, so doxfie-cron runs this again after each of them.
+umask 077
+
+work=/tmp/etc/passwall2
+[ -f "$work/PSW2_RULE.nft" ] || exit 0
+
+for chain in PSW2_MANGLE PSW2_MANGLE_V6; do
+	nft -a list chain inet passwall2 "$chain" 2>/dev/null | awk -v chain="$chain" '
+		match($0, /meta mark 0x[0-9a-f]+ tproxy /) {
+			value = substr($0, RSTART + 10, RLENGTH - 18)
+			if (mark != "" && mark != value)
+				mixed = 1
+			mark = value
+		}
+		/ daddr @psw2_[A-Za-z0-9_]+_white6? counter .* return / && match($0, / # handle [0-9]+$/) {
+			handle = substr($0, RSTART + 10)
+			rule = substr($0, 1, RSTART - 1)
+			sub(/^[ \t]+/, "", rule)
+			rules[++count] = handle " " rule
+		}
+		END {
+			if (mark == "" || mixed)
+				exit
+			for (i = 1; i <= count; i++) {
+				sub(/ counter /, " meta mark != " mark " counter ", rules[i])
+				print "replace rule inet passwall2 " chain " handle " rules[i]
+			}
+		}
+	'
+done | nft -f - || exit 1
+
+[ ! -d "$work" ] || : >"$work/doxfie-lists"

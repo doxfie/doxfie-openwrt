@@ -71,14 +71,22 @@ function presetLock(ui, preset, name, disabled) {
 	{ id: 'dx-p-lock-' + id, title: label, 'aria-label': label });
 }
 
-function proxyOverrideWarning(data, target, ui) {
-	if (data.xray?.override_destination !== false || !data.proxies?.some(proxy => proxy.id === target))
-		return [];
+function overrideNote(text, ui) {
 	const link = E('a', { href: '#servers' }, 'Настройки подключения');
 	link.addEventListener('click', () => { ui.focusProxyOverride = true; });
 	return [E('p', { class: 'dx-row dx-proxy-override-warning' }, [
-		'Если приложение не работает через прокси, включи «Использовать домен вместо IP-адреса». ', link
+		text + ' ', link
 	])];
+}
+
+function proxyOverrideWarning(data, target, ui) {
+	return data.xray?.override_destination === false && data.proxies?.some(proxy => proxy.id === target)
+		? overrideNote('Если приложение не работает через прокси, включи «Использовать домен вместо IP-адреса».', ui) : [];
+}
+
+function addressOverrideWarning(data, entries, ui) {
+	return data.xray?.override_destination && entries.some(entry => !/^(domain|full|geosite):/.test(entry))
+		? overrideNote('Записи с IP не действуют на большинство сайтов, пока включено «Использовать домен вместо IP-адреса».', ui) : [];
 }
 
 function presetIntro(wizard = false, shunt) {
@@ -245,4 +253,4 @@ function bindPresets(ui) {
 	};
 }
 
-return baseclass.extend({ presetIntro, presetRows, proxyOverrideWarning, draftRevision, bindPresets });
+return baseclass.extend({ presetIntro, presetRows, proxyOverrideWarning, addressOverrideWarning, draftRevision, bindPresets });
