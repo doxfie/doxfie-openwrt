@@ -119,7 +119,8 @@ return view.extend({
 		const panel = E('div', { class: 'dx-panel' }, [tabsContent]);
 		const offerUpdate = () => {
 			if (panel.isConnected && data?.configured && !navigation.hidden &&
-				activeTab !== 'service' && !ui.busy && !ui.proxyEdit && !ui.subscriptionEditing && L.hasViewPermission())
+				activeTab !== 'service' && !ui.busy && !ui.proxyEdit && !ui.subscriptionEditing &&
+				!unsavedChanges() && L.hasViewPermission())
 				offerPanelUpdate(ui);
 		};
 		const links = tabs.map(tab => E('a', { href: '#' + tab.id, class: 'dx-tab dx-tab-' + tab.icon },
@@ -132,7 +133,9 @@ return view.extend({
 			panel, busy: false,
 			get data() { return data; },
 			get activeTab() { return activeTab; },
-			draw: () => draw()
+			draw: () => draw(),
+			// Use it when an error or a result may appear or disappear.
+			redraw: (change = draw) => dxComponents.redrawResults(panel, change)
 		};
 		const retry = actionButton('Повторить');
 		ui.pending = key => pendingAction === key;
@@ -163,7 +166,7 @@ return view.extend({
 				E('span', { role: 'alert' }, errors.get(key)),
 				actionButton('Закрыть', () => {
 					ui.setError(key);
-					draw();
+					ui.redraw();
 					focusAction(key);
 				})
 			]));
@@ -183,6 +186,8 @@ return view.extend({
 				control.classList.toggle('dx-held', control.disabled && key !== pressedKey && !idleDisabled.has(key));
 		};
 		const hasDrafts = () => !!ui.configDraft || ui.listDrafts.size > 0 || ui.pendingEntries().length > 0;
+		const editorChanged = () => ui.proxyEdit?.dirty || (ui.subscriptionEditing && ui.subscriptionChanged());
+		const unsavedChanges = () => hasDrafts() || ui.deviceDrafts.size > 0 || !!ui.updateDraft || editorChanged();
 		const recovery = E('div', { class: 'dx-card dx-action-error dx-recovery', hidden: '' });
 		// Suspend the original operation until a read succeeds. Never replay a write.
 		const waitForOverview = message => new Promise(resolve => {
@@ -414,7 +419,7 @@ return view.extend({
 			ui.busy = true;
 			pendingAction = 'devices_read';
 			ui.setError(pendingAction);
-			draw();
+			ui.redraw();
 			const snapshot = await fetchOverview();
 			if (snapshot?.management?.devices)
 				data = snapshot;
@@ -422,15 +427,9 @@ return view.extend({
 				ui.setError(pendingAction, 'Не удалось обновить список устройств. Попробуй еще раз');
 			ui.busy = false;
 			pendingAction = null;
-			draw();
+			ui.redraw();
 		};
-		const drawCheck = () => dxComponents.redrawCard(
-			() => panel.querySelector('[data-dx-action="panel_check"]')?.closest('.dx-card'), draw, previous => {
-				const results = card => [...card.querySelectorAll(':scope > .dx-update, :scope > .dx-action-error')];
-				const shown = new Set(results(previous).map(element => element.textContent));
-				return next => results(next).filter(element => !shown.has(element.textContent));
-			});
-		ui.run = async (action, payload, success, { refresh = true, key = action, start, settle, redraw: redrawResult = draw } = {}) => {
+		ui.run = async (action, payload, success, { refresh = true, key = action, start, settle } = {}) => {
 			if (ui.busy)
 				return null;
 			const originId = document.activeElement?.id;
@@ -445,8 +444,7 @@ return view.extend({
 				ui.services = null;
 				ui.serviceCheckState = null;
 			}
-			const redraw = action === 'panel_check' ? drawCheck : redrawResult;
-			redraw();
+			ui.redraw();
 			const progress = action === 'dns_change' ? reply => {
 				if (reply.phase)
 					ui.dnsProgress?.(reply.phase);
@@ -484,7 +482,7 @@ return view.extend({
 				}
 				if (!matches(updated))
 					reply = ui.vpnTarget && updated && !updated.running ? { state: 'vpn_not_running' } :
-						{ state: 'unknown', message: 'Не удалось подтвердить состояние VPN.' };
+						{ state: 'unknown', message: 'Не удалось подтвердить состояние VPN' };
 			}
 			if (refresh && !updated && ['done', 'restart_failed'].includes(reply.state) &&
 				!['checks', 'panel_check', 'panel_update', 'panel_rollback', 'zapret_install', 'components_update'].includes(action)) {
@@ -533,11 +531,11 @@ return view.extend({
 			} else if (!['list_overlap', 'list_restart_confirmation', 'proxy_override_choice', 'vpn_not_running'].includes(reply.state)) {
 				const addingSubscription = action === 'subscription_preview' || action === 'subscription_save';
 				const message = reply.state === 'subscription_failed' && addingSubscription ?
-					'Не удалось добавить подписку. Попробуйте ещё раз. Если ошибка повторится, обратитесь в поддержку DoxfieVPN.' :
+					'Не удалось добавить подписку. Попробуй еще раз. Если ошибка повторится, обратись в поддержку DoxfieVPN' :
 					operationMessages[reply.state] || operationMessages.unknown;
 				ui.setError(key, reply.message || message);
 			}
-			redraw();
+			ui.redraw();
 			if (originTab === activeTab && document.activeElement === document.body && !document.querySelector('.dx-modal')) {
 				if (originId)
 					document.getElementById(originId)?.focus({ preventScroll: true });
@@ -559,9 +557,8 @@ return view.extend({
 		const storeWizard = bindWizard(ui);
 		bindSupport(ui);
 
-		const editorChanged = () => ui.proxyEdit?.dirty || (ui.subscriptionEditing && ui.subscriptionChanged());
 		window.addEventListener('beforeunload', event => {
-			if (panel.isConnected && !data?.management?.setup && (hasDrafts() || ui.deviceDrafts.size || ui.updateDraft || editorChanged())) {
+			if (panel.isConnected && !data?.management?.setup && unsavedChanges()) {
 				event.preventDefault();
 				event.returnValue = true;
 			}

@@ -96,30 +96,33 @@ esac
 
 [ -x /usr/bin/ucode ] || exit 0
 
-# An update of Xray may leave only the geo categories in use. Get the complete
-# databases as soon as they fit, retrying once an hour.
+# Retry times use uptime so that clock corrections cannot suppress them.
 read -r now rest </proc/uptime
 now=${now%%.*}
-full=/tmp/doxfie-geo-full
+retry_due() {
+	next=0
+	# read fails on a line without a newline but still sets the value.
+	if [ ! -L "$1" ] && [ -f "$1" ]; then read -r next <"$1" || :; fi
+	case "$next" in ''|*[!0-9]*) next=0 ;; esac
+	[ "$now" -ge "$next" ]
+}
+
+# One interrupted update must not stop the VPN and hold back other jobs every minute.
+components=no
+if retry_due /tmp/doxfie-components-retry; then components=yes; fi
+
+# An update of Xray may leave only the geo categories in use. Get the complete
+# databases as soon as they fit, retrying once an hour.
 geo=no
-if [ -f /etc/doxfie-components/geo ]; then
-	next=0
-	if [ ! -L "$full" ] && [ -f "$full" ]; then read -r next <"$full" || next=0; fi
-	case "$next" in ''|*[!0-9]*) next=0 ;; esac
-	if [ "$now" -ge "$next" ] && /usr/libexec/doxfie-components geo-fits; then geo=yes; fi
-fi
+if [ -f /etc/doxfie-components/geo ] && retry_due /tmp/doxfie-geo-full &&
+	/usr/libexec/doxfie-components geo-fits; then geo=yes; fi
 
-# Rules written by an older version lack the final check. Refresh them, retrying once an hour.
-protection=/tmp/doxfie-protection
+# The Kill switch rules can be missing or older than the panel. Check them once after a boot or
+# an update, and once an hour after a failure. Unchanged rules do not touch the firewall.
 protect=no
-if [ -f /etc/nftables.d/30-doxfie-leak.nft ] && ! grep -qF doxfie_leak_exit /etc/nftables.d/30-doxfie-leak.nft; then
-	next=0
-	if [ ! -L "$protection" ] && [ -f "$protection" ]; then read -r next <"$protection" || next=0; fi
-	case "$next" in ''|*[!0-9]*) next=0 ;; esac
-	if [ "$now" -ge "$next" ]; then protect=yes; fi
-fi
+if retry_due /tmp/doxfie-protection; then protect=yes; fi
 
-DOXFIE_PROTECT=$protect DOXFIE_FULL_GEO=$geo /usr/bin/ucode -e '
+DOXFIE_COMPONENTS=$components DOXFIE_PROTECT=$protect DOXFIE_FULL_GEO=$geo /usr/bin/ucode -e '
 	import * as app from "doxfie.settings";
 	import * as updates from "doxfie.updates";
 	import { cursor } from "uci";
@@ -127,20 +130,19 @@ DOXFIE_PROTECT=$protect DOXFIE_FULL_GEO=$geo /usr/bin/ucode -e '
 	const now = localtime(time());
 	if (now.year < 2025 || app.state().state == "running" || length(ctx.changes("passwall2") ?? {}))
 		exit(0);
-	if (app.components(null).state == "pending") {
-		app.launch("components_update", {});
+	// Set the mark first: the job may change it.
+	const launch = (action, mark) => {
+		system("umask 077; echo '$((now + 3600))' >" + mark);
+		if (app.launch(action, {}).state != "running")
+			system("rm -f " + mark);
 		exit(0);
-	}
-	if (getenv("DOXFIE_PROTECT") == "yes") {
-		if (app.launch("protection_sync", {}).state == "running")
-			system("umask 077; echo '$((now + 3600))' >/tmp/doxfie-protection");
-		exit(0);
-	}
-	if (getenv("DOXFIE_FULL_GEO") == "yes") {
-		if (app.launch("geo", {}).state == "running")
-			system("umask 077; echo '$((now + 3600))' >/tmp/doxfie-geo-full");
-		exit(0);
-	}
+	};
+	if (getenv("DOXFIE_PROTECT") == "yes")
+		launch("protection_sync", "/tmp/doxfie-protection");
+	if (getenv("DOXFIE_COMPONENTS") == "yes" && app.components(null).state == "pending")
+		launch("components_update", "/tmp/doxfie-components-retry");
+	if (getenv("DOXFIE_FULL_GEO") == "yes")
+		launch("geo", "/tmp/doxfie-geo-full");
 	const subscription = app.subscription_info(ctx);
 	const setup = index(["pending", "checking"], app.active_profile(ctx)?.doxfie_setup) >= 0;
 	if (((!setup && updates.split(ctx, subscription)) || length(updates.due(ctx, subscription, now))) &&
@@ -149,19 +151,12 @@ DOXFIE_PROTECT=$protect DOXFIE_FULL_GEO=$geo /usr/bin/ucode -e '
 '
 status=$?
 
-# Dispatch scheduled work first. Use uptime so clock corrections cannot
-# suppress retries. Exit 2 means the core is still starting or a lock is busy.
+# Dispatch scheduled work first. Exit 2 means that the core is still starting or a lock is busy.
 # Cleanup shares the PassWall2 update lock, so a running job goes first.
 retry=/tmp/doxfie-geo-retry
-if pgrep -f /usr/libexec/doxfie-worker >/dev/null; then
-	exit "$status"
-elif [ -f /tmp/bak_v2ray/geoip.dat ] || [ -f /tmp/bak_v2ray/geosite.dat ]; then
-	read -r now rest </proc/uptime
-	now=${now%%.*}
-	next=0
-	if [ ! -L "$retry" ] && [ -f "$retry" ]; then read -r next <"$retry" || next=0; fi
-	case "$next" in ''|*[!0-9]*) next=0 ;; esac
-	if [ "$now" -ge "$next" ]; then
+if pgrep -f /usr/libexec/doxfie-worker >/dev/null; then exit "$status"; fi
+if [ -f /tmp/bak_v2ray/geoip.dat ] || [ -f /tmp/bak_v2ray/geosite.dat ]; then
+	if retry_due "$retry"; then
 		/usr/bin/timeout -k 2 45 /usr/bin/lua /usr/libexec/doxfie-geo-update --cleanup
 		case $? in
 			0) rm -f "$retry"; exit "$status" ;;

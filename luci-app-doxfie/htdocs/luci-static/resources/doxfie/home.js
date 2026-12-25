@@ -63,7 +63,7 @@ function home(data, ui) {
 					pending && !restarting, () => ui.toggleVpn(!running))] : [])
 			]),
 			...(failed && !pending && data.management && L.hasViewPermission() ? [
-				E('div', { class: 'dx-row dx-help' }, 'Нажми кнопку питания, чтобы попробовать снова')
+				E('div', { class: 'dx-row dx-help', 'data-dx-result': '' }, 'Нажми кнопку питания, чтобы попробовать снова')
 			] : []),
 			...ui.errors('vpn')
 		]),

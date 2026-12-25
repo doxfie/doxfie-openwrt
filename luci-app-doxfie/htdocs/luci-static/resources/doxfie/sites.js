@@ -163,7 +163,7 @@ function listCard(data, ui, list) {
 		const unique = new Set([...current.entries, ...parsed]);
 		if (!parsed.length || parsed.includes(null) || unique.size > listLimit) {
 			input.setCustomValidity(unique.size > listLimit ? 'В списке может быть до 500 записей' :
-				'Проверь домен, IP-адрес или код категории');
+				'Проверь запись. Подойдут example.com, 192.0.2.0/24, geosite:youtube или geoip:telegram');
 			input.focus();
 			input.reportValidity();
 			return false;
@@ -394,7 +394,7 @@ function geoCheck(data, ui) {
 			return;
 		const entry = listEntry(value);
 		if (!entry || entry.startsWith('full:') || entry.includes('/')) {
-			input.setCustomValidity('Введи домен, IP-адрес или код категории.');
+			input.setCustomValidity('Введи домен, IP-адрес или код категории');
 			input.reportValidity();
 			return;
 		}
@@ -730,7 +730,7 @@ function bindLists(ui) {
 		const duplicate = value && draft.entries.includes(value);
 		if (value && !duplicate) {
 			if (draft.entries.length >= listLimit) {
-				ui.setError('list:' + key, 'В списке уже 500 записей.');
+				ui.setError('list:' + key, 'В списке уже 500 записей');
 			} else {
 				draft.entries.push(value);
 			}

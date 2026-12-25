@@ -68,9 +68,10 @@ if [ "$action" = previous ]; then
   exit
 fi
 if [ "$action" = install ] || [ "$action" = rollback ]; then
-  lock=/tmp/doxfie-install.lock
-  mkdir "$lock" 2>/dev/null || fail 'Установка уже выполняется'
-  trap 'rmdir "$lock"' EXIT
+  . /usr/libexec/doxfie-components
+  install_lock || fail 'Установка уже выполняется'
+  trap install_unlock EXIT
+  trap 'exit 1' HUP INT TERM
 fi
 if [ "$action" = rollback ]; then
   old=$(installed)
@@ -90,7 +91,11 @@ fi
 now=$(date +%s)
 if [ "$action" = cached ] && [ -f "$dir/checked" ] && [ $((now - $(cat "$dir/checked"))) -lt 21600 ]; then exit 0; fi
 echo "$now" > "$dir/checked"
-fetch 8 32768 "$dir/next" "$manifest" || fail 'Не удалось скачать манифест'
+fetch 8 32768 "$dir/next" "$manifest" || {
+  # Try again in ten minutes, not in six hours.
+  echo "$((now - 21000))" >"$dir/checked"
+  fail 'Не удалось скачать манифест'
+}
 v=$(get version)
 valid_version "$v" || fail 'Некорректная версия'
 url=$(get url)
@@ -110,14 +115,17 @@ if [ "$(apk version -t "$v" "$old")" != '>' ]; then
 fi
 mv -f "$dir/next" "$dir/available"
 [ "$action" = install ] || exit 0
-[ "$v" = "${2:-}" ] || fail 'Версия релиза изменилась, проверьте обновления'
+[ "$v" = "${2:-}" ] || fail 'Версия релиза изменилась, проверь обновления'
 verify_cached "$old" || fail 'Нет проверенной копии установленного APK для отката'
 path="$dir/luci-app-doxfie-$v.apk"
 mirror=https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/v$v/luci-app-doxfie-$v.apk
 fetch 12 2097152 "$path" "$mirror" || fetch 35 2097152 "$path" "$release" || fail 'Не удалось скачать APK'
 [ "$(sha256sum "$path" | cut -d' ' -f1)" = "$hash" ] || fail 'SHA256 APK не совпадает'
 (cd "$cache" && cp "$path" "$v.apk.tmp" && printf '%s  %s\n' "$hash" "$v.apk" > "$v.sha256.tmp" &&
-  mv -f "$v.apk.tmp" "$v.apk" && mv -f "$v.sha256.tmp" "$v.sha256") || fail 'Недостаточно места для копии APK'
+  mv -f "$v.apk.tmp" "$v.apk" && mv -f "$v.sha256.tmp" "$v.sha256") || {
+  rm -f "$cache/$v.apk.tmp" "$cache/$v.sha256.tmp"
+  fail 'Недостаточно места для копии APK'
+}
 if install_checked "$path" "$v"; then
   rm -f "$dir/available"
   for f in "$cache"/*.apk; do

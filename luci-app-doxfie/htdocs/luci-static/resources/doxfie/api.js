@@ -8,7 +8,7 @@ function declareRpc(method, params) {
 
 const overview = declareRpc('overview', ['support_only']);
 const pingNode = declareRpc('ping', ['id']);
-const applyRoutes = declareRpc('apply_routes', ['profile', 'changes', 'shared', 'expected_shared', 'preferences']);
+const applyRoutes = declareRpc('apply_routes', ['profile', 'expected_shared', 'preferences']);
 const manage = declareRpc('manage', ['action', 'data']);
 const operation = declareRpc('operation');
 const readLogs = declareRpc('logs', ['only_errors']);
@@ -36,21 +36,21 @@ const operationMessages = {
 	dns_unavailable: 'Выбранный DNS-сервер не ответил. Настройки не изменены',
 	dns_restored: 'Проверка не прошла. Прежний DNS возвращен',
 	dns_restored_offline: 'Прежние настройки возвращены, но DNS не отвечает',
-	dns_recovery_failed: 'Не удалось вернуть DNS. Проверьте настройки HTTPS DNS Proxy',
+	dns_recovery_failed: 'Не удалось вернуть DNS. Проверь настройки HTTPS DNS Proxy',
 	busy: 'На роутере уже выполняется операция',
 	failed: 'Операция не завершилась',
 	conflict: 'Настройки изменились. Обнови страницу перед повторной попыткой',
 	invalid: 'Проверь выбранные параметры',
-	geo_unavailable: 'Не удалось прочитать базы geo. Проверь геоданные и geoview в PassWall2.',
-	geo_invalid_code: 'Код не найден в установленной базе geo или не удалось прочитать категорию.',
-	list_restored: 'PassWall2 не запустился. Предыдущий список восстановлен.',
+	geo_unavailable: 'Не удалось прочитать базы geo. Проверь геоданные и geoview в PassWall2',
+	geo_invalid_code: 'Код не найден в установленной базе geo или не удалось прочитать категорию',
+	list_restored: 'PassWall2 не запустился. Предыдущий список восстановлен',
 	locked: 'Сервер закреплен замком. Сначала сними замок',
 	invalid_url: 'Нужна ссылка подписки https://sub.doxfie.top/…',
 	subscription_failed: 'Подписка не открылась или в ней нет серверов DoxfieVPN',
-	subscription_device_limit: 'Достигнут лимит устройств. Освободите одно место в подписке и попробуйте снова',
+	subscription_device_limit: 'Достигнут лимит устройств. Освободи одно место в подписке и попробуй снова',
 	preview_expired: 'Срок проверки ссылки истек. Проверь ее еще раз',
-	shared_conflict: 'Автовыбор используется другими настройками PassWall2. Проверь маршруты.',
-	choose_shared: 'Автовыбор недоступен. Проверь подписку или выбери конкретный сервер.',
+	shared_conflict: 'Автовыбор используется другими настройками PassWall2. Проверь маршруты',
+	choose_shared: 'Автовыбор недоступен. Проверь подписку или выбери конкретный сервер',
 	protection_failed: 'Защиту не удалось применить. Проверь firewall4 и dnsmasq-full',
 	restart_failed: 'Настройки сохранены. Проверь перезапуск PassWall2',
 	invalid_backup: 'Файл не похож на резервную копию PassWall2',

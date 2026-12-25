@@ -63,7 +63,7 @@ function setupScreen(data, ui) {
 	const checked = !off && !notReady && !!ui.services;
 	const status = checking ? 'Проверяем доступность сервисов с роутера…' :
 		off ? 'VPN выключен. Включи его, чтобы проверить сервисы' :
-		notReady ? 'VPN включён в настройках, но не запустился. Его можно перезапустить и повторить проверку' :
+		notReady ? 'VPN включен в настройках, но не запустился. Его можно перезапустить и повторить проверку' :
 		checked ? 'Проверка завершена. Ниже результаты для каждого сервиса' : 'Настройки применены. Запусти проверку доступности сервисов с роутера';
 	const summary = statusTransition(ui.wizardCheckSummary, status);
 	ui.wizardCheckSummary = status;
@@ -149,7 +149,7 @@ function bindWizard(ui) {
 			prefs.clock = { zone, expected: { zone: clock.zone, timezone: clock.timezone } };
 		const apply = current => {
 			const shared = current.shunt.shared;
-			return applyRoutes(config.profile, [], {}, shared.revision, { ...prefs, revision: shared.revision, wizard: true });
+			return applyRoutes(config.profile, shared.revision, { ...prefs, revision: shared.revision });
 		};
 		let reply = await apply(ui.data);
 		if (reply.state === 'busy' || reply.state === 'conflict') {
@@ -162,10 +162,10 @@ function bindWizard(ui) {
 				reply = await apply(updated);
 		}
 		const messages = {
-			busy: 'VPN ещё применяет настройки. Подожди несколько секунд и нажми снова.',
-			conflict: 'Настройки PassWall2 изменились или в LuCI есть несохранённые изменения. Проверь их и обнови страницу.',
-			invalid: 'Не удалось применить выбранные маршруты. Проверь, что серверы есть в подписке.',
-			shared_conflict: 'Автовыбор используется другими настройками PassWall2.'
+			busy: 'VPN еще применяет настройки. Подожди несколько секунд и нажми снова',
+			conflict: 'Настройки PassWall2 изменились или в LuCI есть несохраненные изменения. Проверь их и обнови страницу',
+			invalid: 'Не удалось применить выбранные маршруты. Проверь, что серверы есть в подписке',
+			shared_conflict: 'Автовыбор используется другими настройками PassWall2'
 		};
 		return { ...reply, message: reply.message ?? messages[reply.state] };
 	};

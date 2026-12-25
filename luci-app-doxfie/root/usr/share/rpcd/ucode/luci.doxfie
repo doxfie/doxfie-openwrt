@@ -1,13 +1,12 @@
 'use strict';
 
-import { access, readfile, writefile, glob, stat, unlink, popen } from 'fs';
+import { readfile, glob, unlink, popen } from 'fs';
 import { cursor } from 'uci';
 import * as settings from 'doxfie.settings';
+import * as store from 'doxfie.store';
 import * as updates from 'doxfie.updates';
 
 const config_name = 'passwall2';
-const apply_file = settings.route_apply_file;
-const shared_route = '@shared';
 
 function runtime_status() {
 	let passwall_running = false;
@@ -98,171 +97,35 @@ function shared_state(ctx, shunt, nodes) {
 	return { mode, target: target ?? '', revision, linked, auto_id, plan, stored_target };
 }
 
-const apply_state = settings.route_apply_state;
-
+// Only the setup wizard uses this. Later changes go through manage.
 function apply_routes(request) {
 	const profile = request.args.profile;
-	const changes = request.args.changes;
-	const shared_settings = request.args.shared ?? {};
-	const revision = request.args.expected_shared ?? '';
-	const update_shared = length(shared_settings) > 0;
-	const prefs = request.args.preferences ?? {};
-	const apply_prefs = length(prefs) > 0;
-	if (type(profile) != 'string' || !match(profile, /^[a-zA-Z0-9_]+$/) ||
-		type(changes) != 'array' || (!length(changes) && !update_shared && !apply_prefs) || length(changes) > 32 ||
-		type(shared_settings) != 'object' || type(prefs) != 'object' || type(revision) != 'string')
+	const revision = request.args.expected_shared;
+	const prefs = request.args.preferences;
+	if (type(profile) != 'string' || type(revision) != 'string' || type(prefs) != 'object' ||
+		(prefs.clock != null && type(prefs.clock) != 'object'))
 		return { state: 'invalid' };
-	if (apply_state() == 'running' || settings.state().state == 'running')
+	if (settings.state().state == 'running')
 		return { state: 'busy' };
 
 	const ctx = cursor();
-	if (length(ctx.changes(config_name) ?? {}))
-		return { state: 'conflict' };
 	const shunt = settings.active_profile(ctx);
-	if (shunt?.['.name'] != profile || shunt.protocol != '_shunt')
+	if (length(ctx.changes(config_name) ?? {}) || shunt?.['.name'] != profile || shunt.protocol != '_shunt' ||
+		shunt.type != 'Xray' || shunt.doxfie_setup != 'pending' || !settings.subscription_info(ctx).managed ||
+		prefs.profile != profile)
 		return { state: 'conflict' };
-
 	const targets = settings.route_nodes(ctx);
 	const shared = shared_state(ctx, shunt, targets.nodes);
-	if ((revision && revision != shared.revision) || ((update_shared || apply_prefs) && !revision))
+	if (revision != shared.revision || prefs.revision != revision)
 		return { state: 'conflict' };
-
-	const validated = {};
-	const linked = {};
-	for (let id in shared.linked)
-		linked[id] = true;
-	let links_changed = false;
-	let joining = false;
-	for (let change in changes) {
-		if (type(change?.rule) != 'string' || !match(change.rule, /^[a-zA-Z0-9_]+$/) ||
-			type(change?.target) != 'string' ||
-			(change.target != shared_route && !match(change.target, /^[a-zA-Z0-9_]+$/)) ||
-			type(change?.expected) != 'string' || validated[change.rule])
-			return { state: 'invalid' };
-
-		const rule = ctx.get_all(config_name, change.rule);
-		const was_linked = linked[change.rule];
-		const use_shared = change.target == shared_route;
-		const target_node = use_shared ? null : ctx.get_all(config_name, change.target);
-		if ((!revision && (was_linked || use_shared)) ||
-			(!use_shared && !settings.is_server(target_node) && !settings.is_personal_proxy(target_node)) ||
-			!rule || !simple_route(ctx, shunt, rule, was_linked) ||
-			shunt[change.rule] != change.expected)
-			return { state: 'conflict' };
-		validated[change.rule] = change.target;
-		if (use_shared) {
-			linked[change.rule] = true;
-			joining = true;
-		} else {
-			delete linked[change.rule];
-		}
-		if (!!was_linked != use_shared)
-			links_changed = true;
+	if (prefs.clock != null) {
+		const clock = updates.check_clock(ctx, prefs.clock);
+		if (clock.state != 'valid')
+			return { state: clock.state, message: clock.message };
 	}
-
-	let shared_target;
-	let configure_auto = false;
-	let manual_node;
-	const mode = update_shared ? shared_settings.mode : shared.mode;
-	if (update_shared || joining) {
-		if (shunt.type != 'Xray')
-			return { state: 'conflict' };
-		const target = update_shared ? shared_settings.target : shared.target;
-		if (mode == 'auto') {
-			if (!shared.plan)
-				return { state: 'invalid' };
-			configure_auto = true;
-			shared_target = shared.auto_id;
-		} else {
-			manual_node = filter(targets.nodes, node => node['.name'] == target)[0];
-			if (mode != 'manual' || !manual_node)
-				return { state: 'invalid' };
-			shared_target = target;
-		}
-		for (let id in linked)
-			validated[id] = shared_target;
-	}
-	for (let id in validated) {
-		if (validated[id] == shunt[id])
-			delete validated[id];
-	}
-
-	const linked_ids = keys(linked);
-	let device_restart = false;
-	if (configure_auto && settings.auto_used_elsewhere(ctx, profile, shared.auto_id, linked, validated))
-		return { state: 'shared_conflict' };
-	const enabled = ctx.get(config_name, '@global[0]', 'enabled') == '1';
-	// Device routes are independent. Only reload devices using this exact balancer.
-	if (configure_auto)
-		ctx.foreach(config_name, 'acl_rule', acl => {
-			if (acl.enabled == '1' && acl.mode == '1' && acl.node == shared_target)
-				device_restart = true;
-		});
-	let restart = device_restart || length(validated) || (configure_auto && length(linked_ids));
-	if (enabled && restart && !apply_prefs && !access('/etc/init.d/passwall2'))
-		return { state: 'failed' };
-	for (let id in validated) {
-		if (!ctx.set(config_name, profile, id, validated[id]))
-			return { state: 'failed' };
-	}
-	if (configure_auto && !settings.prepare_auto(ctx, shunt, shared.plan))
-		return { state: 'failed' };
-	if (shared_target && (!ctx.set(config_name, profile, 'doxfie_shared_mode', mode) ||
-		!ctx.set(config_name, profile, 'doxfie_shared_target', shared_target)))
-		return { state: 'failed' };
-	if (manual_node && (!ctx.set(config_name, profile, 'doxfie_shared_name', manual_node.remarks) ||
-		!ctx.set(config_name, profile, 'doxfie_shared_group', settings.auto_group(manual_node))))
-		return { state: 'failed' };
-	if (apply_prefs) {
-		if (prefs.profile != profile || prefs.revision != revision || shunt.type != 'Xray')
-			return { state: 'conflict' };
-		const wizard = prefs.wizard === true;
-		if (wizard && (shunt.doxfie_setup != 'pending' || !settings.subscription_info(ctx).managed))
-			return { state: 'conflict' };
-		if (prefs.clock != null) {
-			if (!wizard || type(prefs.clock) != 'object')
-				return { state: 'invalid' };
-			const clock = updates.check_clock(ctx, prefs.clock);
-			if (clock.state != 'valid')
-				return { state: clock.state, message: clock.message };
-		}
-		const result = settings.configured_routes(ctx, shunt, { ...prefs, wizard }, [...targets.nodes, ...targets.proxies], {
-			...shared, stored_target: shared_target ?? shared.stored_target, next_links: linked
-		});
-		if (result.state != 'valid')
-			return result;
-		return settings.commit_apply(ctx, 'rules', prefs.clock);
-	}
-	if (links_changed && (length(linked_ids) ? !ctx.set(config_name, profile, 'doxfie_shared_rules', linked_ids) :
-		!ctx.delete(config_name, profile, 'doxfie_shared_rules')))
-		return { state: 'failed' };
-
-	const before_fakedns = sprintf('%J', ctx.get_all(config_name, profile));
-	if (!settings.sync_rule_fakedns(ctx, profile))
-		return { state: 'failed' };
-	restart = restart || before_fakedns != sprintf('%J', ctx.get_all(config_name, profile));
-	if (enabled && restart && !access('/etc/init.d/passwall2'))
-		return { state: 'failed' };
-	if (enabled && restart && !writefile(apply_file, 'running'))
-		return { state: 'failed' };
-	if (!ctx.commit(config_name)) {
-		if (enabled && restart)
-			writefile(apply_file, 'failed');
-		return { state: 'failed' };
-	}
-	if (!enabled)
-		return { state: 'saved' };
-	if (!restart)
-		return { state: 'saved_no_restart' };
-
-	// rpcd runs with umask 077, which PassWall2 must not inherit.
-	const command = "(if (umask 022; /etc/init.d/passwall2 restart); then printf applied; else printf restart_failed; fi > " +
-		apply_file + ".next && mv -f " + apply_file + ".next " + apply_file + ") </dev/null >/dev/null 2>&1 &";
-	if (system(command) != 0) {
-		writefile(apply_file, 'restart_failed');
-		return { state: 'restart_failed' };
-	}
-	return { state: 'running' };
+	const result = settings.configured_routes(ctx, shunt, { ...prefs, wizard: true },
+		[...targets.nodes, ...targets.proxies], shared);
+	return result.state == 'valid' ? store.explain(settings.commit_apply(ctx, 'rules', prefs.clock)) : result;
 }
 
 function shunt_routes(ctx, shunt, nodes) {
@@ -346,8 +209,6 @@ function overview(request) {
 }
 
 function ping(request) {
-	if (apply_state() == 'running')
-		return { state: 'busy' };
 	const nodes = settings.route_nodes(cursor()).nodes;
 	const id = request.args.id;
 	const ids = map(nodes, node => node['.name']);
@@ -383,17 +244,14 @@ return {
 			}
 			if (action == 'subscription_link')
 				return { url: settings.subscription_link(cursor()) };
-			if (apply_state() == 'running')
-				return { state: 'busy' };
 			const ctx = cursor();
 			const active = settings.active_profile(ctx);
 			const targets = settings.route_nodes(ctx);
 			const shared = active?.protocol == '_shunt' ? shared_state(ctx, active, targets.nodes) : null;
-			return settings.action(action, data, ctx, active, [...targets.nodes, ...targets.proxies], shared);
+			return store.explain(settings.action(action, data, ctx, active, [...targets.nodes, ...targets.proxies], shared));
 		} },
 		overview: { args: { support_only: false }, call: overview },
 		ping: { args: { id: '' }, call: ping },
-		apply_state: { call: () => ({ state: apply_state() }) },
-		apply_routes: { args: { profile: '', changes: [], shared: {}, expected_shared: '', preferences: {} }, call: apply_routes }
+		apply_routes: { args: { profile: '', expected_shared: '', preferences: {} }, call: apply_routes }
 	}
 };

@@ -2,6 +2,7 @@
 
 import { popen, readfile, rename, stat, unlink, writefile } from 'fs';
 import timezones from 'luci.zoneinfo';
+import * as store from 'doxfie.store';
 
 const config = 'passwall2';
 const section = 'doxfie_updates';
@@ -9,6 +10,8 @@ const geo_rules = '@global_rules[0]';
 const status_file = '/etc/doxfie-updates-status.json';
 const default_time = '05:00';
 const merge_retry = '/tmp/doxfie-updates-merge';
+// A failed scheduled update is repeated once an hour, up to this many attempts a day.
+const attempts = 4;
 // Geo goes last: its restart runs in the background.
 const actions = ['subscription_refresh', 'presets_sync', 'geo'];
 const clock_pattern = /^(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$/;
@@ -35,13 +38,13 @@ function check_clock(ctx, data) {
 	const zone = data?.zone;
 	const expected = data?.expected;
 	if (type(zone) != 'string' || (zone != 'UTC' && index(keys(timezones), zone) < 0))
-		return { state: 'invalid', message: 'Выбери часовой пояс из списка.' };
+		return { state: 'invalid', message: 'Выбери часовой пояс из списка' };
 	const timezone = zone == 'UTC' ? 'GMT0' : timezones[zone];
 	const previous_zone = ctx.get('system', system_section, 'zonename');
 	const previous_tz = ctx.get('system', system_section, 'timezone');
 	if (length(ctx.changes('system') ?? {}) || (previous_zone ?? '') != expected?.zone ||
 		(previous_tz ?? '') != expected?.timezone)
-		return { state: 'conflict', message: 'Системные настройки роутера изменились или в LuCI есть несохранённые изменения. Проверь их и попробуй снова.' };
+		return { state: 'conflict', message: 'Системные настройки роутера изменились или в LuCI есть несохраненные изменения. Проверь их и попробуй снова' };
 	return { state: 'valid', timezone, previous_zone, previous_tz };
 }
 
@@ -56,7 +59,7 @@ function save_clock(ctx, data) {
 	if (previous_zone == zone && previous_tz == timezone)
 		return { state: 'done' };
 	if (!ctx.set('system', system_section, 'zonename', zone) ||
-		!ctx.set('system', system_section, 'timezone', timezone) || !ctx.commit('system')) {
+		!ctx.set('system', system_section, 'timezone', timezone) || !store.commit(ctx, 'system')) {
 		ctx.revert('system');
 		return { state: 'failed' };
 	}
@@ -67,9 +70,9 @@ function save_clock(ctx, data) {
 		ctx.set('system', system_section, 'zonename', previous_zone)) &&
 		(previous_tz == null ? ctx.delete('system', system_section, 'timezone') :
 			ctx.set('system', system_section, 'timezone', previous_tz)) &&
-		ctx.commit('system') && apply_clock();
-	return { state: 'failed', message: restored ? 'Не удалось применить часовой пояс. Прежние настройки восстановлены.' :
-		'Не удалось применить часовой пояс. Проверь системные настройки роутера.' };
+		store.commit(ctx, 'system') && apply_clock();
+	return { state: 'failed', message: restored ? 'Не удалось применить часовой пояс. Прежние настройки восстановлены' :
+		'Не удалось применить часовой пояс. Проверь системные настройки роутера' };
 }
 
 function history() {
@@ -121,8 +124,11 @@ function due(ctx, subscription, clock) {
 	const last = history();
 	return filter(actions, action => {
 		const item = items[action];
+		const retry = last[action]?.retry;
+		const elapsed = time() - +(retry?.at ?? 0);
 		return item.enabled && item.ready && !item.native && item.scheduled <= current &&
-			+(last[action]?.auto_day ?? 0) < day(clock);
+			+(last[action]?.auto_day ?? 0) < day(clock) &&
+			!(retry?.day == day(clock) && elapsed >= 0 && elapsed < 3600);
 	});
 }
 
@@ -133,10 +139,18 @@ function write_history(last) {
 
 function record(action, state, started, tick) {
 	const last = history();
-	last[action] = {
-		at: started, state, automatic: tick != null,
-		auto_day: tick != null ? day(localtime(tick)) : last[action]?.auto_day ?? 0
-	};
+	const today = day(localtime(tick ?? started));
+	const retry = last[action]?.retry?.day == today ? last[action].retry : null;
+	const item = { at: started, state, automatic: tick != null, auto_day: last[action]?.auto_day ?? 0 };
+	// A manual update after a failed scheduled one replaces it, but does not use up its attempts.
+	if (tick != null || retry) {
+		const tries = (retry?.tries ?? 0) + (tick != null ? 1 : 0);
+		if (state == 'done' || tries >= attempts)
+			item.auto_day = today;
+		else
+			item.retry = { day: today, tries, at: tick ?? retry.at };
+	}
+	last[action] = item;
 	return write_history(last);
 }
 
@@ -165,7 +179,7 @@ function save(ctx, items, subscription) {
 		ctx.revert(config);
 		return { state: 'failed' };
 	}
-	if (!ctx.commit(config)) {
+	if (!store.commit(ctx, config)) {
 		ctx.revert(config);
 		const restore = crontab != null && popen('crontab -', 'w');
 		if (restore) {

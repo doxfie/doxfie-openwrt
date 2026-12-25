@@ -51,7 +51,23 @@ finish_panel() {
     'Откройте панель в браузере' "$url" \
     'Войдите в LuCI. Если откроется мастер, вставьте ссылку подписки.' "$divider"
 }
-# Standalone copy from doxfie-zapret. Sync with tests/zapret-sync.sh --write.
+# Standalone copies from doxfie-components and doxfie-zapret. Sync with tests/zapret-sync.sh --write.
+install_lock() {
+  local lock=/tmp/doxfie-install.lock owner
+  if ! mkdir "$lock" 2>/dev/null; then
+    owner=$(cat "$lock/owner" 2>/dev/null) || owner=
+    if [ -n "$owner" ]; then
+      [ "$(awk '{print $1, $22}' "/proc/${owner%% *}/stat" 2>/dev/null)" != "$owner" ] || return 1
+    else
+      # Versions before 1.1.29 leave no owner.
+      [ -n "$(find "$lock" -maxdepth 0 -mmin +30 2>/dev/null)" ] || return 1
+    fi
+    rm -f "$lock/owner"
+    rmdir "$lock" 2>/dev/null && mkdir "$lock" 2>/dev/null || return 1
+  fi
+  awk '{print $1, $22}' "/proc/$$/stat" >"$lock/owner"
+}
+install_unlock() { rm -f /tmp/doxfie-install.lock/owner; rmdir /tmp/doxfie-install.lock; }
 ensure_zapret_exclusions() {
   local file=/opt/zapret/ipset/zapret-hosts-user-exclude.txt domain changed=0
   [ -f "$file" ] || cp "$file.default" "$file"
@@ -92,8 +108,12 @@ install_panel() {
   if [ "$(panel_version)" != "$version" ]; then
     apk --network=no add --allow-untrusted "$bundle" || die "не установился APK DoxfieVPN"
   fi
-  cp "$bundle" "$cache/.$version.tmp" && mv "$cache/.$version.tmp" "$cache/$version.apk"
-  (cd "$cache" && printf '%s  %s\n' "$hash" "$version.apk" > "$version.sha256")
+  # The panel needs this copy to update itself and to roll back.
+  if ! cp "$bundle" "$cache/.$version.tmp" || ! mv "$cache/.$version.tmp" "$cache/$version.apk" ||
+    ! (cd "$cache" && printf '%s  %s\n' "$hash" "$version.apk" > "$version.sha256"); then
+    rm -f "$cache/.$version.tmp"
+    die "не хватило места для копии пакета DoxfieVPN, освободите память и запустите установку еще раз"
+  fi
   if [ "$old" != "$version" ] || ! ubus list luci.doxfie | grep -qx luci.doxfie; then /etc/init.d/rpcd reload; fi
 }
 # --- 0. Проверки -------------------------------------------------------------
@@ -110,7 +130,9 @@ mountpoint=/overlay
 free_kb=$(df -Pk "$mountpoint" | awk 'NR==2 {print $4}')
 FREE=$((free_kb / 1024))
 existing=0
-if apk info -e luci-app-passwall2 >/dev/null 2>&1; then existing=1; fi
+# This mark means that a fresh installation was interrupted. All its steps can be repeated.
+unfinished=/etc/doxfie-install-unfinished
+if [ ! -f "$unfinished" ] && apk info -e luci-app-passwall2 >/dev/null 2>&1; then existing=1; fi
 for pkg in luci-app-passwall luci-app-openclash podkop luci-app-podkop luci-app-ssr-plus; do
   if apk info -e "$pkg" >/dev/null 2>&1; then
     case "$pkg" in
@@ -126,7 +148,9 @@ for pkg in luci-app-passwall luci-app-openclash podkop luci-app-podkop luci-app-
     die "установлен конфликтующий пакет $pkg"
   fi
 done
-if [ "$existing" = 1 ] || [ -s /etc/config/passwall2 ]; then
+if [ -f "$unfinished" ]; then
+  echo "Прошлая установка прервалась, продолжаем"
+elif [ "$existing" = 1 ] || [ -s /etc/config/passwall2 ]; then
   [ "$existing" = 1 ] && [ "$(uci -q get passwall2.rulenode)" = nodes ] &&
     [ "$(uci -q get passwall2.rulenode.protocol)" = _shunt ] ||
     die "нужен чистый роутер или PassWall2, установленный по нашему гайду"
@@ -136,6 +160,9 @@ for conf in passwall2 dhcp network system https-dns-proxy; do
 done
 if [ "$existing" = 1 ]; then
   NEED=5
+elif apk info -e luci-app-passwall2 >/dev/null 2>&1; then
+  # The largest packages are already in place.
+  NEED=8
 else
   # WR3000S used ~24 MiB on compressed flash after setup. Allow for package
   # growth. On OpenWrt 25.12.4 x86/64, the same packages use ~65 MiB on ext4.
@@ -153,10 +180,14 @@ oldmask=$(umask)
 umask 077
 tmp=$(mktemp -d /tmp/doxfie-install.XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
-if ! mkdir /tmp/doxfie-install.lock 2>/dev/null; then die "установка уже запущена"; fi
-trap 'rm -rf "$tmp"; rmdir /tmp/doxfie-install.lock' EXIT
+install_lock || die "установка уже запущена"
+trap 'rm -rf "$tmp"; install_unlock' EXIT
+trap 'exit 1' HUP INT TERM
 apk info >"$tmp/packages-before.txt"
-command -v curl >/dev/null 2>&1 || apk add curl || die "не удалось установить curl для загрузки пакета"
+if ! command -v curl >/dev/null 2>&1; then
+  apk update >/dev/null 2>&1 || die "apk update не прошел, проверьте интернет на роутере"
+  apk add curl || die "не удалось установить curl для загрузки пакета"
+fi
 manifest=https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/latest.json
 github_fetch --max-time 15 --max-filesize 32768 -o "$tmp/latest" "$manifest" || die "не скачался манифест"
 get() { jsonfilter -i "$tmp/latest" -e "@.$1"; }
@@ -212,6 +243,7 @@ apk update >/dev/null 2>&1 || die "apk update не прошёл — провер
 # --- 2. Пакеты ---------------------------------------------------------------
 
 step 2/6 "Пакеты PassWall2 и DoxfieVPN"
+: >"$unfinished"
 install_panel_dependencies
 # Prefer the builds pinned in the release. Other platforms get the current feed.
 component_ready=0
@@ -222,8 +254,11 @@ if [ -s "$tmp/panel/usr/share/doxfie/components.lock" ]; then
   component_work="$tmp/components"
   component_lock="$tmp/panel/usr/share/doxfie/components.lock"
   if component_plan fresh; then
-    component_stage || die "не скачались пакеты Xray и PassWall2"
-    component_apk fresh >/dev/null || die "не установились Xray и PassWall2"
+    # An interrupted installation may have installed these builds already.
+    if ! component_match; then
+      component_stage || die "не скачались пакеты Xray и PassWall2"
+      component_apk fresh >/dev/null || die "не установились Xray и PassWall2"
+    fi
     component_release_pins
     component_ready=1
   fi
@@ -241,7 +276,9 @@ if [ ! -e /etc/doxfie-baseline.conf ]; then
 fi
 if dnsmasq --version 2>/dev/null | grep -q no-nftset; then
   echo "  штатный dnsmasq собран без nftset — ставим dnsmasq-full"
-  # apk кладёт свой /etc/config/dhcp, поэтому текущий сохраняем и возвращаем
+  # apk кладёт свой /etc/config/dhcp, поэтому текущий сохраняем и возвращаем.
+  # Между удалением и установкой роутер остается без DNS: обрыв SSH не должен попасть сюда
+  trap '' HUP
   cp /etc/config/dhcp /tmp/dhcp.keep 2>/dev/null || true
   apk del dnsmasq >/dev/null || die "не удалось заменить dnsmasq"
   if ! apk add dnsmasq-full >/dev/null; then
@@ -252,6 +289,7 @@ if dnsmasq --version 2>/dev/null | grep -q no-nftset; then
   fi
   [ -f /tmp/dhcp.keep ] && mv /tmp/dhcp.keep /etc/config/dhcp
   /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+  trap 'exit 1' HUP
 fi
 /etc/init.d/rpcd restart >/dev/null 2>&1 || true
 
@@ -437,6 +475,7 @@ else
 fi
 
 /etc/init.d/passwall2 restart
+rm -f "$unfinished"
 sleep 8
 
 install_panel

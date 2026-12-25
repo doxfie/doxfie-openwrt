@@ -87,5 +87,5 @@ function needsProtectionCheck(data) {
 
 return baseclass.extend({
 	sharedRoute, autoRouteIcon, siteChoices, needsProtectionCheck, passwall, routeLabel, modeLabel,
-	sitesAndServicesLabel, bridgeName, bridgeFlag, assets, serverOptions, defaultTarget, proxyTypes, proxyTypeName
+	sitesAndServicesLabel, bridgeName, bridgeFlag, assets, defaultTarget, proxyTypes, proxyTypeName
 });

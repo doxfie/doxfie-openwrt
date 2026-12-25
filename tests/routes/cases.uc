@@ -67,6 +67,37 @@ expect(server_pair('200 000 0.100 28|200 503 0.200 0').code == 503, 'last error 
 expect(server_pair('bad|200 204 0.250 0').ms == 250 && server_pair('200 204 0.250 0|').ms == 250, 'missing server sample');
 expect(server_pair('000 000 4.000 28|200 000 5.000 28').state == 'timeout', 'two server timeouts');
 
+// A failed scheduled update is repeated once an hour, four times a day.
+const updatesFile = '/etc/doxfie-updates-status.json', updatesNow = time();
+const updatesCtx = { get_all: () => ({ geo_enabled: '1', geo_time: '00:00' }), get: () => null };
+const geoDue = () => index(updates.due(updatesCtx, { managed: false }, localtime(updatesNow)), 'geo') >= 0;
+function anHourLater() {
+	const saved = json(readfile(updatesFile));
+	saved.geo.retry.at -= 3600;
+	writefile(updatesFile, sprintf('%J', saved));
+}
+expect(geoDue(), 'update is due');
+for (let attempt = 1; attempt < 4; attempt++) {
+	updates.record('geo', 'failed', updatesNow, updatesNow);
+	expect(!geoDue(), 'failed update waits ' + attempt);
+	updates.record('geo', 'failed', updatesNow, null);
+	expect(!geoDue(), 'manual failure does not reset the wait ' + attempt);
+	anHourLater();
+	expect(geoDue(), 'failed update is due again ' + attempt);
+}
+updates.record('geo', 'failed', updatesNow, updatesNow);
+expect(!geoDue() && !json(readfile(updatesFile)).geo.retry, 'no more attempts today');
+unlink(updatesFile);
+updates.record('geo', 'failed', updatesNow, updatesNow);
+updates.record('geo', 'done', updatesNow, null);
+expect(!geoDue(), 'manual success replaces the failed update');
+unlink(updatesFile);
+updates.record('geo', 'done', updatesNow, null);
+expect(geoDue(), 'manual update alone keeps the schedule');
+updates.record('geo', 'done', updatesNow, updatesNow);
+expect(!geoDue(), 'done for today');
+unlink(updatesFile);
+
 // Draft checks must not persist a node or return its credentials through the operation result.
 const previewCtx = cursor();
 const sampleDraft = { id: '', name: 'Test', auth: 'none', kind: 'socks5', host: '127.0.0.1', port: 1080 };
@@ -322,10 +353,15 @@ c = cursor();
 
 // Exercise the launch failure and the simulated restart failure separately.
 c.set(conf, 'profile', 'remarks', 'rollback');
-writefile(settings.route_apply_file, 'running');
+writefile('/tmp/full', '1');
+const fullFlash = store.explain(settings.commit_apply(c, 'rules'));
+expect(fullFlash.state == 'failed' && match(fullFlash.message, /место/) &&
+	original == readfile('/etc/config/passwall2'), 'full flash refuses a commit');
+unlink('/tmp/full');
+settings.finish({ state: 'running', action: 'restart' });
 expect(settings.commit_apply(c, 'rules').state == 'busy' &&
 	original == readfile('/etc/config/passwall2'), 'failed launch restored');
-unlink(settings.route_apply_file);
+unlink('/var/run/doxfie-operation');
 expect(list_save(listdata).state == 'list_restart_confirmation', 'restart confirmation');
 expect(list_save({...listdata, accept_restart: true}).state == 'list_restored' &&
 	original == readfile('/etc/config/passwall2'), 'list rollback');
@@ -504,6 +540,13 @@ const proxyEdit = { id: 'proxy3', revision: lockedProxy.revision, name: 'Renamed
 expect(settings.save_proxy(cursor(), proxyEdit).state == 'valid', 'locked proxy can be renamed');
 expect(settings.save_proxy(cursor(), { ...proxyEdit, port: 19999 }).state == 'locked', 'locked proxy keeps its address');
 expect(settings.restore_passwall(snapshot), 'restore after lock tests');
+
+// A background check with a damaged configuration must leave the Kill switch closed.
+const emptyCtx = { get: () => null, get_all: () => null, changes: () => ({}) };
+writefile(nftfile, 'closed');
+expect(protection(emptyCtx, null, true) && readfile(nftfile) == 'closed', 'background check keeps the Kill switch');
+expect(save_rules('next') && readfile(nftfile) == 'next' && !access(nftfile + '.next'), 'replace the Kill switch rules');
+unlink(nftfile);
 
 // No fw4 in the chroot. Applying the new protection must restore the snapshot.
 expect(perform('apply', {requested: 'rules', previous: original}).state == 'protection_failed' &&

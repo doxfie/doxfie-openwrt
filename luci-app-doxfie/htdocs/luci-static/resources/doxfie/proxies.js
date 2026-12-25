@@ -8,17 +8,30 @@ const {
 } = dxComponents;
 const { proxyTypes, proxyTypeName } = dxRouting;
 
-const proxyHost = String.raw`\[[0-9a-f:.]+\]|[a-z0-9-]+(?:\.[a-z0-9-]+)+|localhost`;
+const proxyHost = String.raw`\[[0-9a-f:.]+\]|[a-z0-9-]+(?:\.[a-z0-9-]+)+`;
 const proxyPort = String.raw`\d{1,5}`;
+const proxyEndpoint = `(${proxyHost}):(${proxyPort})`;
+const isAddress = host => /^\[|^[0-9.]+$/.test(host);
+
+// The router accepts the same hosts, see proxy_host in settings.uc.
+function validHost(value) {
+	const host = value.trim().replace(/^\[(.*)\]$/, '$1');
+	if (host.includes(':')) {
+		try {
+			return !!new URL('http://[' + host + ']');
+		} catch {
+			return false;
+		}
+	}
+	if (isAddress(host))
+		return /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?!$)|$)){4}$/.test(host);
+	const label = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
+	return host.length <= 253 && new RegExp(`^(?:${label}\\.)+(?!\\d)${label}$`, 'i').test(host);
+}
 
 function proxyParts(kind, host, port, username = '', password = '', name = '') {
-	if (+port < 1 || +port > 65535 || !!username !== !!password)
+	if (+port < 1 || +port > 65535 || !!username !== !!password || !validHost(host))
 		return null;
-	try {
-		new URL('http://' + host + ':' + port);
-	} catch {
-		return null;
-	}
 	return { kind: kind.toLowerCase().replace('socks5h', 'socks5'), host, port, username, password, name: name.trim().slice(0, 80) };
 }
 
@@ -39,7 +52,7 @@ function parseProxy(value) {
 	if (command && /\s(?:-U|--proxy-user)[\s=]/.test(value))
 		return null;
 	const link = new RegExp(String.raw`(?:^|[\s"'=])(https?|socks5h?):\/\/(?:([^\s/?#\\:]*):([^\s/?#\\]*)@)?` +
-		String.raw`(${proxyHost}|[a-z0-9-]+):(${proxyPort})(?:\/?(?=$|[\s"'])|:([^\[\]:/]*)(?:\[.*)?$)`, 'i').exec(text);
+		String.raw`${proxyEndpoint}(?:\/?(?=$|[\s"'])|:([^\[\]:/]*)(?:\[.*)?$)`, 'i').exec(text);
 	// A name can follow the port only in links with credentials.
 	if (link && (link[6] === undefined || link[2] !== undefined)) {
 		const [, kind, username = '', password = '', host, port, name] = link;
@@ -51,27 +64,23 @@ function parseProxy(value) {
 		return null;
 	const body = plain.replace(/:?\[?https?:\/\/.*$/i, '');
 	const match = pattern => new RegExp('^' + pattern + '$', 'i').exec(body);
-	const endpoint = `(${proxyHost}):(${proxyPort})`;
-	let parts = match(endpoint + String.raw`(?::([^:/]+):(.+))?`) || match(endpoint + '@([^:/]+):(.+)');
-	if (parts)
+	const last = match('([^:/]+):([^:]+):' + proxyEndpoint);
+	let parts = match(proxyEndpoint + String.raw`(?::([^:/]+):(.+))?`) || match(proxyEndpoint + '@([^:/]+):(.+)');
+	// "user.name:12345:203.0.113.5:8080" also looks like a host with a port. The IP address decides.
+	if (parts && !(last && isAddress(last[3]) && !isAddress(parts[1])))
 		return proxyParts(kind, ...parts.slice(1));
-	parts = match(String.raw`([^:/?#\\]+):([^/?#\\]+)@` + endpoint);
+	parts = match(String.raw`([^:/?#\\]+):([^/?#\\]+)@` + proxyEndpoint);
 	if (parts)
 		return proxyParts(kind, parts[3], parts[4], decodeLogin(parts[1]), decodeLogin(parts[2]));
-	parts = match('([^:/]+):([^:]+):' + endpoint);
-	return parts && proxyParts(kind, parts[3], parts[4], parts[1], parts[2]);
+	return last && proxyParts(kind, last[3], last[4], last[1], last[2]);
+}
+
+// Otherwise a missing password looks like a wrong address.
+function loginOnly(value) {
+	return new RegExp(`^(?:[a-z0-9]+://)?(?:${proxyEndpoint}:[^:/@]+:?|[^:/@]+:?@${proxyEndpoint})/?$`, 'i').test(value.trim());
 }
 
 const proxyCard = () => document.querySelector('.dx-personal-proxies .dx-card');
-
-// The previous result stays visible during a new check, so the card does not jump twice.
-function drawResult(ui) {
-	const results = card => [...card.querySelectorAll('.dx-proxy-result, .dx-action-error')];
-	return redrawCard(proxyCard, ui.draw, previous => {
-		const shown = new Set(results(previous).map(element => element.textContent));
-		return next => results(next).filter(element => !shown.has(element.textContent));
-	});
-}
 
 function drawEditor(ui) {
 	const formOf = card => card.querySelector('.dx-proxy-form');
@@ -200,6 +209,7 @@ function proxyEditor(draft, busy, ui) {
 			const kind = parts?.kind;
 			hint.textContent = parts ? [...(kind ? [proxyTypeName[kind]] : []), parts.host + ':' + parts.port,
 				parts.username ? 'С авторизацией' : 'Без авторизации'].join(' · ') :
+				loginOnly(draft.url) ? 'Указан логин без пароля. Добавь пароль после двоеточия' :
 				draft.url.trim() ? 'Не удалось распознать прокси. Нужны адрес и порт, например proxy.example.com:8080' :
 					'Подойдет и ссылка http://, https:// или socks5://';
 			hint.classList.toggle('dx-proxy-invalid', !!draft.url.trim() && !parts);
@@ -246,11 +256,15 @@ function proxyEditor(draft, busy, ui) {
 		const parts = link ? fromLink() : draft;
 		const needsSni = parts?.kind === 'https' && !parts.sni?.trim() &&
 			(parts.host.includes(':') || /^[0-9.]+$/.test(parts.host.trim()));
-		if (link)
-			inputs.url.setCustomValidity(!parts ? 'Вставь строку или ссылку с адресом и портом прокси' : !parts.kind ? 'Выбери тип прокси' :
+		if (link) {
+			inputs.url.setCustomValidity(!parts ? loginOnly(draft.url) ? 'Добавь пароль прокси' :
+				'Вставь строку или ссылку с адресом и портом прокси' : !parts.kind ? 'Выбери тип прокси' :
 				needsSni ? 'Для HTTPS по IP перейди в режим «Вручную» и укажи имя в сертификате' : '');
-		else if (inputs.sni)
-			inputs.sni.setCustomValidity(needsSni ? 'Укажи имя в сертификате прокси' : '');
+		} else {
+			inputs.host.setCustomValidity(parts.host.trim() && !validHost(parts.host) ? 'Укажи IP-адрес или домен прокси' : '');
+			inputs.sni?.setCustomValidity(needsSni ? 'Укажи имя в сертификате прокси' :
+				parts.sni?.trim() && (isAddress(parts.sni.trim()) || !validHost(parts.sni)) ? 'Укажи домен из сертификата' : '');
+		}
 		if (!form.reportValidity() || !parts)
 			return null;
 		const { auth, kind, username, password } = parts;
@@ -265,7 +279,7 @@ function proxyEditor(draft, busy, ui) {
 		const data = payload(true);
 		if (!data) return;
 		ui.setError(saveKey);
-		await ui.run('proxy_preview', data, '', { refresh: false, redraw: () => drawResult(ui), settle: reply => {
+		await ui.run('proxy_preview', data, '', { refresh: false, settle: reply => {
 			draft.result = reply.proxy;
 			draft.resultKind = data.kind;
 		} });
@@ -409,13 +423,13 @@ function bindProxies(ui) {
 	};
 	ui.testProxy = async proxy => {
 		const { id, revision } = proxy;
-		await ui.run('proxy_test', { id, revision }, '', { refresh: false, key: 'proxy_test:' + id,
-			redraw: () => drawResult(ui), settle: reply => {
-				if (reply.proxy)
-					ui.proxyResults.set(id, reply.proxy);
-				else
-					ui.proxyResults.delete(id);
-			} });
+		// The previous result stays visible during a new check, so the card does not jump twice.
+		await ui.run('proxy_test', { id, revision }, '', { refresh: false, key: 'proxy_test:' + id, settle: reply => {
+			if (reply.proxy)
+				ui.proxyResults.set(id, reply.proxy);
+			else
+				ui.proxyResults.delete(id);
+		} });
 	};
 	ui.deleteProxy = async proxy => {
 		if (!await confirmDialog({

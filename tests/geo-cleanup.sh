@@ -38,7 +38,9 @@ printf '\012\021abcdefghijklmnopq\012\003xyz' >assets/geosite.dat
 printf '\012\003abc' >assets/geoip.dat
 (cd assets && sha256sum geoip.dat >../ip && sha256sum geosite.dat >../site)
 touch backup/geoip.dat backup/geosite.dat backup/other
-sed -e "s|/tmp/bak_v2ray|$root/backup|g;s|/tmp/doxfie-geo-pending|$root/pending|g" \
+sed -e "s|/tmp/bak_v2ray|$root/backup|g;s|/tmp/doxfie-geo-sums|$root/sums|g;s|/tmp/doxfie-geo-retry|$root/retry|g" \
+    -e "s|/tmp/(geo|new/(geo|;s|\"/tmp/\" .. file|\"new/\" .. file|;s|/etc/doxfie-components/geo\"|$root/reduced\"|g" \
+    -e "s|/usr/share/passwall2/rule_update.lua|$root/rules.lua|;s|/usr/libexec/doxfie-components geo-fits|true|" \
     -e "s|api.LOCK_PREFIX|\"$root/test\"|g" "$src/doxfie-geo-update" >cleanup
 cat >run.lua <<'EOF'
 local api = require("luci.passwall2.api")
@@ -71,10 +73,23 @@ local lstat = api.fs.lstat
 api.fs.lstat = function(path, ...)
     local st = lstat(path, ...)
     if path:match("^assets/") and st then st.ctime = 1 end
-    if mode == "stale" and path:match("/pending$") then st.ctime = 1 end
     return st
 end
-arg = {"--cleanup"}
+local updating = mode:match("^update")
+if updating then
+    -- Stand in for PassWall2. A full flash leaves half of the new file.
+    api.sys.call = function(cmd)
+        if cmd:find("passwall2 restart", 1, true) then cmd = "echo restart >>restarts" end
+        if mode == "update-full" and cmd:find("new/geosite.dat", 1, true) then
+            os.execute("head -c 9 new/geosite.dat >assets/geosite.dat")
+            return 1
+        end
+        return os.execute(cmd) / 256
+    end
+    -- A commit on a full flash destroys the configuration: the old file must be back by then.
+    api.uci_save_c = function() os.execute("! cmp -s full assets/geosite.dat || echo commit >>restarts") end
+end
+arg = { updating and "" or "--cleanup" }
 dofile("cleanup")
 EOF
 printf 'xray\0run\0-c\0/tmp/etc/passwall2/acl/acl_default.json\0' >cmd
@@ -110,17 +125,71 @@ mv assets/geosite.dat full
 head -c 19 full >assets/geosite.dat
 check boundary 1
 mv full assets/geosite.dat
-mkdir pending
-check pending 1
-check stale 0
-[ ! -d pending ]
+# The sums of the installed files need no network, even after a new upstream release.
+{ sed 's/^\([^ ]*\) .*/geoip.dat sha256:\1/' ip; sed 's/^\([^ ]*\) .*/geosite.dat sha256:\1/' site; } >good
+sed 's/sha256:..../sha256:0000/' good >sums
+check missing 1
+cp good sums
+check missing 0
+touch backup/geoip.dat backup/geosite.dat
+check wrong 0
+rm sums
 touch backup/geoip.dat backup/geosite.dat
 check valid 0
 
+# A killed update leaves a half of the new file. Put the previous one back.
+cp assets/geosite.dat full
+head -c 9 full >assets/geosite.dat
+cp full backup/geosite.dat
+rc=0
+MODE=missing lua run.lua || rc=$?
+[ "$rc" = 2 ] && cmp full assets/geosite.dat && [ ! -e backup/geosite.dat ] || exit 1
+grep -q '^geosite.dat sha256:' sums
+echo "ok killed update"
+
+cat >rules.lua <<'EOF'
+local api = require("luci.passwall2.api")
+for _, name in ipairs({ "geoip", "geosite" }) do
+    api.sys.call("mkdir -p backup && mv -f assets/" .. name .. ".dat backup/")
+    api.sys.call("mkdir -p assets && mv -f new/" .. name .. ".dat assets/" .. name .. ".dat")
+    api.log(1, api.i18n.translatef("%s update success.", name))
+end
+api.uci_save_c(true)
+api.sys.call("/etc/init.d/passwall2 restart > /dev/null 2>&1 &")
+EOF
+update() {
+    rm -rf backup restarts sums new
+    mkdir new
+    printf '\012\004wxyz' >new/geoip.dat
+    printf '\012\021ABCDEFGHIJKLMNOPQ\012\003xyz' >new/geosite.dat
+    rm -rf wanted && cp -r new wanted
+    : >reduced
+    rc=0
+    MODE="$1" lua run.lua || rc=$?
+}
+update update-full
+[ "$rc" = 1 ] && cmp full assets/geosite.dat && cmp wanted/geoip.dat assets/geoip.dat && [ -e reduced ] || exit 1
+[ "$(tr '\n' ' ' <restarts)" = 'commit restart ' ] && [ ! -e backup/geosite.dat ] && [ -e backup/geoip.dat ] || exit 1
+grep -qF "geosite.dat sha256:$(sha256sum assets/geosite.dat | cut -d' ' -f1)" sums
+echo "ok full flash keeps the previous database"
+update update
+[ "$rc" = 0 ] && cmp wanted/geosite.dat assets/geosite.dat && [ ! -e reduced ] && [ "$(cat restarts)" = restart ] || exit 1
+echo "ok update"
+# The next cleanup does not ask GitHub.
+touch backup/other
+check missing 0
+
 # Test the scheduler's actual backoff without dispatching other jobs.
-sed -n '/^status=\$?/,$p' "$src/doxfie-cron" | sed \
+# A worker may run on the VM at the same time, so do not look for it.
+{ sed -n '/^# Retry times use uptime/,/^}/p' "$src/doxfie-cron"; sed -n '/^status=\$?/,$p' "$src/doxfie-cron"; } | sed \
+    -e 's|pgrep -f [^>]*>/dev/null|false|' \
     -e "s|/tmp/bak_v2ray|$root/backup|g;s|/tmp/doxfie-geo-retry|$root/retry|g" \
     -e 's|/usr/libexec/doxfie-geo-update|run.lua|' >tick
+grep -q '^if false; then' tick
+mkdir -p backup
+rm -f sums retry
+printf '\012\003abc' >assets/geoip.dat
+mv full assets/geosite.dat
 touch backup/geoip.dat backup/geosite.dat
 MODE=missing sh tick
 awk 'NR==FNR { now=int($1); next } $1 >= now+3595 { ok=1 } END { exit !ok }' /proc/uptime retry
@@ -130,3 +199,14 @@ echo 0 >retry
 MODE=valid sh tick
 [ ! -e backup/geosite.dat ] && [ ! -e retry ] || exit 1
 echo "ok retry"
+
+# The Kill switch mark must hold with and without a final newline.
+sed -n '/^# Retry times use uptime/,/^}/p' "$src/doxfie-cron" >due
+grep -qF "writefile(protection_mark, '999999999\\n')" "$src/doxfie-worker"
+for mark in '999999999' '999999999\n'; do
+    printf "$mark" >mark
+    ! sh -c '. ./due; retry_due mark' || exit 1
+done
+echo 0 >mark
+sh -c '. ./due; retry_due mark && retry_due missing'
+echo "ok marks"

@@ -15,7 +15,7 @@ function subscriptionCopy(url, ui) {
 		copy: async button => {
 			const ok = await copyText(ui.subscriptionEditing ? ui.subscriptionUrl : url, button.parentElement);
 			if (!ok && button.isConnected)
-				ui.notify('Не удалось скопировать ссылку.');
+				ui.notify('Не удалось скопировать ссылку');
 			return ok;
 		}
 	});
@@ -166,7 +166,7 @@ function wizardSubscription(ui, connected) {
 	const error = ui.errorMessage('subscription_save');
 	return E('section', { class: 'dx-card dx-wizard-field', 'aria-labelledby': 'dx-wizard-sub-label' }, [
 		E('label', { id: 'dx-wizard-sub-label', for: 'dx-sub-url' }, 'Ссылка подписки'),
-		E('p', { class: 'dx-help', id: 'dx-wizard-sub-hint' }, 'Скопируйте ссылку на подписку и вставьте её в поле ниже'),
+		E('p', { class: 'dx-help', id: 'dx-wizard-sub-hint' }, 'Скопируй ссылку на подписку и вставь ее в поле ниже'),
 		E('div', { class: 'dx-wizard-sub-entry' }, [input, next]),
 		...(error ? [E('div', { class: 'dx-action-error dx-help', role: 'alert' }, error)] : [])
 	]);
@@ -191,11 +191,11 @@ function bindSubscription(ui) {
 				link.url = url;
 		} catch {
 			if (ui.subscriptionLink === link)
-				ui.setError('subscription_link', 'Не удалось прочитать ссылку подписки.');
+				ui.setError('subscription_link', 'Не удалось прочитать ссылку подписки');
 		} finally {
 			if (ui.subscriptionLink === link) {
 				link.loading = false;
-				ui.draw();
+				ui.redraw();
 			}
 		}
 	};

@@ -1,10 +1,11 @@
 #!/usr/bin/ucode
 'use strict';
 
-import { access, readfile, writefile, popen, unlink, stat } from 'fs';
+import { access, readfile, writefile, popen, unlink, stat, rename } from 'fs';
 import { cursor } from 'uci';
 import { addrinfo, SOCK_STREAM } from 'socket';
 import * as settings from 'doxfie.settings';
+import * as store from 'doxfie.store';
 import * as dns from 'doxfie.dns';
 import * as geo from 'doxfie.geo';
 import * as updates from 'doxfie.updates';
@@ -14,6 +15,8 @@ const job = '/tmp/doxfie-job';
 const preview = '/tmp/doxfie-sub-preview';
 const baseline = '/etc/doxfie-baseline.conf';
 const nftfile = '/etc/nftables.d/30-doxfie-leak.nft';
+// doxfie-cron checks the Kill switch while the uptime in this file is due.
+const protection_mark = '/tmp/doxfie-protection';
 
 function run(command) {
 	const fd = popen(command, 'r');
@@ -32,7 +35,18 @@ function read_json(path) {
 	}
 }
 
-function protection(ctx, catalog) {
+// Never write over the working file: on a full flash it would be cut short.
+function save_rules(contents) {
+	const next = nftfile + '.next';
+	if (writefile(next, contents) && readfile(next) == contents && rename(next, nftfile))
+		return true;
+	unlink(next);
+	return false;
+}
+
+// Background checks pass keep: they add and refresh the rules but never remove them. A damaged
+// configuration must not open direct access, only turning the Kill switch off in the panel does.
+function protection(ctx, catalog, keep) {
 	const active = settings.active_profile(ctx);
 	const domains = [];
 	const ipv4 = [];
@@ -45,13 +59,9 @@ function protection(ctx, catalog) {
 		push(ipv4, ...(p.leak.ipv4 ?? []));
 		push(ipv6, ...(p.leak.ipv6 ?? []));
 	}
-	if (!length(domains) && !access(nftfile) && !ctx.get_all('dhcp', 'doxfie_leak'))
+	if (!length(domains) && (keep || (!access(nftfile) && !ctx.get_all('dhcp', 'doxfie_leak'))))
 		return true;
 
-	const device = ctx.get('network', 'lan', 'device');
-	if ((length(domains) && !match(device ?? '', /^[A-Za-z0-9_.:-]{1,15}$/)) ||
-		length(ctx.changes('dhcp') ?? {}))
-		return false;
 	if (length(domains) && (!access('/sbin/fw4') ||
 		!match(run('dnsmasq --version 2>/dev/null'), /(^|\s)nftset(\s|$)/)))
 		return false;
@@ -68,17 +78,19 @@ function protection(ctx, catalog) {
 		const fakedns = ['ip daddr 198.18.0.0/16', 'ip6 daddr 2001:2::/48'];
 		for (let hook in ['forward', 'output']) {
 			const chain = hook == 'forward' ? 'doxfie_leak' : 'doxfie_leak_output';
-			// Unmarked packets and direct Xray connections (255) are refused at once. PassWall2 redirects
-			// packets with its own mark to lo later, so the last chain checks where they really go.
-			const interface = hook == 'forward' ? 'iifname "' + device + '" ' : 'oifname != "lo" meta mark { 0, 255 } ';
+			// PassWall2 takes packets from every network before routing: LAN, guest, WireGuard. Whatever
+			// is still forwarded to these addresses goes past the VPN.
+			// Of the router's own packets, unmarked ones and direct Xray connections (255) are refused at once.
+			// PassWall2 redirects packets with its own mark to lo later, so the last chain checks where they go.
+			const scope = hook == 'forward' ? '' : 'oifname != "lo" meta mark { 0, 255 } ';
 			contents += 'chain ' + chain + ' { type filter hook ' + hook + ' priority filter - 10; policy accept;\n';
 			for (let set in ['static_4', 'static_6', 'dynamic_4', 'dynamic_6']) {
-				contents += interface + (substr(set, -1) == '4' ? 'ip' : 'ip6') +
+				contents += scope + (substr(set, -1) == '4' ? 'ip' : 'ip6') +
 					' daddr @doxfie_' + set + ' counter reject with icmpx admin-prohibited\n';
 			}
 			// FakeDNS addresses only work inside PassWall2.
 			for (let range in fakedns)
-				contents += interface + range + ' counter reject with icmpx admin-prohibited\n';
+				contents += scope + range + ' counter reject with icmpx admin-prohibited\n';
 			contents += '}\n';
 		}
 		// Whatever the mark, the router's own packets must not leave it. Reject is not available here.
@@ -94,15 +106,17 @@ function protection(ctx, catalog) {
 	if (contents == (previous ?? '') && (length(domains) == 0 ||
 		sprintf('%J', ctx.get('dhcp', 'doxfie_leak', 'domain')) == sprintf('%J', uniq(domains))))
 		return true;
+	// The commit below would also apply unsaved changes from another LuCI page.
+	if (length(ctx.changes('dhcp') ?? {}))
+		return false;
 
 	if (contents) {
-		if (!writefile(nftfile + '.next', contents) ||
-			system('mv -f /etc/nftables.d/30-doxfie-leak.nft.next /etc/nftables.d/30-doxfie-leak.nft') != 0)
+		if (!save_rules(contents))
 			return false;
 	} else {
 		unlink(nftfile);
 	}
-	let success = system('/sbin/fw4 check >/dev/null 2>&1 && /sbin/fw4 reload >/dev/null 2>&1') == 0;
+	let success = system('umask 022; /sbin/fw4 check >/dev/null 2>&1 && /sbin/fw4 reload >/dev/null 2>&1') == 0;
 	if (success && length(domains)) {
 		success = ctx.set('dhcp', 'doxfie_leak', 'ipset') &&
 			ctx.set('dhcp', 'doxfie_leak', 'name', ['doxfie_dynamic_4', 'doxfie_dynamic_6']) &&
@@ -111,17 +125,17 @@ function protection(ctx, catalog) {
 		success = ctx.delete('dhcp', 'doxfie_leak');
 	}
 	if (success)
-		success = ctx.commit('dhcp') && system('/etc/init.d/dnsmasq reload >/dev/null 2>&1') == 0;
+		success = store.commit(ctx, 'dhcp') && system('umask 022; /etc/init.d/dnsmasq reload >/dev/null 2>&1') == 0;
 	if (success)
 		return true;
 
 	if (previous != null)
-		writefile(nftfile, previous);
+		save_rules(previous);
 	else
 		unlink(nftfile);
-	if (old_dhcp != null)
+	if (old_dhcp != null && readfile('/etc/config/dhcp') != old_dhcp)
 		writefile('/etc/config/dhcp', old_dhcp);
-	system('/sbin/fw4 reload >/dev/null 2>&1; /etc/init.d/dnsmasq reload >/dev/null 2>&1');
+	system('umask 022; /sbin/fw4 reload >/dev/null 2>&1; /etc/init.d/dnsmasq reload >/dev/null 2>&1');
 	return false;
 }
 
@@ -205,7 +219,7 @@ function restart() {
 	const ctx = cursor();
 	const active = settings.active_profile(ctx);
 	if (length(ctx.changes(conf) ?? {}) || !strict_routes(ctx, active, null) ||
-		!settings.sync_rule_fakedns(ctx, active?.['.name']) || (length(ctx.changes(conf) ?? {}) && !ctx.commit(conf)))
+		!settings.sync_rule_fakedns(ctx, active?.['.name']) || (length(ctx.changes(conf) ?? {}) && !store.commit(ctx, conf)))
 		return false;
 	// PassWall2 keeps this umask, and its dnsmasq must read dhcp-hosts without root.
 	return system('umask 022; /etc/init.d/passwall2 restart >/dev/null 2>&1') == 0;
@@ -270,7 +284,7 @@ function subscription(action, payload) {
 		!ctx.set(conf, section, 'user_agent', 'v2rayN') ||
 		!ctx.set(conf, section, 'hwid', '1') ||
 		!ctx.set(conf, section, 'doxfie_managed', '1') ||
-		!ctx.commit(conf))
+		!store.commit(ctx, conf))
 		return { state: 'failed' };
 
 	const current_nodes = {};
@@ -341,7 +355,7 @@ function subscription(action, payload) {
 	}
 	if (!owned && active?.protocol == '_shunt')
 		fresh.set(conf, active['.name'], 'doxfie_setup', 'pending');
-	if (!fresh.commit(conf)) {
+	if (!store.commit(fresh, conf)) {
 		settings.restore_passwall(old);
 		return { state: 'failed' };
 	}
@@ -523,6 +537,8 @@ function with_backup(payload, reset) {
 	if (type(snapshot) != 'string' || !length(snapshot) || length(snapshot) > 1048576 ||
 		!writefile(job + '/candidate', snapshot))
 		return { state: 'invalid_backup' };
+	if (!store.has_space('/tmp', 4096))
+		return { state: 'failed', message: 'Недостаточно оперативной памяти. Перезагрузи роутер и повтори' };
 	const valid = system('mkdir /tmp/doxfie-job/staging /tmp/doxfie-job/deltas && ' +
 		'uci -c /tmp/doxfie-job/staging -P /tmp/doxfie-job/deltas import passwall2 </tmp/doxfie-job/candidate && ' +
 		'uci -c /tmp/doxfie-job/staging -P /tmp/doxfie-job/deltas commit passwall2') == 0;
@@ -538,8 +554,11 @@ function with_backup(payload, reset) {
 	const current = readfile('/etc/config/passwall2');
 	if (!writefile('/etc/doxfie-pre-restore.conf.next', current) ||
 		system('chmod 600 /etc/doxfie-pre-restore.conf.next && mv -f /etc/doxfie-pre-restore.conf.next /etc/doxfie-pre-restore.conf') != 0 ||
-		system('chmod 600 /tmp/doxfie-job/staging/passwall2 && mv -f /tmp/doxfie-job/staging/passwall2 /etc/config/passwall2') != 0)
+		// Moving a file from tmpfs would copy it over the live one and could stop halfway.
+		!settings.restore_passwall(readfile(job + '/staging/passwall2'))) {
+		unlink('/etc/doxfie-pre-restore.conf.next');
 		return { state: 'failed' };
+	}
 	if (!protection(cursor())) {
 		settings.restore_passwall(current);
 		return { state: 'protection_failed' };
@@ -561,25 +580,35 @@ function apply_catalog(next, cache) {
 		return { state: 'preset_invalid' };
 	if (!settings.sync_profile_fakedns(ctx, next))
 		return { state: 'failed' };
-	const changed = length(ctx.changes(conf) ?? {});
-	if (cache && !writefile('/etc/doxfie-presets.json.next', sprintf('%J', next)))
-		return { state: 'failed' };
-	if (changed && (!ctx.commit(conf) || !protection(cursor(), next) ||
-		(ctx.get(conf, '@global[0]', 'enabled') == '1' && !restart()))) {
-		settings.restore_passwall(previous);
-		protection(cursor(), previous_catalog);
-		restart();
-		unlink('/etc/doxfie-presets.json.next');
-		return { state: 'failed' };
-	}
-	if (cache && system('mv -f /etc/doxfie-presets.json.next /etc/doxfie-presets.json') != 0) {
-		if (changed) {
+	const changed = length(ctx.changes(conf) ?? {}) > 0;
+	const file = '/etc/doxfie-presets.json';
+	const undo = () => {
+		unlink(file + '.next');
+		if (changed)
 			settings.restore_passwall(previous);
-			protection(cursor(), previous_catalog);
+		protection(cursor(), previous_catalog, !changed);
+		if (changed)
 			restart();
-		}
+		return { state: 'failed' };
+	};
+	if (cache && !writefile(file + '.next', sprintf('%J', next))) {
+		unlink(file + '.next');
 		return { state: 'failed' };
 	}
+	if (changed && !store.commit(ctx, conf)) {
+		unlink(file + '.next');
+		// Usually nothing was written, and the VPN does not need a restart.
+		if (readfile('/etc/config/passwall2', 1048576) != previous)
+			settings.restore_passwall(previous);
+		return { state: 'failed' };
+	}
+	// A catalog can change only the protected addresses. For the bundled one see --upgrade.
+	if ((changed || cache) && !protection(cursor(), next, !changed))
+		return undo();
+	if (changed && ctx.get(conf, '@global[0]', 'enabled') == '1' && !restart())
+		return undo();
+	if (cache && !rename(file + '.next', file))
+		return undo();
 	return { state: 'done' };
 }
 
@@ -615,7 +644,7 @@ function list_save(data, batch) {
 	const needs_restart = ctx.get(conf, '@global[0]', 'enabled') == '1';
 	if (needs_restart && data.accept_restart !== true)
 		return { state: 'list_restart_confirmation' };
-	if (!ctx.commit(conf))
+	if (!store.commit(ctx, conf))
 		return { state: 'failed' };
 	const rules = batch && data.presets != null;
 	const protected_ok = !rules || protection(cursor());
@@ -734,7 +763,7 @@ function perform(action, data) {
 				result.restart = true;
 			}
 		}
-		if (!ctx.commit(conf))
+		if (!store.commit(ctx, conf))
 			return { state: 'failed' };
 		const needs_restart = result.restart && ctx.get(conf, '@global[0]', 'enabled') == '1';
 		return { state: !needs_restart || restart() ? 'done' : 'restart_failed', id: result.id };
@@ -817,14 +846,19 @@ function perform(action, data) {
 			dns: type(ctx.get('dhcp', 'doxfie_leak', 'domain')) == 'array'
 		} };
 	}
-	if (action == 'protection_sync')
-		return { state: protection(cursor()) ? 'done' : 'protection_failed' };
+	if (action == 'protection_sync') {
+		if (!protection(cursor(), null, true))
+			return { state: 'protection_failed' };
+		// Not again until the next boot or panel update.
+		writefile(protection_mark, '999999999\n');
+		return { state: 'done' };
+	}
 	if (action == 'presets_sync')
 		return sync_presets();
 	if (action == 'apply' || action == 'restart') {
 		if (!protection(cursor())) {
 			if (data.previous && !settings.restore_passwall(data.previous))
-				return { state: 'failed', message: 'Не удалось восстановить настройки VPN. Проверь настройки PassWall2.' };
+				return { state: 'failed', message: 'Не удалось восстановить настройки VPN. Проверь настройки PassWall2' };
 			return { state: 'protection_failed' };
 		}
 		const started = restart();
@@ -834,7 +868,7 @@ function perform(action, data) {
 		if (result.state == 'done')
 			return result;
 		if (!settings.restore_passwall(data.previous) || !protection(cursor()) || !restart())
-			return { state: 'failed', message: 'Не удалось восстановить настройки VPN. Проверь настройки PassWall2.' };
+			return { state: 'failed', message: 'Не удалось восстановить настройки VPN. Проверь настройки PassWall2' };
 		return result;
 	}
 	if (action == 'backup') {
@@ -868,7 +902,7 @@ function track_update(action, data, tick) {
 
 function scheduled_updates() {
 	const ctx = cursor();
-	if (settings.route_apply_state() == 'running' || length(ctx.changes(conf) ?? {}))
+	if (length(ctx.changes(conf) ?? {}))
 		return { state: 'busy' };
 	const tick = time();
 	const subscription = settings.subscription_info(ctx);
@@ -882,8 +916,17 @@ function scheduled_updates() {
 	return { state: 'done' };
 }
 
-if (ARGV[0] == '--upgrade')
-	exit(apply_catalog(settings.presets(), false).state == 'done' ? 0 : 1);
+if (ARGV[0] == '--upgrade') {
+	// Let doxfie-cron update Xray and PassWall2 right away.
+	unlink('/tmp/doxfie-components-retry');
+	unlink(protection_mark);
+	// Versions before 1.1.28 left it unreadable for dnsmasq. PassWall2 replaces it only with new names.
+	system('chmod 644 /tmp/etc/passwall2_tmp/dhcp-hosts 2>/dev/null');
+	const applied = apply_catalog(settings.presets(), false);
+	// The firewall must not fail the package. After an error doxfie-cron tries again.
+	perform('protection_sync', {});
+	exit(applied.state == 'done' ? 0 : 1);
+}
 
 const data = read_json(job + '/job');
 let result;

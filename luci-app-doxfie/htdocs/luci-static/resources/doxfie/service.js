@@ -63,7 +63,7 @@ function serviceTab(data, ui) {
 			await ui.run('restore', { backup }, 'Резервная копия восстановлена');
 		} catch {
 			ui.setError('restore', 'Не удалось прочитать файл резервной копии');
-			ui.draw();
+			ui.redraw();
 		} finally {
 			file.value = '';
 		}
@@ -408,7 +408,7 @@ function bindService(ui) {
 			const log = ui.panel.querySelector('.dx-log');
 			if (ui.errorMessage('logs')) {
 				ui.setError('logs');
-				ui.panel.querySelector('[data-dx-error="logs"]')?.remove();
+				ui.redraw(() => ui.panel.querySelector('[data-dx-error="logs"]')?.remove());
 			}
 			const text = lines.join('\n');
 			if (!log || (!filterChanged && text === ui.logs?.join('\n')))
@@ -429,7 +429,7 @@ function bindService(ui) {
 				ui.setError('logs', 'Не удалось прочитать журнал');
 				const log = ui.panel.querySelector('.dx-log');
 				if (log && !ui.panel.querySelector('[data-dx-error="logs"]'))
-					log.before(...ui.errors('logs'));
+					ui.redraw(() => log.before(...ui.errors('logs')));
 			}
 		} finally {
 			if (request === logRequest)
@@ -467,8 +467,8 @@ function bindService(ui) {
 		selection.removeAllRanges();
 		selection.addRange(range);
 		ui.notify(window.matchMedia('(pointer: coarse)').matches ?
-			'Журнал выделен. Нажми и удерживай текст, затем выбери «Скопировать».' :
-			'Журнал выделен. Нажми Ctrl+C.');
+			'Журнал выделен. Нажми и удерживай текст, затем выбери «Скопировать»' :
+			'Журнал выделен. Нажми Ctrl+C');
 		return false;
 	};
 	ui.downloadBackup = async () => {
@@ -492,7 +492,7 @@ function bindService(ui) {
 			ui.notify('Резервная копия готова');
 		} catch {
 			ui.setError('backup', 'Не удалось скачать резервную копию');
-			ui.draw();
+			ui.redraw();
 		}
 	};
 

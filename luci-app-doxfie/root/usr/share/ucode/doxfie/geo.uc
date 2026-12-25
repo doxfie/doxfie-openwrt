@@ -46,6 +46,14 @@ function cache_ready() {
 	return access('/usr/bin/geoview') && system('umask 077; mkdir -p ' + dir) == 0;
 }
 
+// After an Xray update on a full router the databases may keep only the categories in use.
+function code_error(items) {
+	const codes = join(', ', items);
+	return { state: 'geo_invalid_code', message: access('/etc/doxfie-components/geo') ?
+		'Не удалось прочитать ' + codes + '. На роутере пока только часть категорий, полная база загрузится, когда хватит места' :
+		'Не удалось прочитать коды: ' + codes };
+}
+
 function validate_codes(ctx, entries) {
 	for (let kind in ['geosite', 'geoip']) {
 		const codes = uniq(map(filter(entries, item => item.kind == kind), item => item.code));
@@ -56,8 +64,7 @@ function validate_codes(ctx, entries) {
 			return { state: 'geo_unavailable' };
 		if (system(tool + ' -type ' + kind + ' -input ' + quote(source.path) + ' -action extract -list ' +
 			join(',', codes) + ' >/dev/null 2>/dev/null') != 0)
-			return { state: 'geo_invalid_code', message: 'Не удалось прочитать коды: ' +
-				join(', ', map(codes, code => kind + ':' + code)) };
+			return code_error(map(codes, code => kind + ':' + code));
 	}
 	return null;
 }
@@ -106,7 +113,7 @@ function category_page(ctx, item, data) {
 		if (system('umask 077; ulimit -f 8192; ' + tool + ' -type ' + item.kind + ' -input ' +
 			quote(source.path) + ' -action extract -regex=true -list ' + item.code + ' >' + path + ' 2>/dev/null') != 0) {
 			unlink(path);
-			return { state: 'geo_invalid_code' };
+			return code_error([item.kind + ':' + item.code]);
 		}
 		writefile(path + '.stamp', stamp);
 	}

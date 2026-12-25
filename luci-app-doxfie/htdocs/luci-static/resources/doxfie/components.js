@@ -388,6 +388,10 @@ function suspendAnchoring(element) {
 function heightMotion(element) {
 	if (element)
 		suspendAnchoring(element);
+	return captureHeight(element);
+}
+
+function captureHeight(element) {
 	// Match the CSS transition of expandable lists.
 	const timing = motionTiming(element, '--ease-standard');
 	if (!timing)
@@ -415,6 +419,36 @@ function redrawCard(find, draw, entering) {
 	for (const element of incoming(next))
 		element.classList.add('dx-tab-enter');
 	return resize(next);
+}
+
+// Errors, update notices and check results change the height of their card. After a redraw
+// move every such card smoothly and fade the new messages in, whichever action they belong to.
+const resultSelector = '.dx-action-error, .dx-update, .dx-proxy-result, [data-dx-result]';
+function redrawResults(panel, draw) {
+	const cards = () => [...panel.querySelectorAll('.dx-card')];
+	const results = card => [...card.querySelectorAll(resultSelector)];
+	const previous = cards().map(card => ({
+		shown: results(card).map(element => element.textContent), resize: captureHeight(card)
+	}));
+	// Removing a message at the bottom of the page must not move the rest of it.
+	if (previous.some(({ shown }) => shown.length))
+		suspendAnchoring(panel);
+	draw();
+	const next = cards();
+	if (next.length !== previous.length)
+		return;
+	next.forEach((card, i) => {
+		const { shown, resize } = previous[i];
+		const current = results(card);
+		const incoming = current.filter(element => !shown.includes(element.textContent));
+		if (!resize || (!incoming.length && current.length === shown.length))
+			return;
+		for (const element of incoming) {
+			if (!incoming.some(other => other !== element && element.contains(other)))
+				element.classList.add('dx-tab-enter');
+		}
+		resize(card);
+	});
 }
 
 function disclosure(key, content, open, onChange) {
@@ -701,8 +735,8 @@ function editKeys(field, input, accept, cancel) {
 }
 
 return baseclass.extend({
-	switchButton, compactSwitch, switchMotion, heightMotion, redrawCard, suspendAnchoring, disclosure, confirmDialog, control, copyButton, copyText, motionAllowed,
+	compactSwitch, heightMotion, redrawCard, redrawResults, suspendAnchoring, disclosure, confirmDialog, control, copyButton, copyText, motionAllowed,
 	buttonControl, actionButton, pendingButton, actionRow, emptyList, listIntro, segments, checkDescription, editKeys, editButton, editableName, section, editInput, statusTransition, row, dot, linkRow,
-	latencyValue, checkedServices, confirmDeleteList, restartWarning, confirmRestart, labeled, described, settingRow, localSwitch, switchRow,
-	connectionWarning, waitForMotion
+	latencyValue, checkedServices, confirmDeleteList, confirmRestart, labeled, described, settingRow, localSwitch, switchRow,
+	connectionWarning
 });

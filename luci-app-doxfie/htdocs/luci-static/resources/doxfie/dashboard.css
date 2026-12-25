@@ -53,7 +53,10 @@
 	--chevron: #a8a8b0;
 	--accent: #4f46e5;
 	--ok: #1e9e4f;
+	--ok-text: #15783c;
+	--accent-text: var(--accent);
 	--error: #c9302c;
+	--danger-text: #b3261e;
 	--seg: #e4e4ea;
 	--seg-on: #fff;
 	--seg-hover: var(--btn);
@@ -90,7 +93,10 @@
 		--chevron: #7c7c82;
 		--accent: #8b8cf8;
 		--ok: #30d158;
+		--ok-text: var(--ok);
+		--accent-text: #a3a4fb;
 		--error: #ff6961;
+		--danger-text: #ff9791;
 		--seg: #2c2c2e;
 		--seg-on: #48484a;
 		--seg-hover: var(--row-hover);
@@ -179,7 +185,7 @@ body:has(> .dx-modal) { overflow: hidden; }
 }
 .dx-button-danger {
 	--button-bg: var(--danger-bg);
-	--button-text: var(--error);
+	--button-text: var(--danger-text);
 	--button-hover: var(--danger-hover);
 }
 .dx-modal .dx-button-danger {
@@ -274,11 +280,10 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx-label + .dx-value { max-width: 65%; }
 .dx-value:empty { display: none; }
 .dx-bridge { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 6px; background: var(--btn); color: var(--text); font-size: var(--size-caption); line-height: 18px; vertical-align: middle; }
-.dx-latency[data-tone="fast"] { color: #15783c; }
+.dx-latency[data-tone="fast"] { color: var(--ok-text); }
 .dx-latency[data-tone="medium"] { color: #995000; }
 .dx-latency[data-tone="slow"] { color: var(--error); }
 @media (prefers-color-scheme: dark) {
-	.dx-latency[data-tone="fast"] { color: var(--ok); }
 	.dx-latency[data-tone="medium"] { color: #ffb454; }
 }
 .dx-latency { display: inline-block; min-width: 6em; }
@@ -389,7 +394,6 @@ body:has(> .dx-modal) { overflow: hidden; }
 }
 .dx .dx-log-heading { position: relative; }
 .dx .dx-log-heading .dx-list-toggle { justify-content: space-between; color: var(--text); font: var(--body-font); }
-.dx .dx-file { min-width: 0; max-width: 100%; color: var(--text); }
 .dx :is(.dx-input, .dx-route-select) {
 	box-sizing: border-box;
 	min-width: 0;
@@ -611,7 +615,7 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx-button-icon { display: grid; }
 .dx .dx-button-labeled code { margin: 0; padding: 0; color: inherit; background: transparent; font: var(--size-small)/16px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; white-space: normal; }
 .dx .dx-sub-copy.dx-copied { color: var(--ok); }
-.dx-copy-status, .dx-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.dx-copy-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .dx .dx-support-header { gap: 12px; }
 .dx-support-key-row > .dx-label { flex-basis: 105px; overflow-wrap: normal; }
 .dx-support-state {
@@ -775,7 +779,6 @@ body:has(> .dx-modal) { overflow: hidden; }
 	font: var(--help-font);
 }
 .dx .dx-hero-status > .dx-label { text-align: right; }
-.dx .dx-tile { display: grid; width: 34px; height: var(--control-height); place-items: center; border-radius: 9px; background: var(--seg); color: var(--muted); font-size: var(--size-small); font-weight: var(--weight-bold); }
 .dx .dx-preset-row {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) min(43%, 220px);
@@ -805,7 +808,7 @@ body:has(> .dx-modal) { overflow: hidden; }
 }
 /* A locked server disables the select, so the color shows the reason. */
 .dx .dx-preset-lock.dx-preset-locked {
-	--button-text: var(--error);
+	--button-text: var(--danger-text);
 	--button-bg: var(--danger-bg);
 	--button-hover: var(--danger-hover);
 }
@@ -1110,11 +1113,11 @@ html.dx-resizing { overflow-anchor: none; }
 .dx-list-tag { display: grid; flex: none; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px; box-sizing: border-box; width: max-content; max-width: 100%; padding-inline-start: 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--row-hover); font-size: var(--size-small); }
 .dx-list-tag-value { min-width: 0; overflow-wrap: anywhere; }
 .dx-list-tag-value > span { font: inherit; vertical-align: baseline; color: var(--muted); }
-.dx-list-tag-value > [data-kind='geosite'] { color: var(--accent); }
-.dx-list-tag-value > [data-kind='geoip'] { color: var(--ok); }
+.dx-list-tag-value > [data-kind='geosite'] { color: var(--accent-text); }
+.dx-list-tag-value > [data-kind='geoip'] { color: var(--ok-text); }
 .dx-list-tag-value > [data-kind='full'] { text-decoration: underline dotted; }
 .dx .dx-list-tag-remove { display: grid; width: 28px; min-height: 28px; padding: 0; place-items: center; border: 0; border-radius: 5px; background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
-.dx .dx-list-tag-remove:hover:not(:disabled), .dx .dx-list-tag-remove:focus-visible { background: var(--danger-bg); color: var(--error); }
+.dx .dx-list-tag-remove:hover:not(:disabled), .dx .dx-list-tag-remove:focus-visible { background: var(--danger-bg); color: var(--danger-text); }
 @media (max-width: 540px) {
 	.dx .dx-list-caption .dx-list-count { display: none; }
 	.dx .dx-list-name .dx-sub-display { height: auto; min-height: var(--control-height); padding-block: 6px; white-space: normal; overflow-wrap: anywhere; padding-inline-end: 28px; }

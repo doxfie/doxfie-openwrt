@@ -5,7 +5,7 @@
 'require doxfie.api as dxApi';
 'require doxfie.routing as dxRouting';
 
-const { copyButton, actionButton, segments, section, statusTransition, confirmDialog, copyText, settingRow } = dxComponents;
+const { copyButton, segments, section, statusTransition, confirmDialog, copyText, settingRow } = dxComponents;
 const { manage, overview } = dxApi;
 const { needsProtectionCheck } = dxRouting;
 
@@ -91,7 +91,7 @@ function bindSupport(ui) {
 		}
 		const focusedAction = card.contains(document.activeElement) && document.activeElement.dataset.dxAction;
 		const previous = card.querySelector('[data-dx-support-status]').dataset.dxSupportStatus;
-		card.replaceWith(supportCard(ui.data.support, ui, previous));
+		ui.redraw(() => card.replaceWith(supportCard(ui.data.support, ui, previous)));
 		if (focusedAction)
 			ui.focusAction(focusedAction);
 	};
@@ -100,7 +100,7 @@ function bindSupport(ui) {
 			return;
 		if (mode === 'permanent' && !await confirmDialog({
 			title: 'Открыть доступ постоянно?',
-			text: 'Поддержка сможет заходить на роутер в любой момент, пока не выключите доступ',
+			text: 'Поддержка сможет заходить на роутер в любой момент, пока не выключишь доступ',
 			confirm: 'Открыть доступ'
 		}))
 			return;

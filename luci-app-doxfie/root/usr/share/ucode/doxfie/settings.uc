@@ -4,13 +4,13 @@ import { access, open, rename, readfile, writefile, glob, popen, stat, unlink } 
 import { cursor } from 'uci';
 import * as dns from 'doxfie.dns';
 import * as geo from 'doxfie.geo';
+import * as store from 'doxfie.store';
 import * as updates from 'doxfie.updates';
 
 const conf = 'passwall2';
 const bundled = '/usr/share/doxfie/presets.json';
 const cached = '/etc/doxfie-presets.json';
 const events = '/var/run/doxfie-operation';
-const route_apply_file = '/var/run/doxfie-route-apply';
 const managed_subscription = 'doxfie_subscription';
 const helper = '/usr/libexec/doxfie-worker';
 
@@ -307,16 +307,9 @@ function state() {
 }
 
 function finish(value) {
-	if (!writefile(events + '.next', sprintf('%J', value)))
+	if (!writefile(events + '.next', sprintf('%J', store.explain(value))))
 		return false;
 	return system('mv -f /var/run/doxfie-operation.next /var/run/doxfie-operation') == 0;
-}
-
-function route_apply_state() {
-	const result = readfile(route_apply_file);
-	if (result == 'running' && time() - (stat(route_apply_file)?.mtime ?? 0) > 660)
-		return 'restart_failed';
-	return result ?? 'idle';
 }
 
 function worker_alive() {
@@ -328,7 +321,7 @@ function worker_alive() {
 }
 
 function launch(action, payload) {
-	if (state().state == 'running' || route_apply_state() == 'running')
+	if (state().state == 'running')
 		return { state: 'busy' };
 	if (!access(helper))
 		return { state: 'failed' };
@@ -365,8 +358,12 @@ function restore_passwall(contents) {
 	if (!file)
 		return false;
 	const written = file.write(contents);
-	if (file.close() && written == length(contents) && rename(next, passwall_path))
-		return true;
+	if (file.close() && written == length(contents)) {
+		// After a power cut the renamed file must not turn out empty.
+		system('sync');
+		if (rename(next, passwall_path))
+			return true;
+	}
 	unlink(next);
 	return false;
 }
@@ -379,11 +376,11 @@ function passwall_snapshot() {
 // A failed launch has no worker to undo the commit. Never restore a truncated file.
 function commit_apply(ctx, requested, clock) {
 	const previous = passwall_snapshot();
-	if (!previous || !ctx.commit(conf))
+	if (!previous || !store.commit(ctx, conf))
 		return { state: 'failed' };
 	const job = launch('apply', { requested, previous, clock });
 	if (job.state != 'running' && !restore_passwall(previous))
-		return { state: 'failed', message: 'Не удалось восстановить настройки VPN. Проверь настройки PassWall2.' };
+		return { state: 'failed', message: 'Не удалось восстановить настройки VPN. Проверь настройки PassWall2' };
 	return job;
 }
 
@@ -604,7 +601,7 @@ function preset_lock(ctx, active, data) {
 		for (let key, value in strict_options(active, id, true, active[id], node))
 			options[key] = value;
 	}
-	return { state: set_options(ctx, conf, active['.name'], options) && ctx.commit(conf) ? 'done' : 'failed' };
+	return { state: set_options(ctx, conf, active['.name'], options) && store.commit(ctx, conf) ? 'done' : 'failed' };
 }
 
 function auto_used_elsewhere(ctx, profile, auto_id, linked, changes) {
@@ -888,7 +885,7 @@ function delete_proxy(ctx, data) {
 	const references = proxy_references(ctx, [data.id])[data.id];
 	if (length(references))
 		return { state: 'proxy_in_use', references };
-	return { state: ctx.delete(conf, data.id) && ctx.commit(conf) ? 'done' : 'failed' };
+	return { state: ctx.delete(conf, data.id) && store.commit(ctx, conf) ? 'done' : 'failed' };
 }
 
 function build_info() {
@@ -917,8 +914,9 @@ function components(installed) {
 	try {
 		status = json(readfile('/etc/doxfie-components/status', 4096));
 	} catch {}
-	if (access('/etc/doxfie-components/state') || type(status) != 'object' ||
-		status.release != (installed ?? build_info().doxfie))
+	// After a failed rollback wait for a reboot or the button instead of stopping the VPN again.
+	if (type(status) != 'object' || status.release != (installed ?? build_info().doxfie) ||
+		(status.state == 'done' && access('/etc/doxfie-components/state')))
 		return { state: 'pending' };
 	return { state: status.state == 'done' ? 'done' : 'failed', message: status.message || null };
 }
@@ -1173,16 +1171,6 @@ function configured_routes(ctx, shunt, data, nodes, shared) {
 		if (index(id, 'dx_') != 0 && index(shared.linked, id) >= 0)
 			linked[id] = true;
 	}
-	if (shared.next_links) {
-		for (let rule in shared.linked) {
-			if (!shared.next_links[rule] && index(rule, 'dx_') != 0)
-				delete linked[rule];
-		}
-		for (let rule in shared.next_links) {
-			if (index(rule, 'dx_') != 0)
-				linked[rule] = true;
-		}
-	}
 	if (migrate_manual) {
 		for (let id in keys(linked)) {
 			if (mappings[id] != shared.auto_id)
@@ -1391,7 +1379,7 @@ function action(name, data, ctx, active, nodes, shared) {
 	if (name == 'wizard_finish') {
 		if (active.doxfie_setup != 'checking' || !subscription_info(ctx).managed)
 			return { state: 'conflict' };
-		return { state: ctx.set(conf, active['.name'], 'doxfie_setup', '1') && ctx.commit(conf) ? 'done' : 'failed' };
+		return { state: ctx.set(conf, active['.name'], 'doxfie_setup', '1') && store.commit(ctx, conf) ? 'done' : 'failed' };
 	}
 
 	if (name == 'preset_lock')
@@ -1417,8 +1405,6 @@ function action(name, data, ctx, active, nodes, shared) {
 			accept_overlap: data.accept_overlap === true, accept_restart: data.accept_restart === true });
 	} else if (name == 'rules') {
 		result = configured_routes(ctx, active, data, nodes, shared);
-	} else if (name == 'device') {
-		result = device_route(ctx, active, data);
 	} else if (name == 'devices_save') {
 		result = device_changes(ctx, active, data);
 		if (result.state != 'valid') {
@@ -1426,7 +1412,7 @@ function action(name, data, ctx, active, nodes, shared) {
 			return result;
 		}
 		if (!result.routes)
-			return { state: ctx.commit(conf) ? 'done' : 'failed' };
+			return { state: store.commit(ctx, conf) ? 'done' : 'failed' };
 	} else {
 		return { state: 'invalid' };
 	}
@@ -1461,7 +1447,7 @@ function logs(only_errors) {
 		});
 }
 
-export { components, hostname, catalog, presets, state, finish, route_apply_file, route_apply_state, subscription_info, subscription_link, details, update_preset_rule, action, logs, plain_log, launch, configured_routes, preset_lock };
+export { components, hostname, catalog, presets, state, finish, subscription_info, subscription_link, details, update_preset_rule, action, logs, plain_log, launch, configured_routes, preset_lock };
 export { is_personal_proxy, proxy_public, proxy_host, proxy_kind, proxy_sni, proxy_node, proxy_references,
 	valid_proxy_auth, proxy_draft, save_proxy, delete_proxy, configure_xray };
 

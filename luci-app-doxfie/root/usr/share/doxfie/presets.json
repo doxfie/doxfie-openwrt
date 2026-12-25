@@ -1,11 +1,11 @@
 {
-  "version": 3,
+  "version": 4,
   "presets": [
     {"id":"github","name":"GitHub и обновления роутера","icon":"Gh","default":true,"domains":["domain:github.com","domain:githubusercontent.com","domain:githubassets.com","domain:openwrt.org","domain:sourceforge.net"]},
     {"id":"telegram","name":"Telegram","icon":"Tg","default":true,"domains":["geosite:telegram"],"ips":["geoip:telegram"]},
     {"id":"youtube","name":"YouTube","icon":"Yt","default":true,"domains":["geosite:youtube"]},
     {"id":"openai","name":"ChatGPT","icon":"Ch","default":true,"domains":["geosite:openai","domain:cdn.auth0.com"]},
-    {"id":"claude","name":"Claude","icon":"Cl","default":true,"strict_default":true,"domains":["geosite:anthropic","domain:hcaptcha.com"],"leak":{"domains":["claude.ai","claude.com","anthropic.com","claudeusercontent.com","hcaptcha.com"],"ipv4":["160.79.104.0/23"],"ipv6":["2607:6bc0::/48"]}},
+    {"id":"claude","name":"Claude","icon":"Cl","default":true,"strict_default":true,"domains":["geosite:anthropic","domain:hcaptcha.com"],"leak":{"domains":["claude.ai","claude.com","anthropic.com","claudeusercontent.com","hcaptcha.com","http-intake.logs.us5.datadoghq.com","o1158394.ingest.us.sentry.io"],"ipv4":["160.79.104.0/23"],"ipv6":["2607:6bc0::/48"]}},
     {"id":"gemini","name":"Gemini","icon":"Ge","default":true,"strict_default":true,"domains":["geosite:google-gemini"],"leak":{"domains":["gemini.google.com","aistudio.google.com","generativelanguage.googleapis.com"]}},
     {"id":"grok","name":"Grok","icon":"Gr","strict_default":true,"domains":["domain:grok.com","domain:x.ai"],"leak":{"domains":["grok.com","x.ai"]}},
     {"id":"meta","name":"Instagram и Facebook","icon":"In","default":true,"domains":["geosite:instagram","geosite:facebook"],"ips":["geoip:facebook"]},

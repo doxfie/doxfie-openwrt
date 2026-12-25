@@ -79,8 +79,8 @@ function dnsCard(ui, checking) {
 		const messages = {
 			config: 'Текущая конфигурация DNS не поддерживает смену сервера. Доступна только проверка',
 			unsaved: 'В LuCI есть несохраненные изменения. Примени или отмени их и обнови страницу',
-			path: 'Не удалось определить путь DNS. Проверьте, запущен ли VPN',
-			recovery: 'Смена DNS не завершена. Проверьте состояние DNS на роутере'
+			path: 'Не удалось определить путь DNS. Проверь, запущен ли VPN',
+			recovery: 'Смена DNS не завершена. Проверь состояние DNS на роутере'
 		};
 		rows.push(emptyList(messages[dns.reason] || messages.config));
 	}
@@ -90,9 +90,9 @@ function dnsCard(ui, checking) {
 			ui.dnsPhase = phase;
 			status.textContent = phases[phase];
 		};
-		rows.push(E('div', { class: 'dx-row' }, status));
+		rows.push(E('div', { class: 'dx-row', 'data-dx-result': '' }, status));
 	} else if (dns.previous) {
-		rows.push(E('div', { class: 'dx-row' }, actionButton('Вернуть прежний DNS',
+		rows.push(E('div', { class: 'dx-row', 'data-dx-result': '' }, actionButton('Вернуть прежний DNS',
 			() => chooseDns(ui, dns, 'previous'), disabled)));
 	}
 	rows.push(...ui.errors('dns_check'), ...ui.errors('dns_change'));
@@ -153,7 +153,7 @@ function createServersPage(ui) {
 		ui.setError('server_ping', message);
 		const container = ui.panel.querySelector('.dx-server-ping-error');
 		if (container)
-			dom.content(container, ui.errors('server_ping'));
+			ui.redraw(() => dom.content(container, ui.errors('server_ping')));
 	};
 	async function checkServers() {
 		if (checking || ui.busy)

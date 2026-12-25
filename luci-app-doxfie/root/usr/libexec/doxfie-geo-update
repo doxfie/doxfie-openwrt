@@ -3,11 +3,17 @@
 local api = require("luci.passwall2.api")
 local fs, nixio = api.fs, api.nixio
 local files = { "geoip.dat", "geosite.dat" }
+local assets = api.uci_get_c("@global_rules[0]", "v2ray_location_asset") or "/usr/share/v2ray"
 local backup = "/tmp/bak_v2ray"
-local pending = "/tmp/doxfie-geo-pending"
+local sums = "/tmp/doxfie-geo-sums"
 
--- Format check for update status only. A truncated file can end on a
--- category boundary, so cleanup independently verifies both SHA-256 sums.
+local function report(level, ...)
+    nixio.openlog("doxfie")
+    nixio.syslog(level, string.format(...))
+end
+
+-- A truncated file can end on a category boundary, so this check alone never
+-- allows deleting the previous copies.
 local function complete(path)
     local file = io.open(path, "rb")
     if not file then return false end
@@ -32,10 +38,45 @@ local function complete(path)
 end
 
 local function assets_ready()
-    local dir = api.uci_get_c("@global_rules[0]", "v2ray_location_asset") or "/usr/share/v2ray"
     for _, file in ipairs(files) do
-        if not complete(dir .. "/" .. file) then return false end
+        if not complete(assets .. "/" .. file) then return false end
     end
+    return true
+end
+
+local function sha256(path)
+    local code, output = api.exec_call("sha256sum '" .. path .. "'")
+    local hash = code == 0 and output:match("^(%x+)%s")
+    return hash and #hash == 64 and "sha256:" .. hash or nil
+end
+
+-- Remember what was installed. GitHub may publish the next release at any moment.
+local function record()
+    local lines = {}
+    for i, file in ipairs(files) do
+        local hash = sha256(assets .. "/" .. file)
+        if not hash then return end
+        lines[i] = file .. " " .. hash .. "\n"
+    end
+    local out = io.open(sums, "w")
+    if out then
+        out:write(table.concat(lines))
+        out:close()
+    end
+end
+
+-- PassWall2 moves the working file to RAM before it writes the new one.
+local function restore(file)
+    local copy, path = backup .. "/" .. file, assets .. "/" .. file
+    if not complete(copy) then return false end
+    -- A partial file may hold the space that the previous one needs.
+    os.remove(path)
+    if api.sys.call(string.format("cp -p '%s' '%s.dx' && cmp -s '%s' '%s.dx' && sync && mv -f '%s.dx' '%s'",
+        copy, path, copy, path, path, path)) ~= 0 then
+        os.remove(path .. ".dx")
+        return false
+    end
+    os.remove(copy)
     return true
 end
 
@@ -44,6 +85,7 @@ local defaults = {
     geosite = "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat"
 }
 
+-- Only for databases that PassWall2 updated without this script.
 local function checksum(file)
     local name = file:match("^(%w+)")
     local url = api.uci_get_c("@global_rules[0]", name .. "_url") or defaults[name]
@@ -67,6 +109,18 @@ local function read(path)
     return value
 end
 
+local function recorded(file)
+    return ("\n" .. (read(sums) or "")):match("\n" .. file:gsub("%p", "%%%0") .. " (sha256:%x+)\n")
+end
+
+local function installed(source)
+    for _, file in ipairs(files) do
+        local hash = source(file)
+        if not hash or not api.verify_sha256(assets .. "/" .. file, hash) then return false end
+    end
+    return true
+end
+
 -- Only the default PassWall2 core counts, never probes or device instances.
 -- /proc starttime is in USER_HZ (100 ticks/s on OpenWrt).
 local function active_core(changed)
@@ -87,47 +141,47 @@ local function active_core(changed)
     end
 end
 
+-- Exit status 2 asks doxfie-cron to try again soon, 1 in an hour.
 local function cleanup()
     if fs.lstat(backup, "type") ~= "dir" then return 0 end
-    -- A killed update worker (180 s timeout) may leave a stale marker.
-    local marker = fs.lstat(pending)
-    if marker and os.time() - marker.ctime < 3600 then return 1 end
-    local dir = api.uci_get_c("@global_rules[0]", "v2ray_location_asset") or "/usr/share/v2ray"
-    local assets, copies = fs.stat(dir), fs.stat(backup)
-    if not assets or not copies or (assets.dev == copies.dev and assets.ino == copies.ino) then return 1 end
-    local changed = 0
+    local source, copies = fs.stat(assets), fs.stat(backup)
+    if not source or not copies or (source.dev == copies.dev and source.ino == copies.ino) then return 1 end
+    -- PassWall2 updates and restarts share this lock. Every return ends the process and releases it.
+    local lock = nixio.open(api.LOCK_PREFIX .. "_sub_rule.lock", nixio.open_flags("rdwr", "creat"))
+    if not lock then return 2 end
+    if not assets_ready() then
+        if not lock:lock("tlock") then return 2 end
+        -- The update was killed halfway. The running core still has the old databases in memory.
+        for _, file in ipairs(files) do
+            if not complete(assets .. "/" .. file) and not restore(file) then
+                report("err", "Не удалось вернуть прежнюю базу %s", file)
+                return 1
+            end
+        end
+        record()
+        report("info", "Обновление geo-баз прервалось, прежние восстановлены")
+        return 2
+    end
+    local changed, stamps = 0, {}
     for _, file in ipairs(files) do
-        local st = fs.lstat(dir .. "/" .. file)
-        if not st or st.type ~= "reg" or st.size == 0 then return 1 end
-        changed = math.max(changed, st.ctime)
+        local st = fs.lstat(assets .. "/" .. file)
+        if not st or st.type ~= "reg" then return 1 end
+        changed, stamps[file] = math.max(changed, st.ctime), st.ino .. ":" .. st.ctime
     end
     local core = active_core(changed)
     if not core then return 2 end
-    -- PassWall2 restart waits for this lock. Do all network I/O before taking it.
-    local hashes = {}
+    -- PassWall2 restart waits for the lock. Read the files and the network before taking it.
+    if not installed(recorded) and not installed(checksum) then return 1 end
+    if not lock:lock("tlock") then return 2 end
     for _, file in ipairs(files) do
-        hashes[file] = checksum(file)
-        if not hashes[file] then return 1 end
-    end
-    local lock = nixio.open(api.LOCK_PREFIX .. "_sub_rule.lock", nixio.open_flags("rdwr", "creat"))
-    if not lock or not lock:lock("tlock") then return 2 end
-    -- All return paths exit the cleanup process, releasing the advisory lock.
-    local current = fs.lstat(pending)
-    if current and (not marker or current.ino ~= marker.ino or os.time() - current.ctime < 3600) then
-        return 1
-    end
-    for _, file in ipairs(files) do
-        local path = dir .. "/" .. file
-        local st = fs.lstat(path)
-        if not st or st.type ~= "reg" or st.ctime > changed or
-           not api.verify_sha256(path, hashes[file]) then return 1 end
+        local st = fs.lstat(assets .. "/" .. file)
+        if not st or st.ino .. ":" .. st.ctime ~= stamps[file] then return 1 end
     end
     if active_core(changed) ~= core then return 2 end
     local target = fs.lstat(backup)
     if not target or target.type ~= "dir" or target.dev ~= copies.dev or target.ino ~= copies.ino then
         return 1
     end
-    if current then fs.rmdir(pending) end
     local blocks = 0
     for _, file in ipairs(files) do
         local path = backup .. "/" .. file
@@ -139,8 +193,7 @@ local function cleanup()
     fs.rmdir(backup)
     lock:close()
     if blocks > 0 then
-        nixio.openlog("doxfie")
-        nixio.syslog("info", string.format("Удалены копии geo-баз, освобождено %.1f МиБ", blocks / 2048))
+        report("info", "Удалены копии geo-баз, освобождено %.1f МиБ", blocks / 2048)
     end
     return 0
 end
@@ -199,24 +252,52 @@ function api.log(level, ...)
     return log(level, ...)
 end
 
--- PassWall2 reports success even if moving a downloaded file to flash failed.
-local call, move_failed = api.sys.call, false
+-- PassWall2 ignores a failed move to flash and commits its settings right after it. On a full
+-- flash that commit leaves a truncated configuration, so put the previous file back at once.
+-- Its restart waits until the files are checked.
+local call, restart, fresh, failed = api.sys.call, nil, false, false
 api.sys.call = function(command, ...)
-    -- PassWall2 keeps the umask of its restart, and its dnsmasq must read dhcp-hosts.
-    command = command:gsub("^/etc/init%.d/passwall2 restart", "umask 022; %0")
+    if command:find("^/etc/init%.d/passwall2 restart") then
+        -- PassWall2 keeps the umask of its restart, and its dnsmasq must read dhcp-hosts.
+        restart = "umask 022; " .. command
+        return 0
+    end
+    local file = command:match("mv %-f /tmp/(geo%w+%.dat) ")
+    if not file then return call(command, ...) end
+    local hash = sha256("/tmp/" .. file)
     local status = call(command, ...)
-    if status ~= 0 and command:find("mv -f /tmp/geo", 1, true) then
-        move_failed = true
+    if status == 0 and hash and api.verify_sha256(assets .. "/" .. file, hash) then
+        fresh = true
+    else
+        failed = true
+        os.remove("/tmp/" .. file)
+        report("err", restore(file) and "Новая база %s не поместилась, прежняя восстановлена" or
+            "Не удалось записать базу %s", file)
     end
     return status
 end
+local save = api.uci_save_c
+api.uci_save_c = function(...)
+    local space = fs.statvfs("/etc")
+    if space and space.bavail * space.frsize < 256 * 1024 then
+        api.uci:revert(api.c_config)
+        return
+    end
+    return save(...)
+end
 
--- Protect rollback files across a timeout, failed update or package upgrade.
-fs.mkdir(pending)
 arg = { "log", "geoip,geosite" }
+-- PassWall2 leaves with 0 when another update is running. Nothing was updated then.
+local exit = os.exit
+os.exit = function() exit(1) end
 dofile("/usr/share/passwall2/rule_update.lua")
-if move_failed or not (found.geoip and found.geosite and assets_ready()) then os.exit(1) end
-fs.rmdir(pending)
-os.remove("/etc/doxfie-components/geo")
--- The scheduler verifies the installed files after the asynchronous restart.
+os.exit = exit
+
+-- Without both databases a restart would stop the VPN, and the running core does not read them again.
+if not assets_ready() then os.exit(1) end
+record()
 os.remove("/tmp/doxfie-geo-retry")
+if restart and fresh then call(restart) end
+if failed or not (found.geoip and found.geosite) then os.exit(1) end
+-- The scheduler deletes the copies after the restart.
+os.remove("/etc/doxfie-components/geo")

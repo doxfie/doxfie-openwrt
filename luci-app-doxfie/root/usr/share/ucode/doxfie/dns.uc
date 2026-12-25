@@ -253,7 +253,7 @@ function active(urls) {
 }
 
 function restart(urls) {
-	if (system('timeout 8 /etc/init.d/https-dns-proxy restart >/dev/null 2>&1') != 0) return false;
+	if (system('umask 022; timeout 8 /etc/init.d/https-dns-proxy restart >/dev/null 2>&1') != 0) return false;
 	for (let i = 0; i < 30; i++) {
 		if (active(urls)) return true;
 		sleep(250);

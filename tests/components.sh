@@ -52,10 +52,11 @@ cmp "$component_work/before" "$component_work/after"
 [ ! -e /lib/apk/db/scripts.tar.gz.tmp.355 ] && [ ! -e /usr/bin/.apk.0123456789 ] && [ -x /usr/bin/xray ] && [ -x /usr/share/passwall2/app.sh ]
 echo 'ok restore'
 # The interrupted restore starts over, and a damaged snapshot is refused.
+component_intact
 component_restore
 sums | cmp "$component_work/before" -
 echo x >>"$component_prev/world"
-if component_restore; then exit 1; fi
+if component_intact; then exit 1; fi
 sums | cmp "$component_work/before" -
 component_forget
 [ ! -e /etc/doxfie-components/state ] && [ ! -e /etc/doxfie-components/prev ]

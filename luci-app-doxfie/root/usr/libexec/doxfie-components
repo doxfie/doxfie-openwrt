@@ -16,6 +16,25 @@ component_version() {
 
 component_error() { echo "$*" >&2; return 1; }
 
+# Shared by the installer and the updates. A killed process cannot remove the lock, so it
+# holds the owner's pid and start time. Embedded in install.sh, see tests/zapret-sync.sh.
+install_lock() {
+  local lock=/tmp/doxfie-install.lock owner
+  if ! mkdir "$lock" 2>/dev/null; then
+    owner=$(cat "$lock/owner" 2>/dev/null) || owner=
+    if [ -n "$owner" ]; then
+      [ "$(awk '{print $1, $22}' "/proc/${owner%% *}/stat" 2>/dev/null)" != "$owner" ] || return 1
+    else
+      # Versions before 1.1.29 leave no owner.
+      [ -n "$(find "$lock" -maxdepth 0 -mmin +30 2>/dev/null)" ] || return 1
+    fi
+    rm -f "$lock/owner"
+    rmdir "$lock" 2>/dev/null && mkdir "$lock" 2>/dev/null || return 1
+  fi
+  awk '{print $1, $22}' "/proc/$$/stat" >"$lock/owner"
+}
+install_unlock() { rm -f /tmp/doxfie-install.lock/owner; rmdir /tmp/doxfie-install.lock; }
+
 component_free() { df -Pk "$1" | awk 'NR==2 {print $4}'; }
 
 component_root() { if [ -d /overlay/upper ]; then echo /overlay; else echo /; fi; }
@@ -271,10 +290,13 @@ component_snapshot() {
   echo pending >"$component_state.tmp" && mv "$component_state.tmp" "$component_state" && sync
 }
 
+component_intact() {
+  (cd "$component_prev" && [ -s sums ] && sha256sum -c sums >/dev/null 2>&1)
+}
+
 # Idempotent: a power cut here leaves the journal in place for the next boot.
 component_restore() {
   local file name
-  (cd "$component_prev" && [ -s sums ] && sha256sum -c sums >/dev/null 2>&1) || return 1
   # Unfinished files of the interrupted apk may occupy the flash.
   find /etc /lib /usr /www -xdev -type f -name '.apk.*' -exec rm -f {} +
   rm -f /lib/apk/db/*.tmp.* /etc/apk/*.tmp.*
@@ -313,9 +335,19 @@ component_result() {
   [ -z "$2" ] || logger -t doxfie "$2"
 }
 
+# Check the snapshot while the VPN still works. A damaged one can never be restored.
 component_rollback() {
+  component_intact || {
+    component_forget
+    component_error 'Копия прежних версий Xray и PassWall2 повреждена, вернуть их нельзя. Повтори обновление'
+    return 1
+  }
   /etc/init.d/passwall2 stop >/dev/null 2>&1
-  component_restore || { component_error 'Не удалось вернуть прежние версии Xray и PassWall2. Перезагрузи роутер, восстановление повторится'; return 1; }
+  component_restore || {
+    component_restart
+    component_error 'Не удалось вернуть прежние версии Xray и PassWall2. Перезагрузи роутер, восстановление повторится'
+    return 1
+  }
   if component_restart; then
     component_forget
     return 0
@@ -376,9 +408,12 @@ component_main() {
   case "${1:-}" in
     update)
       [ -s "$component_lock" ] || exit 0
-      mkdir /tmp/doxfie-install.lock 2>/dev/null || { echo 'Установка уже выполняется'; exit 1; }
-      trap 'rm -rf /tmp/doxfie-components; rmdir /tmp/doxfie-install.lock' EXIT
-      rm -rf /tmp/doxfie-components
+      # Another installation is not a failed attempt: doxfie-cron may repeat this in a minute.
+      install_lock || { rm -f /tmp/doxfie-components-retry; echo 'Установка уже выполняется'; exit 1; }
+      trap 'rm -rf /tmp/doxfie-components; install_unlock' EXIT
+      trap 'exit 1' HUP INT TERM
+      # Without a result an interrupted update counts as pending again.
+      rm -rf /tmp/doxfie-components /etc/doxfie-components/status
       mkdir /tmp/doxfie-components || exit 1
       if component_update >/tmp/doxfie-components/log 2>&1; then
         component_result done ''
@@ -395,6 +430,9 @@ component_main() {
         if [ -s "$component_prev/system" ] && ! cmp -s "$component_prev/system" /etc/openwrt_release; then
           # Another firmware brought its own packages.
           component_forget
+        elif ! component_intact; then
+          component_forget
+          component_result failed 'Обновление Xray и PassWall2 прервалось, копия прежних версий повреждена'
         elif component_restore; then
           component_forget
           component_result failed 'Обновление Xray и PassWall2 прервалось, прежние версии восстановлены'

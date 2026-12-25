@@ -8,7 +8,7 @@ umask 077
 work=/tmp/etc/passwall2
 [ -f "$work/PSW2_RULE.nft" ] || exit 0
 
-for chain in PSW2_MANGLE PSW2_MANGLE_V6; do
+rules=$(for chain in PSW2_MANGLE PSW2_MANGLE_V6; do
 	nft -a list chain inet passwall2 "$chain" 2>/dev/null | awk -v chain="$chain" '
 		match($0, /meta mark 0x[0-9a-f]+ tproxy /) {
 			value = substr($0, RSTART + 10, RLENGTH - 18)
@@ -31,6 +31,22 @@ for chain in PSW2_MANGLE PSW2_MANGLE_V6; do
 			}
 		}
 	'
-done | nft -f - || exit 1
+done)
+
+if [ -z "$rules" ]; then
+	# A stop deletes the chains before the files. There is nothing to check then.
+	current=$(nft list chain inet passwall2 PSW2_MANGLE 2>/dev/null) || exit 0
+	case "$current" in
+		*'_white meta mark != '*) ;;
+		*) logger -t doxfie -p daemon.warn 'В правилах PassWall2 нет проверки прямых адресов, списки с IP могут не открываться' ;;
+	esac
+elif ! printf '%s\n' "$rules" | nft -f -; then
+	# The rules may be changing right now. Report only the first failure after a start.
+	if [ -d "$work" ] && [ ! -f "$work/doxfie-lists.failed" ]; then
+		: >"$work/doxfie-lists.failed"
+		logger -t doxfie -p daemon.err 'Не удалось исправить правила PassWall2 для списков с IP'
+	fi
+	exit 1
+fi
 
 [ ! -d "$work" ] || : >"$work/doxfie-lists"

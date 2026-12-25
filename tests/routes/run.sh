@@ -31,7 +31,14 @@ if [ ! -f /tmp/restarted ]; then
 fi
 exit 0
 EOF
-chmod +x etc/init.d/passwall2
+# Report a full flash while /tmp/full exists.
+cat >bin/df <<'EOF'
+#!/bin/sh
+free=100000
+[ ! -f /tmp/full ] || free=200
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted\nflash 100000 0 %s 0%% /\n' "$free"
+EOF
+chmod +x etc/init.d/passwall2 bin/df
 
 # Exercise private worker functions without invoking the job dispatcher.
 worker=/usr/libexec/doxfie-worker
