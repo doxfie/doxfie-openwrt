@@ -430,7 +430,7 @@ return view.extend({
 				const shown = new Set(results(previous).map(element => element.textContent));
 				return next => results(next).filter(element => !shown.has(element.textContent));
 			});
-		ui.run = async (action, payload, success, { refresh = true, key = action, start } = {}) => {
+		ui.run = async (action, payload, success, { refresh = true, key = action, start, settle, redraw: redrawResult = draw } = {}) => {
 			if (ui.busy)
 				return null;
 			const originId = document.activeElement?.id;
@@ -445,7 +445,7 @@ return view.extend({
 				ui.services = null;
 				ui.serviceCheckState = null;
 			}
-			const redraw = action === 'panel_check' ? drawCheck : draw;
+			const redraw = action === 'panel_check' ? drawCheck : redrawResult;
 			redraw();
 			const progress = action === 'dns_change' ? reply => {
 				if (reply.phase)
@@ -524,6 +524,7 @@ return view.extend({
 				if (reply.state === 'done' && !ui.panelChecked)
 					reply = { state: 'unknown', message: 'Не удалось прочитать результат проверки обновлений' };
 			}
+			settle?.(reply);
 			ui.busy = false;
 			pendingAction = null;
 			if (reply.state === 'done' || reply.state === 'preview') {
