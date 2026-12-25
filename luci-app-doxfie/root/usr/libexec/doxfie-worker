@@ -441,6 +441,23 @@ function curl_userinfo(value) {
 	return replace(value, /[^A-Za-z0-9._~-]/g, byte => sprintf('%%%02X', ord(byte)));
 }
 
+// Xray can replace the proxy address with the site name it sees in an HTTP proxy request.
+// Send the check directly, the way Xray itself connects to a proxy.
+function direct_proxy_path(addresses, port) {
+	const table = 'inet doxfie_proxy_test';
+	system('nft delete table ' + table + ' 2>/dev/null');
+	if (!length(addresses))
+		return;
+	let rules = 'add table ' + table + '\n' +
+		'add chain ' + table + ' output { type route hook output priority -175; policy accept; }\n';
+	for (let address in addresses)
+		rules += 'add rule ' + table + ' output ' + (length(iptoarr(address)) == 16 ? 'ip6' : 'ip') +
+			' daddr ' + address + ' tcp dport ' + port + ' meta mark set meta mark or 0xff\n';
+	const nft = popen('nft -f - 2>/dev/null', 'w');
+	nft?.write(rules);
+	nft?.close();
+}
+
 function test_proxy(data) {
 	const ctx = cursor();
 	const previewing = data.action == 'proxy_preview';
@@ -461,23 +478,24 @@ function test_proxy(data) {
 	const scheme = kind == 'socks5' ? 'socks5h' : kind;
 	const credentials = username ? curl_userinfo(username) + ':' + curl_userinfo(password) + '@' : '';
 	let config = 'proxy = "' + scheme + '://' + credentials + (sni ?? curl_address(host)) + ':' + port + '"\n';
-	if (sni && sni != host) {
-		// Resolve the transport endpoint while curl verifies the certificate against the SNI.
-		const addresses = iptoarr(host) ? [host] : uniq(map(addrinfo(host, null, { socktype: SOCK_STREAM }) ?? [],
-			entry => entry.addr?.address));
-		const endpoints = map(filter(addresses, address => address && iptoarr(address)), curl_address);
-		if (!length(endpoints))
-			return { state: 'proxy_dns_failed' };
-		config += 'resolve = "' + sni + ':' + port + ':' + join(',', endpoints) + '"\n';
-	}
+	const addresses = iptoarr(host) ? [host] : filter(uniq(map(addrinfo(host, null, { socktype: SOCK_STREAM }) ?? [],
+		entry => entry.addr?.address)), address => address && iptoarr(address));
+	if (!length(addresses))
+		return { state: 'proxy_dns_failed' };
+	// Resolve the endpoint once. For HTTPS curl verifies the certificate against the SNI.
+	if (sni || !iptoarr(host))
+		config += 'resolve = "' + (sni ?? host) + ':' + port + ':' + join(',', map(addresses, curl_address)) + '"\n';
 	// Credentials stay in the private job directory. Curl's raw error message stays in memory.
 	if (!writefile(job + '/curl.conf', config))
 		return { state: 'failed' };
+	// FakeDNS addresses only work inside PassWall2.
+	direct_proxy_path(filter(addresses, address => !match(address, /^(198\.1[89]\.|2001:2:)/)), port);
 	const response = trim(run('LC_ALL=C curl --disable --silent --noproxy "" --proto "=https" ' +
 		'--connect-timeout 5 --max-time 12 --max-filesize 4096 --config /tmp/doxfie-job/curl.conf ' +
 		'--output /tmp/doxfie-job/trace --write-out "%{http_connect} %{http_code} %{time_total} %{exitcode} %{time_appconnect} %{proxy_ssl_verify_result}\n%{errormsg}" ' +
 		'https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null'));
 	unlink(job + '/curl.conf');
+	direct_proxy_path([]);
 	const timing = match(response, /^([0-9]{3}) ([0-9]{3}) ([0-9.]+) ([0-9]+) ([0-9.]+) ([0-9]+)(\n|$)/);
 	if (!timing)
 		return { state: 'failed' };
