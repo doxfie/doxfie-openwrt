@@ -311,12 +311,12 @@ function compactSwitch(label, id, checked, disabled, onChange, attributes = {}) 
 	return button;
 }
 
-function motionTiming(element) {
+function motionTiming(element, ease = '--ease-smooth') {
 	if (!element?.animate || !motionAllowed.matches)
 		return null;
 	const style = getComputedStyle(element);
 	const duration = parseFloat(style.getPropertyValue('--duration-normal'));
-	const easing = style.getPropertyValue('--ease-smooth').trim();
+	const easing = style.getPropertyValue(ease).trim();
 	return duration && easing ? { duration, easing } : null;
 }
 
@@ -388,7 +388,8 @@ function suspendAnchoring(element) {
 function heightMotion(element) {
 	if (element)
 		suspendAnchoring(element);
-	const timing = motionTiming(element);
+	// Match the CSS transition of expandable lists.
+	const timing = motionTiming(element, '--ease-standard');
 	if (!timing)
 		return null;
 	const height = getComputedStyle(element).height;

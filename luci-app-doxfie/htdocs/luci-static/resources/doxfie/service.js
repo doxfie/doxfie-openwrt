@@ -19,6 +19,11 @@ function logContent(text, onlyErrors) {
 	return text || emptyList(onlyErrors ? 'В журнале нет ошибок' : 'Журнал пуст', { inline: true });
 }
 
+// The package revision matters only when the same version was rebuilt.
+function versionLabel(version) {
+	return version?.replace(/-r1$/, '') ?? '—';
+}
+
 function serviceAction(description, button) {
 	const entry = actionRow(description, button);
 	entry.classList.add('dx-service-action');
@@ -66,7 +71,7 @@ function serviceTab(data, ui) {
 	const { management } = data;
 	return [
 		section('DoxfieVPN', [
-			serviceAction('Версия ' + (management.versions.doxfie ?? '—'),
+			serviceAction('Версия ' + versionLabel(management.versions.doxfie),
 				make('Проверить обновления', 'panel_check', '', 'Проверяем…')),
 			...ui.errors('panel_check'),
 			...panelUpdate(management, ui, disabled),
@@ -100,7 +105,7 @@ function serviceTab(data, ui) {
 		]),
 		section('Информация', [
 			...Object.entries({ passwall: 'PassWall2', xray: 'Xray' }).map(([key, label]) =>
-				row(label, data.management.versions[key] ?? '—')),
+				row(label, versionLabel(data.management.versions[key]))),
 			linkRow('Инструкция', 'https://github.com/doxfie/doxfie-openwrt'),
 			linkRow('Расширенные настройки PassWall2', passwall + '/settings')
 		]),
@@ -120,7 +125,7 @@ function releaseNotes(update) {
 	const history = update.history ?? [];
 	return [update, ...history].filter(release => release.changes.length).map(release =>
 		E('div', { class: 'dx-update-release' }, [
-			...(history.length ? [E('h3', {}, release.version)] : []),
+			...(history.length ? [E('h3', {}, versionLabel(release.version))] : []),
 			E('ul', {}, release.changes.map(change => E('li', {}, change)))
 		]));
 }
@@ -176,7 +181,7 @@ async function offerPanelUpdate(ui) {
 	const error = E('div', { class: 'dx-update-error', role: 'alert' });
 	const installed = await confirmDialog({
 		title: 'Доступно обновление DoxfieVPN',
-		text: 'Версия ' + versions.doxfie + ' → ' + update.version,
+		text: 'Версия ' + versionLabel(versions.doxfie) + ' → ' + versionLabel(update.version),
 		content: E('div', { class: 'dx-update', tabindex: '-1', role: 'region', 'aria-label': 'Изменения' }, [...releaseNotes(update), error]),
 		cancel: 'Позже', confirm: 'Обновить', pending: 'Обновляем…',
 		onCancelButton: () => remindLater(ui, update.version),
@@ -206,7 +211,7 @@ function panelUpdate(management, ui, disabled) {
 	}, disabled, 'Обновляем…', { icon: 'rotate-cw' });
 	return [E('div', { class: 'dx-update' }, [
 		E('div', { class: 'dx-update-version', role: 'status' }, [
-			E('strong', {}, 'Доступна новая версия DoxfieVPN ' + update.version), install
+			E('strong', {}, 'Доступна новая версия DoxfieVPN ' + versionLabel(update.version)), install
 		]),
 		...updateDetails(update, ui),
 		...ui.errors('panel_update')
@@ -253,7 +258,7 @@ function logCard(ui) {
 	const content = E('div', { class: 'dx-list-content' }, [
 		switchRow('Только ошибки', ui.onlyErrors, state => ui.showLogs(state), ui.busy, 'dx-log-errors'),
 		...ui.errors('logs'), log,
-		E('div', { class: 'dx-row' }, copyButton({
+		E('div', { class: 'dx-row dx-log-actions' }, copyButton({
 			action: 'log_copy', label: 'Скопировать журнал', success: 'Журнал скопирован', text: 'Скопировать',
 			feedbackMs: 2000, disabled: ui.busy || !ui.logs?.length, copy: ui.copyLog
 		}))

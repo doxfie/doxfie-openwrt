@@ -743,7 +743,7 @@ body:has(> .dx-modal) { overflow: hidden; }
 	.dx .dx-proxy-form .dx-note { margin-inline-start: calc(var(--row-gutter) + 152px); }
 }
 .dx .dx-proxy-form .dx-proxy-invalid { color: var(--error); }
-.dx .dx-proxy-actions { justify-content: flex-end; gap: 8px; }
+:is(.dx-proxy-actions, .dx-log-actions).dx-row { justify-content: flex-end; gap: 8px; }
 .dx .dx-proxy-actions > :first-child { margin-inline-end: auto; }
 @media (max-width: 600px) {
 	.dx .dx-proxy-field { grid-template-columns: minmax(0, 1fr); gap: 5px; }

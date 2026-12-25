@@ -126,8 +126,8 @@ function servers(ui, pingButton, results, checking) {
 	return [
 		section('Серверы из подписки', nodeRows),
 		...dnsCard(ui, checking),
-		...(data.xray ? [connectionSettings(data, busy, ui)] : []),
-		personalProxies(data, busy, ui)
+		personalProxies(data, busy, ui),
+		...(data.xray ? [connectionSettings(data, busy, ui)] : [])
 	];
 }
 
