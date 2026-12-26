@@ -447,7 +447,7 @@ expect(strict_shared_target(c, auto) == '_blackhole', 'auto missing peer');
 // Moving one service to auto must not change another manual or protected route.
 expect(settings.restore_passwall(original), 'restore auto fixture');
 c = cursor();
-mocknode(c, 'extra', 'DE [RU-bridge]', 'sub', '443');
+mocknode(c, 'extra', '🇷🇺 Россия', 'sub', '443');
 mocknode(c, 'outside', 'Other [RU-bridge]', 'other', '443');
 const group = settings.auto_plan(c, settings.active_profile(c), settings.route_nodes(c).nodes);
 expect(length(group.ids) == 2 && index(group.ids, 'srv') >= 0 && index(group.ids, 'extra') >= 0,

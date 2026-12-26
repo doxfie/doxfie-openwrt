@@ -245,7 +245,7 @@ function listCard(data, ui, list) {
 					entries.scrollTop = view.scroll;
 			});
 	}
-	const [, target] = control('Сервер', choices, current.target,
+	const { field: target, select: targetSelect } = dxComponents.routeControl(choices, current.target,
 		value => {
 			const resize = heightMotion(card);
 			view.scroll = entries.scrollTop;
@@ -316,7 +316,7 @@ function listCard(data, ui, list) {
 			const context = ' «' + name + '»';
 			input.setAttribute('aria-label', 'Записи списка' + context);
 			search.setAttribute('aria-label', 'Поиск по списку' + context);
-			target.setAttribute('aria-label', 'Сервер для списка' + context);
+			targetSelect.setAttribute('aria-label', 'Сервер для списка' + context);
 			toggle.setAttribute('aria-label', 'Записи списка' + context);
 		},
 		change: name => {

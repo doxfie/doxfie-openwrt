@@ -3,7 +3,7 @@
 'require doxfie.components as dxComponents';
 'require doxfie.routing as dxRouting';
 
-const { buttonControl, compactSwitch, confirmDialog, confirmRestart, control, emptyList } = dxComponents;
+const { buttonControl, compactSwitch, confirmDialog, confirmRestart, routeControl, emptyList } = dxComponents;
 const { sharedRoute, siteChoices, defaultTarget } = dxRouting;
 
 function presetSwitch(label, checked, onChange, disabled, id, protectionFor) {
@@ -144,18 +144,18 @@ function presetRows(data, ui, wizard) {
 			const blocked = preset.target === '_blackhole';
 			const values = siteChoices(data, !!data.shunt?.shared?.auto_available || preset.target === sharedRoute, preset.target);
 			const selected = values.some(([value]) => value === preset.target) ? preset.target : '';
-			const [serverLabel, select] = control('Сервер для ' + name, values, selected,
+			const { field, select } = routeControl(values, selected,
 				target => ui.editConfig(config => { config.presets.find(row => row.id === id).target = target; }, wizard),
 				presetDisabled, 'dx-p-target-' + id, 'Выбрать сервер');
-			select.setAttribute('aria-label', serverLabel.textContent);
+			select.setAttribute('aria-label', 'Сервер для ' + name);
 			if (blocked)
 				select.title = current.locked ? 'Доступ закрыт. Сними замок и выбери сервер' : 'Доступ закрыт. Выбери сервер';
-			select.classList.toggle('dx-preset-blocked', blocked);
+			field.classList.toggle('dx-preset-blocked', blocked);
 			if (invalid)
 				select.setAttribute('aria-invalid', 'true');
 			controls.push(current.locked || (current.lockable && !wizard) ? E('div', { class: 'dx-preset-server' }, [
-				select, presetLock(ui, current, name, disabled || !current.owned)
-			]) : select);
+				field, presetLock(ui, current, name, disabled || !current.owned)
+			]) : field);
 		}
 		rows.push(E('div', { class: 'dx-row dx-preset-row' + (protectedRow ? ' dx-preset-row-protected' : '') }, controls));
 		if (preset.enabled && !wizard)

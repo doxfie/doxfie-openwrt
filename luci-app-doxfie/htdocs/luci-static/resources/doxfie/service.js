@@ -347,6 +347,7 @@ function updateSchedule({ auto_updates: sources, subscription, router_clock: clo
 	const saved = commonSchedule(sources);
 	const item = { ...(ui.updateDraft ?? saved) };
 	function changed() {
+		syncTime();
 		const dirty = item.enabled !== saved.enabled || item.scheduled !== saved.scheduled;
 		ui.updateDraft = dirty ? { ...item } : null;
 		ui.updateScheduleBar();
@@ -355,6 +356,12 @@ function updateSchedule({ auto_updates: sources, subscription, router_clock: clo
 		'aria-label': 'Время автообновления', required: '' });
 	time.value = item.scheduled;
 	time.disabled = disabled || !item.enabled;
+	const field = dxComponents.touchField(time, 'dx-input dx-update-time');
+	function syncTime() {
+		if (field !== time)
+			field.firstElementChild.textContent = time.value || '--:--';
+	}
+	syncTime();
 	time.addEventListener('input', () => {
 		item.scheduled = time.value;
 		changed();
@@ -369,7 +376,7 @@ function updateSchedule({ auto_updates: sources, subscription, router_clock: clo
 	return section('Обновления', [
 		...rows,
 		settingRow('Автообновление', 'Каждый день по времени роутера' + (clock?.zone ? ' (' + clock.zone + ')' : ''),
-			E('div', { class: 'dx-schedule-controls' }, [time, toggle]), { control: toggle.id })
+			E('div', { class: 'dx-schedule-controls' }, [field, toggle]), { control: toggle.id })
 	]);
 }
 

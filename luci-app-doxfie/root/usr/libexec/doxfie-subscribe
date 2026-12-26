@@ -65,7 +65,7 @@ if data.action == "preview" then
 	local flag = "\240\159\135[\166-\191]"
 	local word = "[\208\209][\128-\191]"
 	local function eligible(label)
-		if label:find("LTE", 1, true) or label:find("YandexCDN", 1, true) or label:find("Автовыбор", 1, true) or label:find("для поездок", 1, true) then return false end
+		if label:find("LTE", 1, true) or label:find("YandexCDN", 1, true) or label:find("Автовыбор", 1, true) then return false end
 		local country = label:match("^" .. flag .. flag .. " ([^%s]+)$")
 		return label:find("[RU-bridge]", 1, true) or (country and country:gsub(word, "") == "")
 	end
@@ -73,6 +73,11 @@ if data.action == "preview" then
 		local authority, label = line:match("^vless://([^#]+)#(.+)$")
 		if authority and authority:match("^[0-9a-fA-F%-]+@[^%s]+") then
 			label = api.UrlDecode(label)
+			-- PassWall2 reads the fragment again. Keep its route name identical to the preview.
+			if label == "🇷🇺 Россия [для поездок за границу]" or label == "🇷🇺 Россия [для поездок]" then
+				label = "🇷🇺 Россия"
+				line = "vless://" .. authority .. "#" .. api.UrlEncode(label)
+			end
 			if eligible(label) and not label:find("%c") and #label < 240 and not seen[label] then
 				seen[label] = true
 				table.insert(names, label)

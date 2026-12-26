@@ -307,6 +307,11 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx .dx-row + button.dx-link-row { border-top: 1px solid var(--line); }
 .dx button.dx-link-row:disabled { opacity: 1; cursor: default; }
 .dx .dx-link-row .dx-step-check { display: inline-block; vertical-align: middle; width: 16px; height: 16px; margin-inline-start: 6px; }
+.dx [data-dns-card] .dx-link-row .dx-label { flex: none; white-space: nowrap; }
+.dx [data-dns-card] .dx-link-row .dx-value { flex: 1; max-width: none; }
+.dx [data-dns-card] [aria-pressed="false"] .dx-step-check { visibility: hidden; }
+.dx-dns-summary { align-items: center; }
+.dx-dns-summary > [aria-hidden] { visibility: hidden; }
 .dx .dx-link-row { color: var(--text); text-decoration: none; }
 .dx .dx-link-row:not(:disabled):is(:hover, :focus-visible), .dx a.dx-link-row:focus { color: var(--text); background: var(--row-hover); text-decoration: none; }
 .dx .dx-link-row:hover .dx-chevron { border-color: var(--muted); }
@@ -366,10 +371,13 @@ body:has(> .dx-modal) { overflow: hidden; }
 	.dx .dx-setting .dx-backup-actions > .dx-button { flex: 1 1 auto; --icon-gap: 6px; padding-inline: 8px; }
 }
 .dx-schedule-controls { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
-.dx .dx-update-time { flex: none; width: 7.5em; height: var(--control-height); min-height: var(--control-height); padding: 0 6px; font-size: var(--size-control); }
+.dx .dx-update-time { flex: none; width: 90px; height: var(--control-height); min-height: var(--control-height); padding: 0 6px; font-size: var(--size-control); }
 .dx .dx-update-time:disabled { opacity: .6; }
 /* Chrome hides the clock of a disabled field. Keep it while another action runs. */
 .dx .dx-update-time.dx-held::-webkit-calendar-picker-indicator { visibility: visible; }
+.dx .dx-touch-field.dx-update-time { flex: none; padding: 0 8px; justify-content: space-between; line-height: 1; }
+.dx .dx-touch-field.dx-update-time::after { content: ''; pointer-events: none; }
+.dx .dx-touch-field.dx-update-time::after,
 .dx .dx-update-time::-webkit-calendar-picker-indicator {
 	width: var(--icon-sm);
 	height: var(--icon-sm);
@@ -379,7 +387,13 @@ body:has(> .dx-modal) { overflow: hidden; }
 }
 @media (max-width: 560px) {
 	.dx .dx-update-source { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; row-gap: 2px; }
-	.dx .dx-update-source > .dx-dot { grid-row: 1 / 3; }
+	.dx .dx-update-source > .dx-dot {
+		grid-area: 1 / 1;
+		align-self: start;
+		font: var(--body-font);
+		margin-block-start: .5lh;
+		transform: translateY(-50%);
+	}
 	.dx .dx-update-source > .dx-value { grid-area: 2 / 2; max-width: none; text-align: start; font: var(--help-font); }
 	.dx .dx-update-source > button { grid-area: 1 / 3 / 3; }
 }
@@ -434,7 +448,19 @@ body:has(> .dx-modal) { overflow: hidden; }
 	.dx .dx-sub-link-row .dx-sub-link { transition: border-color var(--motion-fast), color var(--motion-fast); }
 	.dx-swap-icon::before, .dx-swap-icon::after { transition: opacity var(--motion-fast); }
 }
-.dx :is(.dx-input, .dx-route-select):focus {
+.dx .dx-touch-field { position: relative; display: flex; align-items: center; }
+.dx .dx-touch-field > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dx .dx-touch-field > :is(select, input) {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	margin: 0;
+	opacity: 0;
+	font-size: var(--size-touch);
+}
+.dx .dx-touch-field:has(> :disabled) { opacity: .5; }
+.dx :is(.dx-input, .dx-route-select):focus, .dx .dx-touch-field:focus-within {
 	/* LuCI Bootstrap sets the focus border with !important. */
 	border-color: var(--field-focus) !important;
 	outline: none;
@@ -843,7 +869,8 @@ body:has(> .dx-modal) { overflow: hidden; }
 	.dx .dx-preset-help { transition: opacity var(--motion-fast), visibility var(--duration-fast); }
 }
 .dx .dx-preset-row .dx-preset-blocked { color: var(--bad); }
-.dx .dx-preset-row select[aria-invalid="true"] { border-color: var(--bad); }
+.dx .dx-preset-row select[aria-invalid="true"],
+.dx .dx-preset-row .dx-touch-field:has(> select[aria-invalid="true"]) { border-color: var(--bad); }
 .dx .dx-proxy-override-warning { display: block; min-height: 0; margin: 0; }
 .dx .dx-proxy-override-warning a { color: var(--accent); text-decoration: underline; }
 .dx .dx-log { margin: 0; max-height: 270px; padding: 12px var(--row-gutter); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); background: var(--seg); }

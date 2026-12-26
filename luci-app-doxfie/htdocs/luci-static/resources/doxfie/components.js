@@ -224,6 +224,23 @@ function labeled(label, input) {
 }
 
 function control(label, values, selected, onChange, disabled, id, placeholder) {
+	const { select } = routeControl(values, selected, onChange, disabled, id, placeholder, false);
+	return labeled(label, select);
+}
+
+// Keep the native picker and its accessible name, but draw the closed value consistently on touch screens.
+function touchField(input, className) {
+	if (!matchMedia('(pointer: coarse) and (forced-colors: none)').matches)
+		return input;
+	const caption = E('span', { 'aria-hidden': 'true' });
+	input.classList.remove(...className.split(' '));
+	return E('span', { class: 'dx-touch-field ' + className }, [caption, input]);
+}
+
+function routeControl(values, selected, onChange, disabled, id, placeholder, showCaption = true) {
+	const desktop = window.HTMLSelectedContentElement && CSS.supports('appearance', 'base-select') &&
+		CSS.supports('selector(::picker(select))') &&
+		matchMedia('(hover: hover) and (pointer: fine) and (forced-colors: none)').matches;
 	const options = [];
 	let group;
 	for (const [value, text, meta] of values) {
@@ -236,7 +253,7 @@ function control(label, values, selected, onChange, disabled, id, placeholder) {
 		if (meta?.group) {
 			if (group?.label !== meta.group) {
 				group = E('optgroup', { label: meta.group });
-				if (window.HTMLSelectedContentElement)
+				if (desktop)
 					group.append(E('legend', {}, meta.group));
 				options.push(group);
 			}
@@ -250,22 +267,28 @@ function control(label, values, selected, onChange, disabled, id, placeholder) {
 		options.unshift(E('option', { value: '', disabled: '' }, [placeholder]));
 	const select = E('select', { id, class: 'dx-route-select' }, options);
 	// In customizable selects, constrain the closed label without clipping the picker.
-	if (window.HTMLSelectedContentElement && select.querySelector('optgroup'))
+	if (desktop && select.querySelector('optgroup'))
 		select.prepend(buttonControl([E('selectedcontent')], null, false, 'dx-selected-label'));
 	select.value = selected;
 	select.disabled = !!disabled;
-	const syncIcon = () => {
+	const field = showCaption ? touchField(select, 'dx-route-select') : select;
+	const caption = field !== select && field.firstElementChild;
+	const syncSelection = () => {
 		const option = select.selectedOptions[0];
+		if (caption)
+			caption.textContent = option?.textContent ?? '';
 		for (const type of ['dx-has-flag', 'dx-has-icon'])
-			select.classList.toggle(type, !!option?.classList.contains(type));
-		select.style.setProperty('--route-icon', option?.style.getPropertyValue('--route-icon') || '');
+			field.classList.toggle(type, !!option?.classList.contains(type));
+		field.style.setProperty('--route-icon', option?.style.getPropertyValue('--route-icon') || '');
 	};
-	syncIcon();
+	syncSelection();
+	if (caption)
+		select.addEventListener('input', syncSelection);
 	select.addEventListener('change', () => {
-		syncIcon();
+		syncSelection();
 		onChange(select.value);
 	});
-	return labeled(label, select);
+	return { field, select };
 }
 
 function localSwitch(label, enabled, onChange, disabled, id) {
@@ -735,7 +758,7 @@ function editKeys(field, input, accept, cancel) {
 }
 
 return baseclass.extend({
-	compactSwitch, heightMotion, redrawCard, redrawResults, suspendAnchoring, disclosure, confirmDialog, control, copyButton, copyText, motionAllowed,
+	compactSwitch, heightMotion, redrawCard, redrawResults, suspendAnchoring, disclosure, confirmDialog, control, routeControl, touchField, copyButton, copyText, motionAllowed,
 	buttonControl, actionButton, pendingButton, actionRow, emptyList, listIntro, segments, checkDescription, editKeys, editButton, editableName, section, editInput, statusTransition, row, dot, linkRow,
 	latencyValue, checkedServices, confirmDeleteList, confirmRestart, labeled, described, settingRow, localSwitch, switchRow,
 	connectionWarning

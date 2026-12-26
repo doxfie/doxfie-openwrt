@@ -6,38 +6,79 @@
 'require doxfie.proxies as dxProxies';
 'require doxfie.api as dxApi';
 
-const { buttonControl, actionButton, confirmDialog, row, emptyList, actionRow, checkDescription, section, latencyValue } = dxComponents;
+const { buttonControl, statusTransition, confirmDialog, row, emptyList, actionRow, checkDescription, section, latencyValue } = dxComponents;
 const { bridgeName, bridgeFlag } = dxRouting;
 const { personalProxies, connectionSettings } = dxProxies;
 const { pollOperation, pingNode, operationMessages } = dxApi;
 
 const phases = {
-	probe: 'Проверяем новый DNS-сервер…',
-	switch: 'Меняем DNS-сервер…',
-	verify: 'Проверяем работу DNS…',
-	restore: 'Возвращаем прежний DNS-сервер…'
+	probe: 'Проверяем сервер…',
+	switch: 'Меняем DNS…',
+	verify: 'Проверяем DNS…',
+	restore: 'Возвращаем DNS…'
 };
+const dnsDescription = 'Полное время DNS-запроса через каждый сервер';
+
+function dnsStatus(ui, hint) {
+	const status = E('span', { role: 'status', 'data-dns-hint': '' },
+		statusTransition(hint.from, hint.text));
+	hint.from = null;
+	if (hint.id && ui.pending('dns_change')) {
+		ui.dnsProgress = phase => {
+			if (!phases[phase] || phases[phase] === hint.text) return;
+			status.replaceChildren(statusTransition(hint.text, phases[phase]));
+			hint.text = phases[phase];
+		};
+	}
+	return status;
+}
+
+function runDns(ui, action, data, success) {
+	if (ui.busy) return;
+	const change = action === 'dns_change';
+	ui.setError(change ? 'dns_check' : 'dns_change');
+	if (!change) ui.dns = null;
+	clearTimeout(ui.dnsTimer);
+	const hint = ui.dnsHint = { id: data.id, from: change ? '' : dnsDescription,
+		text: change ? phases.probe : 'Проверяем DNS-серверы…' };
+	return ui.run(action, data, '', {
+		refresh: change,
+		settle(reply) {
+			ui.dnsProgress = null;
+			const ok = reply.state === 'done' && (change ? ui.data.management?.dns?.current === data.id :
+				ui.data.management.dns.providers.every(p => reply.dns?.[p.id]?.state === 'ok'));
+			if (!ok) {
+				ui.dnsHint = null;
+				return;
+			}
+			hint.from = hint.text;
+			hint.text = success;
+			ui.dnsTimer = setTimeout(() => {
+				ui.dnsHint = null;
+				const status = ui.panel.querySelector('[data-dns-hint]');
+				if (status) {
+					status.removeAttribute('data-dns-hint');
+					status.replaceChildren(statusTransition(success, change ? '' : dnsDescription));
+				}
+			}, 4000);
+		}
+	});
+}
 
 async function chooseDns(ui, dns, id) {
-	const undo = id === 'previous';
-	const name = dns.providers.find(p => p.id === (undo ? dns.previous : id))?.name;
-	const migrate = !undo && id === dns.current && dns.legacy;
-	const title = undo ? 'Вернуть прежний DNS?' : migrate ? 'Обновить адрес Cloudflare?' : 'Выбрать ' + name + '?';
+	const name = dns.providers.find(p => p.id === id)?.name;
+	const migrate = id === dns.current && dns.legacy;
+	const title = migrate ? 'Обновить адрес Cloudflare?' : 'Выбрать ' + name + '?';
 	const note = {
 		quad9: 'Quad9 блокирует вредоносные сайты. ',
 		adguard: 'AdGuard блокирует рекламу. '
 	};
-	const text = undo ? 'Будут возвращены прежние настройки DNS (' + name + ')' :
-		migrate ? 'Роутер будет подключаться к Cloudflare по IP, даже если имя сервера не удается определить' :
+	const text = migrate ? 'Роутер будет подключаться к Cloudflare по IP, даже если имя сервера не удается определить' :
 		(note[id] || '') + 'Смена DNS для сайтов без VPN обычно занимает до 25 секунд';
-	if (!await confirmDialog({ title, text, confirm: undo ? 'Вернуть' : migrate ? 'Обновить' : 'Выбрать' }))
+	if (!await confirmDialog({ title, text, confirm: migrate ? 'Обновить' : 'Выбрать' }))
 		return;
 	const data = { id, revision: dns.revision };
-	const change = () => {
-		ui.setError('dns_check');
-		ui.dnsPhase = 'probe';
-		return ui.run('dns_change', data, undo ? 'Прежний DNS возвращен' : 'Выбран ' + name);
-	};
+	const change = () => runDns(ui, 'dns_change', data, 'DNS работает');
 	const reply = await change();
 	if (reply?.state === 'preview' && reply.tax && await confirmDialog({
 		title: 'Сменить DNS и для сайтов налоговой?',
@@ -54,24 +95,28 @@ function dnsCard(ui, checking) {
 	if (!dns?.providers) return [];
 	const disabled = ui.busy || !L.hasViewPermission();
 	const testing = ui.pending('dns_check');
-	const check = ui.action('dns_check', 'Проверить', () => {
-		ui.setError('dns_change');
-		ui.dns = null;
-		ui.run('dns_check', {}, '', { refresh: false });
-	}, disabled, 'Проверяем…');
-	const rows = [actionRow('Полное время DNS-запроса через каждый сервер', check)];
+	const check = ui.action('dns_check', 'Проверить', () =>
+		runDns(ui, 'dns_check', {}, 'Все DNS-серверы успешно прошли проверку'), disabled, 'Проверяем…');
+	const hint = ui.dnsHint;
+	// Keep the full summary's line count while shorter messages are visible.
+	const summary = hint && !hint.id ? E('span', { class: 'dx-check-swap dx-dns-summary' }, [
+		E('span', { 'aria-hidden': 'true' }, dnsDescription), dnsStatus(ui, hint)
+	]) : dnsDescription;
+	const rows = [actionRow(summary, check)];
 	for (const p of dns.providers) {
 		const selected = p.id === dns.current;
-		const value = latencyValue();
-		const result = ui.dns?.[p.id];
-		updateLatency(value, result, testing);
+		const active = hint?.id === p.id;
+		const value = active ? dnsStatus(ui, hint) : latencyValue();
+		if (!active) updateLatency(value, ui.dns?.[p.id], testing);
 		const label = E('span', { class: 'dx-label' }, p.name);
-		if (selected)
-			label.append(E('span', { class: 'dx-step-check dx-good', 'aria-hidden': 'true' }));
+		const mark = E('span', { class: 'dx-step-check dx-good', 'aria-hidden': 'true' });
+		if (selected && active && !ui.pending('dns_change'))
+			mark.classList.add('dx-check-incoming');
+		label.append(mark);
 		const same = selected && !dns.legacy;
 		rows.push(buttonControl([label, E('span', { class: 'dx-value' }, value)], () => chooseDns(ui, dns, p.id),
 			disabled || !!dns.reason || same, 'dx-row dx-link-row', {
-			id: 'dx-dns-' + p.id,
+				id: 'dx-dns-' + p.id,
 				'aria-pressed': String(selected)
 			}));
 	}
@@ -83,17 +128,6 @@ function dnsCard(ui, checking) {
 			recovery: 'Смена DNS не завершена. Проверь состояние DNS на роутере'
 		};
 		rows.push(emptyList(messages[dns.reason] || messages.config));
-	}
-	if (ui.pending('dns_change')) {
-		const status = E('span', { role: 'status', class: 'dx-help' }, phases[ui.dnsPhase]);
-		ui.dnsProgress = phase => {
-			ui.dnsPhase = phase;
-			status.textContent = phases[phase];
-		};
-		rows.push(E('div', { class: 'dx-row', 'data-dx-result': '' }, status));
-	} else if (dns.previous) {
-		rows.push(E('div', { class: 'dx-row', 'data-dx-result': '' }, actionButton('Вернуть прежний DNS',
-			() => chooseDns(ui, dns, 'previous'), disabled)));
 	}
 	rows.push(...ui.errors('dns_check'), ...ui.errors('dns_change'));
 	const card = section('DNS-серверы для прямых подключений', rows);

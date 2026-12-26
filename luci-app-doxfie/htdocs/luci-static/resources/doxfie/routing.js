@@ -17,7 +17,7 @@ function bridgeName(node) {
 
 const countries = {
 	'Финляндия': 'FI', 'Германия': 'DE', 'Польша': 'PL',
-	'Нидерланды': 'NL', 'Австрия': 'AT', 'США': 'US', 'Казахстан': 'KZ'
+	'Нидерланды': 'NL', 'Австрия': 'AT', 'США': 'US', 'Казахстан': 'KZ', 'Россия': 'RU'
 };
 
 function flagUrl(label) {
