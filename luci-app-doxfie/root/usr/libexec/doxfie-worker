@@ -566,7 +566,7 @@ function with_backup(payload, reset) {
 	return { state: restart() ? 'done' : 'restart_failed' };
 }
 
-function apply_catalog(next, cache) {
+function apply_catalog(next, cache, upgrade) {
 	const ctx = cursor();
 	if (!next || length(ctx.changes(conf) ?? {}))
 		return { state: 'conflict' };
@@ -578,7 +578,7 @@ function apply_catalog(next, cache) {
 	const previous_catalog = settings.presets();
 	if (!settings.reconcile_catalog(ctx, previous_catalog, next))
 		return { state: 'preset_invalid' };
-	if (!settings.sync_profile_fakedns(ctx, next))
+	if ((upgrade && !settings.migrate_auto(ctx)) || !settings.sync_profile_fakedns(ctx, next))
 		return { state: 'failed' };
 	const changed = length(ctx.changes(conf) ?? {}) > 0;
 	const file = '/etc/doxfie-presets.json';
@@ -922,7 +922,7 @@ if (ARGV[0] == '--upgrade') {
 	unlink(protection_mark);
 	// Versions before 1.1.28 left it unreadable for dnsmasq. PassWall2 replaces it only with new names.
 	system('chmod 644 /tmp/etc/passwall2_tmp/dhcp-hosts 2>/dev/null');
-	const applied = apply_catalog(settings.presets(), false);
+	const applied = apply_catalog(settings.presets(), false, true);
 	// The firewall must not fail the package. After an error doxfie-cron tries again.
 	perform('protection_sync', {});
 	exit(applied.state == 'done' ? 0 : 1);

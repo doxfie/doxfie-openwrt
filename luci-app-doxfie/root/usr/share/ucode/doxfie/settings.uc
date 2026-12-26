@@ -121,8 +121,35 @@ function renewed_server(nodes, name, group) {
 	return length(matching) == 1 ? matching[0]['.name'] : null;
 }
 
+// The travel exit stays available for explicit routes, including custom lists.
+function travel_exit(node) {
+	return node?.remarks == '🇷🇺 Россия';
+}
+
 function auto_peer(node) {
-	return node.type == 'Xray' && node.protocol && !match(node.protocol, /^_/) && !node.chain_proxy;
+	return !travel_exit(node) && node.type == 'Xray' && node.protocol && !match(node.protocol, /^_/) && !node.chain_proxy;
+}
+
+// 1.1.30-r1 could already have added the travel exit. Preserve all other members and their order.
+function migrate_auto(ctx) {
+	let ok = true;
+	ctx.foreach(conf, 'nodes', node => {
+		const id = node['.name'];
+		if (!node.doxfie_owner || id != 'doxfie_auto_' + node.doxfie_owner ||
+			node.protocol != '_balancing' || node.node_add_mode != 'manual')
+			return;
+		const peers = type(node.balancing_node) == 'array' ? node.balancing_node :
+			node.balancing_node ? [node.balancing_node] : [];
+		const keep = filter(peers, peer => !travel_exit(ctx.get_all(conf, peer)));
+		const dropFallback = node.fallback_node && travel_exit(ctx.get_all(conf, node.fallback_node));
+		if (length(keep) == length(peers) && !dropFallback)
+			return;
+		if (!length(keep) || !set_options(ctx, conf, id, {
+			balancing_node: keep, fallback_node: dropFallback ? null : node.fallback_node
+		}))
+			ok = false;
+	});
+	return ok;
 }
 
 // Only ids and labels go to LuCI. The worker never accepts probe URLs from clients.
@@ -1452,6 +1479,6 @@ export { is_personal_proxy, proxy_public, proxy_host, proxy_kind, proxy_sni, pro
 	valid_proxy_auth, proxy_draft, save_proxy, delete_proxy, configure_xray };
 
 export { list_rule, list_change, sites_change, rule_entries, reconcile_catalog, fakedns_options, sync_rule_fakedns, sync_profile_fakedns };
-export { device_route, dhcp_devices, auto_plan, prepare_auto, auto_used_elsewhere };
+export { device_route, dhcp_devices, auto_plan, prepare_auto, auto_used_elsewhere, migrate_auto };
 export { active_profile, route_nodes, is_server, auto_group, auto_peer, renewed_server, service_checks };
 export { supports_strict_shared, retire_openai_protection, passwall_snapshot, restore_passwall, commit_apply };

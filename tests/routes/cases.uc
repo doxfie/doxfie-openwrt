@@ -447,7 +447,10 @@ expect(strict_shared_target(c, auto) == '_blackhole', 'auto missing peer');
 // Moving one service to auto must not change another manual or protected route.
 expect(settings.restore_passwall(original), 'restore auto fixture');
 c = cursor();
-mocknode(c, 'extra', '🇷🇺 Россия', 'sub', '443');
+mocknode(c, 'extra', 'DE [RU-bridge]', 'sub', '443');
+mocknode(c, 'travel', '🇷🇺 Россия', 'sub', '443');
+expect(settings.is_server(c.get_all(conf, 'travel')) && !settings.auto_peer(c.get_all(conf, 'travel')),
+	'Russia is available manually but excluded from subscription auto peers');
 mocknode(c, 'outside', 'Other [RU-bridge]', 'other', '443');
 const group = settings.auto_plan(c, settings.active_profile(c), settings.route_nodes(c).nodes);
 expect(length(group.ids) == 2 && index(group.ids, 'srv') >= 0 && index(group.ids, 'extra') >= 0,
@@ -483,6 +486,13 @@ expect(length(after.doxfie_shared_rules) == 1 && after.doxfie_shared_rules[0] ==
 	after.dx_claude == 'srv' && after.dx_claude_dof_name && after.dx_openai == group.id &&
 	!after.dx_openai_dof_strict && after.dx_claude_dof_strict == '1' && strict_shared_target(c, after) == group.id, 'strict mixed routes preserved');
 expect(after.dx_list_1 == 'proxy1' && after.default_node == '_direct', 'lists and direct route preserved');
+c.set(conf, group.id, 'balancing_node', ['extra', 'travel', 'srv']);
+c.set(conf, group.id, 'fallback_node', 'travel');
+c.set(conf, 'profile', 'dx_list_1', 'travel');
+expect(settings.migrate_auto(c) && settings.migrate_auto(c) &&
+	join(',', c.get(conf, group.id, 'balancing_node')) == 'extra,srv' &&
+	!c.get(conf, group.id, 'fallback_node') && c.get(conf, 'profile', 'dx_list_1') == 'travel',
+	'upgrade removes Russia from auto and fallback only, preserving order and manual routes');
 expect(settings.restore_passwall(snapshot), 'restore before rollback test');
 
 // A locked server rejects edits until the lock is removed.
