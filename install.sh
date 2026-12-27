@@ -183,7 +183,9 @@ trap 'rm -rf "$tmp"' EXIT
 install_lock || die "установка уже запущена"
 trap 'rm -rf "$tmp"; install_unlock' EXIT
 trap 'exit 1' HUP INT TERM
-apk info >"$tmp/packages-before.txt"
+# Only the installed database is needed. Repository indexes in /tmp may be empty after boot.
+apk --repositories-file /dev/null info >"$tmp/packages-before.txt" ||
+  die "не удалось получить список установленных пакетов"
 if ! command -v curl >/dev/null 2>&1; then
   apk update >/dev/null 2>&1 || die "apk update не прошел, проверьте интернет на роутере"
   apk add curl || die "не удалось установить curl для загрузки пакета"
