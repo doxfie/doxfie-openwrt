@@ -12,8 +12,221 @@ DNS_FALLBACK="94.140.14.14"
 FEED_BASE="https://master.dl.sourceforge.net/project/openwrt-passwall-build"
 SHUNT="rulenode"
 
-step() { echo; echo "[$1] $2"; }
-die()  { echo; echo "ОШИБКА: $*" >&2; exit 1; }
+# Keep user messages separate from package output and command substitutions.
+exec 3>&1
+logfile=/tmp/doxfie-install.log
+divider='============================================================'
+logging=0 spinner= interactive=0 failure= stage=
+bold= green= yellow= red= reset=
+if [ -t 3 ] && [ "${TERM:-dumb}" != dumb ]; then
+  interactive=1
+  if [ -z "${NO_COLOR:-}" ]; then
+    bold=$(printf '\033[1m')
+    green=$(printf '\033[32m')
+    yellow=$(printf '\033[33m')
+    red=$(printf '\033[31m')
+    reset=$(printf '\033[0m')
+  fi
+fi
+
+stop_spinner() {
+  [ -n "$spinner" ] || return 0
+  # A signal sent before ash has finished starting ucode can be lost.
+  # Keep the stop request visible even if the renderer has not started yet.
+  rm -f "$tmp/render"
+  wait "$spinner" 2>/dev/null || true
+  spinner=
+  printf '\r\033[K' >&3
+}
+
+busy() {
+  stop_spinner
+  echo "$1"
+  [ "$interactive" = 1 ] || return 0
+  : >"$tmp/render"
+  # Rendering is independent of the downloader. A display error cannot stop apk.
+  ucode -e '
+    import { stdout, access, stat, open, popen, readfile } from "fs";
+    const parent = ARGV[0], label = ARGV[1], work = ARGV[2], mode = ARGV[3], color = ARGV[4];
+    const frames = ["⠋","⠙","⠹","⠸","⠼","⠴","⠦","⠧","⠇","⠏"];
+    const folder = work + "/components/";
+    const events = mode == "apk" ? open(work + "/transaction", "r") : null;
+    const plan = mode == "components" ? split(trim(readfile(folder + "plan") || ""), "\n") : [];
+    let name = "", current = 1, count = 1, total = 0, bytes = 0, base = 0, localFile = false;
+    let samples = [], itemVersion = "";
+
+    function size(n) {
+      return n >= 1048576 ? sprintf("%5.1f МБ", n / 1048576.0) : sprintf("%5.0f КБ", n / 1024.0);
+    }
+
+    // Scale the batch to a fixed width, giving each package an equal share.
+    const levels = ["⠀","⡀","⣀","⣄","⣤","⣦","⣶","⣷","⣿"];
+    function bar() {
+      const width = 18;
+      const fraction = total > 0 ? min(1.0, bytes * 1.0 / total) : 0;
+      const filled = int(width * 8 * (current - 1 + fraction) / max(1, count));
+      let cells = "";
+      for (let n = 0; n < width; n++)
+        cells += levels[max(0, min(8, filled - n * 8))];
+      return "[" + color + cells + (color ? "\033[0m" : "") + "]";
+    }
+
+    function speed() {
+      const t = clock(true);
+      const now = t[0] + t[1] / 1000000000.0;
+      if (length(samples) && bytes < samples[-1][1]) samples = [];
+      push(samples, [now, bytes]);
+      while (length(samples) > 2 && now - samples[1][0] >= 1)
+        shift(samples);
+      const elapsed = now - samples[0][0];
+      return elapsed < 0.12 ? "" : "  " + size((bytes - samples[0][1]) / elapsed) + "/с";
+    }
+
+    function updateBundle() {
+      name = "DoxfieVPN";
+      bytes = stat(ARGV[5])?.size || 0;
+      // Only the final response describes the file, not preceding redirects.
+      const headers = split(lc(readfile(work + "/headers") || ""), "http/")[-1];
+      const len = match(headers, /\ncontent-length: *([0-9]+)/);
+      total = len ? int(len[1]) : 0;
+    }
+
+    function packageSize(pkg, version) {
+      // Only a validated package name enters the command. Read cached indexes offline.
+      if (!match(pkg, /^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/))
+        return 0;
+      const q = popen("apk --network=no query --from repositories --fields version,file-size " + pkg, "r");
+      if (!q) return 0;
+      const result = match(q.read("all") || "", /Version: ([^\n]+)\nFile-Size: ([0-9]+)/);
+      q.close();
+      return result && result[1] == version ? int(result[2]) : 0;
+    }
+
+    function updatePackage() {
+      // Read the package header and its byte counters in the order apk writes them.
+      events.seek(0, 1);
+      for (let line; (line = events.read("line")); ) {
+        const item = match(line, /^\( *([0-9]+)\/([0-9]+)\) [A-Za-z]+ ([^ ]+) \(([^)]+)\)/);
+        if (item) {
+          name = item[3];
+          itemVersion = item[4];
+          current = int(item[1]);
+          count = int(item[2]);
+          localFile = access(folder + name + "-" + item[4] + ".apk");
+          total = 0;
+          samples = [];
+          bytes = 0;
+          // apk emits the new base after each header except the initial zero.
+          base = item[1] == "1" ? 0 : null;
+          continue;
+        }
+        const tick = match(line, /^([0-9]+)\/[0-9]+ install/);
+        if (!tick || !name) continue;
+        const offset = int(tick[1]);
+        if (base == null) base = offset;
+        bytes = offset - base;
+      }
+      if (name && !localFile && !total)
+        total = packageSize(name, itemVersion) || -1;
+    }
+
+    function updateComponent() {
+      current = 1;
+      count = length(plan);
+      for (let row in plan) {
+        const fields = split(row, " ");
+        const path = folder + fields[0] + "-" + fields[1] + ".apk";
+        const received = stat(path)?.size || 0;
+        if (received >= int(fields[5])) { current++; continue; }
+        if (name != fields[0]) samples = [];
+        name = fields[0];
+        bytes = received;
+        total = int(fields[5]);
+        return;
+      }
+      name = "";
+    }
+
+    for (let i = 0; access(parent) && access(work + "/render"); i++) {
+      if (events) updatePackage();
+      else if (length(plan)) updateComponent();
+      else if (mode == "bundle") updateBundle();
+      let text = frames[i % length(frames)] + " " + label;
+      if (name) {
+        const title = length(name) > 18 ? substr(name, 0, 17) + "…" : sprintf("%-18s", name);
+        const frame = frames[i % length(frames)];
+        text = title + " " + bar() + " ";
+        if (localFile || (events && total > 0 && bytes >= total))
+          text += frame + " Установка";
+        else if (!bytes)
+          text += frame + " Загрузка";
+        else {
+          text += size(bytes) + (total > 0 ? " / " + size(total) : "           ") + speed();
+          if (length(samples) > 3 && samples[0][1] == bytes && bytes != total)
+            text += " " + frame;
+        }
+      }
+      print("\r\033[K  ", text);
+      stdout.flush();
+      sleep(120);
+    }
+  ' "/proc/$$" "$1" "$tmp" "${2:-}" "$green" "${bundle:-}" >&3 &
+  spinner=$!
+}
+
+# The shared component installer forwards extra arguments to apk add.
+packages() {
+  local rc=0 failed_pkg
+  if [ "$interactive" != 1 ]; then "$@"; return $?; fi
+  : >"$tmp/transaction"
+  busy "Установка пакетов" apk
+  "$@" --progress-fd 5 >"$tmp/transaction" 2>&1 5>&1 || rc=$?
+  stop_spinner
+  sed '/^[0-9]*\/[0-9]* install$/d' "$tmp/transaction"
+  if [ "$rc" != 0 ]; then
+    # apk may continue installing other packages after a failed download.
+    failed_pkg=$(awk '
+      /^\( *[0-9]+\/[0-9]+\) Installing / {
+        pkg = $(NF-1)
+        if (pkg !~ /^[A-Za-z0-9][A-Za-z0-9+._-]*$/) pkg = ""
+      }
+      pkg && index($0, "ERROR: " pkg "-") == 1 { print pkg; exit }
+    ' "$tmp/transaction")
+    if [ -n "$failed_pkg" ]; then warn "Ошибка установки пакета $failed_pkg"; fi
+  fi
+  rm -f "$tmp/transaction"
+  return "$rc"
+}
+
+message() {
+  stop_spinner
+  printf '%s%s%s\n' "$1" "$2" "$reset" >&3
+  if [ "$logging" = 1 ]; then printf '%s\n' "$2"; fi
+}
+step() {
+  stage=$2
+  message "$bold" "
+[$1/$steps] $stage"
+}
+ok() { message "$green" "  ✓ $1"; }
+warn() { message "$yellow" "  ! $1"; }
+die() {
+  failure=$*
+  if [ "$logging" = 0 ]; then message "$red" "  ✗ $failure"; fi
+  exit 1
+}
+cleanup() {
+  local rc=$1
+  set +e
+  stop_spinner
+  if [ "$rc" != 0 ] && [ "$logging" = 1 ]; then
+    message "$red" "  ✗ ${failure:-Не удалось завершить этап «$stage»}"
+    message "" "  Подробности в $logfile"
+  fi
+  rm -rf "$tmp"
+  install_unlock
+  exit "$rc"
+}
 
 # The installer also runs before the panel's download helper is installed.
 github_fetch() {
@@ -35,21 +248,28 @@ github_fetch() {
 
 case "${1:-}" in --doxfie|'') ;; *) die "неизвестный параметр" ;; esac
 cache=/etc/doxfie-packages
-panel_version() { apk list --installed luci-app-doxfie 2>/dev/null | sed -n 's/^luci-app-doxfie-\([^ ]*\) .*/\1/p'; }
+installed_version() {
+  apk --repositories-file /dev/null list --installed "$1" | sed -n "s/^$1-\\([^ ]*\\) .*/\\1/p"
+}
+panel_version() { installed_version luci-app-doxfie; }
 finish_panel() {
   lan=$(uci -q get network.lan.ipaddr | awk '{print $1}' || true)
   [ -n "$lan" ] || lan=192.168.1.1
   url="http://${lan%%/*}/cgi-bin/luci/admin/doxfie"
-  divider='============================================================'
-  printf '\n%s\n' "$divider"
-  if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ]; then
-    printf '\033[1mDoxfieVPN %s установлен\033[0m\n' "$version"
+  message "" "
+$divider"
+  message "$bold$green" "  DoxfieVPN $version успешно установлен!"
+  message "" "$divider
+"
+  message "$bold" "  Панель управления"
+  message "" "  $url
+"
+  if [ "$existing" = 1 ]; then
+    message "" "  Войдите в LuCI. Если откроется мастер, добавьте подписку."
   else
-    printf 'DoxfieVPN %s установлен\n' "$version"
+    message "" "  Войдите в LuCI и добавьте подписку."
   fi
-  printf '\n%s\n\n%s\n\n%s\n%s\n\n' \
-    'Откройте панель в браузере' "$url" \
-    'Войдите в LuCI. Если откроется мастер, вставьте ссылку подписки.' "$divider"
+  message "" ""
 }
 # Standalone copies from doxfie-components and doxfie-zapret. Sync with tests/zapret-sync.sh --write.
 install_lock() {
@@ -91,7 +311,7 @@ ensure_zapret_exclusions() {
 exclude_vpn_domains() {
   if [ -x /etc/init.d/zapret ] && [ -d /opt/zapret/ipset ]; then
     ensure_zapret_exclusions
-    echo "  zapret найден: домены doxfie в исключениях"
+    ok "Домены Doxfie добавлены в исключения Zapret"
   fi
 }
 install_panel_dependencies() {
@@ -100,7 +320,7 @@ install_panel_dependencies() {
     apk info -e "$pkg" >/dev/null 2>&1 || set -- "$@" "$pkg"
   done
   if [ "$#" -gt 0 ]; then
-    apk add "$@" || die "не удалось установить зависимости DoxfieVPN"
+    packages apk add "$@" || die "не удалось установить зависимости DoxfieVPN"
   fi
 }
 install_panel() {
@@ -115,6 +335,14 @@ install_panel() {
     die "не хватило места для копии пакета DoxfieVPN, освободите память и запустите установку еще раз"
   fi
   if [ "$old" != "$version" ] || ! ubus list luci.doxfie | grep -qx luci.doxfie; then /etc/init.d/rpcd reload; fi
+  for attempt in 1 2 3 4 5; do
+    if ubus list luci.doxfie | grep -qx luci.doxfie; then
+      ok "DoxfieVPN $version"
+      return 0
+    fi
+    sleep 1
+  done
+  die "Панель DoxfieVPN не запустилась. Проверьте службу rpcd."
 }
 # --- 0. Проверки -------------------------------------------------------------
 
@@ -149,7 +377,7 @@ for pkg in luci-app-passwall luci-app-openclash podkop luci-app-podkop luci-app-
   fi
 done
 if [ -f "$unfinished" ]; then
-  echo "Прошлая установка прервалась, продолжаем"
+  warn "Прошлая установка прервалась, продолжаем"
 elif [ "$existing" = 1 ] || [ -s /etc/config/passwall2 ]; then
   [ "$existing" = 1 ] && [ "$(uci -q get passwall2.rulenode)" = nodes ] &&
     [ "$(uci -q get passwall2.rulenode.protocol)" = _shunt ] ||
@@ -175,23 +403,40 @@ fi
 # APK indexes, the downloaded panel and DNS backup live on tmpfs.
 tmp_kb=$(df -Pk /tmp | awk 'NR==2 {print $4}')
 [ "${tmp_kb:-0}" -ge 8192 ] || die "в /tmp требуется не менее 8 МиБ свободного места"
-echo "OpenWrt $DISTRIB_RELEASE ($DISTRIB_ARCH), свободно $FREE МиБ"
 oldmask=$(umask)
 umask 077
 tmp=$(mktemp -d /tmp/doxfie-install.XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 install_lock || die "установка уже запущена"
-trap 'rm -rf "$tmp"; install_unlock' EXIT
-trap 'exit 1' HUP INT TERM
+trap 'cleanup $?' EXIT
+trap 'die "Установка прервана"' HUP INT TERM
+# Replace the log atomically without following an existing symlink in /tmp.
+exec 4>"$tmp/log"
+mv -fT "$tmp/log" "$logfile" || die "Не удалось создать журнал установки"
+exec 1>&4 2>&1 4>&-
+logging=1
+steps=6
+if [ "$existing" = 1 ]; then steps=2; fi
+message "$bold" "$divider
+  DoxfieVPN для OpenWrt
+$divider"
+message "" "
+  OpenWrt $DISTRIB_RELEASE ($DISTRIB_ARCH)
+  Свободно $FREE МиБ"
+step 1 "Подготовка к установке"
+ok "Проверка совместимости"
 # Only the installed database is needed. Repository indexes in /tmp may be empty after boot.
 apk --repositories-file /dev/null info >"$tmp/packages-before.txt" ||
-  die "не удалось получить список установленных пакетов"
+  die "Не удалось получить список установленных пакетов"
 if ! command -v curl >/dev/null 2>&1; then
-  apk update >/dev/null 2>&1 || die "apk update не прошел, проверьте интернет на роутере"
-  apk add curl || die "не удалось установить curl для загрузки пакета"
+  busy "Обновление списка пакетов"
+  apk update || die "Не удалось обновить список пакетов. Проверьте подключение к интернету."
+  packages apk add curl || die "Не удалось установить curl для загрузки пакета"
 fi
+busy "Проверка версии DoxfieVPN"
 manifest=https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main/releases/latest.json
-github_fetch --max-time 15 --max-filesize 32768 -o "$tmp/latest" "$manifest" || die "не скачался манифест"
+github_fetch --max-time 15 --max-filesize 32768 -o "$tmp/latest" "$manifest" ||
+  die "Не удалось получить сведения о версии DoxfieVPN. Проверьте подключение к интернету и повторите установку."
 get() { jsonfilter -i "$tmp/latest" -e "@.$1"; }
 version=$(get version)
 echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$' || die "неверная версия"
@@ -205,8 +450,10 @@ legacy_release="https://github.com/doxfie-guides/doxfievpn-openwrt/releases/down
 # Raw GitHub works on some connections where the Release endpoint times out.
 mirror_host=https://raw.githubusercontent.com/doxfie/doxfie-openwrt/refs/heads/main
 mirror="$mirror_host/releases/v$version/${bundle##*/}"
-github_fetch --max-time 15 --max-filesize 2097152 -o "$bundle" "$mirror" ||
-  github_fetch --max-time 30 --max-filesize 2097152 -o "$bundle" "$release" || die "не скачался пакет"
+busy "Загрузка DoxfieVPN" bundle
+github_fetch --max-time 15 --max-filesize 2097152 -D "$tmp/headers" -o "$bundle" "$mirror" ||
+  github_fetch --max-time 30 --max-filesize 2097152 -D "$tmp/headers" -o "$bundle" "$release" ||
+  die "Не удалось скачать DoxfieVPN. Проверьте подключение к интернету и повторите установку."
 hash=$(get sha256)
 [ "$(sha256sum "$bundle" | cut -d' ' -f1)" = "$hash" ] || die "SHA256 не совпадает"
 old=$(panel_version)
@@ -219,7 +466,10 @@ for conf in passwall2 dhcp network system https-dns-proxy; do
   if [ -f "/etc/config/$conf" ]; then cp -p "/etc/config/$conf" "$backup/$conf"; fi
 done
 umask "$oldmask"
+ok "Создание резервной копии"
+step 2 "Установка компонентов"
 if [ "$existing" = 1 ]; then
+  busy "Установка DoxfieVPN"
   install_panel_dependencies
   install_panel
   exclude_vpn_domains
@@ -229,8 +479,8 @@ fi
 
 # --- 1. Репозиторий ----------------------------------------------------------
 
-step 1/6 "Репозиторий PassWall2"
-wget -q -O "$tmp/passwall.pub" "$FEED_BASE/apk.pub" || die "не скачался ключ репозитория"
+busy "Подключение репозитория PassWall2"
+wget -O "$tmp/passwall.pub" "$FEED_BASE/apk.pub" || die "Не удалось скачать ключ PassWall2. Проверьте подключение к интернету."
 [ "$(sha256sum "$tmp/passwall.pub" | cut -d' ' -f1)" = '52802b143489214e13b78f96599a147a638205cc22d9dd6d71229504e38ddc00' ] ||
   die "ключ репозитория PassWall изменился"
 cp "$tmp/passwall.pub" /etc/apk/keys/passwall.pub
@@ -240,11 +490,11 @@ for f in passwall_packages passwall_luci passwall2; do
   URL="$FEED_BASE/releases/packages-$BRANCH/$DISTRIB_ARCH/$f/packages.adb"
   grep -qxF "$URL" "$FEEDS" || echo "$URL" >> "$FEEDS"
 done
-apk update >/dev/null 2>&1 || die "apk update не прошёл — проверьте интернет на роутере"
+apk update || die "Не удалось обновить список пакетов. Проверьте подключение к интернету."
 
 # --- 2. Пакеты ---------------------------------------------------------------
 
-step 2/6 "Пакеты PassWall2 и DoxfieVPN"
+busy "Загрузка и установка Xray и PassWall2"
 : >"$unfinished"
 install_panel_dependencies
 # Prefer the builds pinned in the release. Other platforms get the current feed.
@@ -258,20 +508,23 @@ if [ -s "$tmp/panel/usr/share/doxfie/components.lock" ]; then
   if component_plan fresh; then
     # An interrupted installation may have installed these builds already.
     if ! component_match; then
-      component_stage || die "не скачались пакеты Xray и PassWall2"
-      component_apk fresh >/dev/null || die "не установились Xray и PassWall2"
+      busy "Загрузка компонентов" components
+      component_stage || die "Не удалось загрузить или проверить Xray и PassWall2. Проверьте подключение к интернету и повторите установку."
+      packages component_apk fresh || die "Не удалось установить Xray и PassWall2"
     fi
     component_release_pins
     component_ready=1
   fi
 fi
 if [ "$component_ready" = 0 ]; then
-  apk add luci-app-passwall2 xray-core tcping >/dev/null
-  if ! apk --timeout 10 add luci-i18n-passwall2-ru >/dev/null 2>&1; then
-    echo "  русский перевод PassWall2 сейчас недоступен. Панель DoxfieVPN по-прежнему на русском."
+  packages apk add luci-app-passwall2 xray-core tcping || die "Не удалось установить Xray и PassWall2"
+  if ! packages apk --timeout 10 add luci-i18n-passwall2-ru; then
+    warn "Перевод PassWall2 недоступен. Панель DoxfieVPN останется на русском."
   fi
 fi
-apk add kmod-nft-socket kmod-nft-tproxy kmod-nft-nat >/dev/null
+ok "Xray $(installed_version xray-core)"
+ok "PassWall2 $(installed_version luci-app-passwall2)"
+packages apk add kmod-nft-socket kmod-nft-tproxy kmod-nft-nat || die "Не удалось установить сетевые модули"
 
 if [ ! -e /etc/doxfie-baseline.conf ]; then
   cp /etc/config/passwall2 /etc/doxfie-baseline.conf && chmod 600 /etc/doxfie-baseline.conf
@@ -282,8 +535,8 @@ if dnsmasq --version 2>/dev/null | grep -q no-nftset; then
   # Между удалением и установкой роутер остается без DNS: обрыв SSH не должен попасть сюда
   trap '' HUP
   cp /etc/config/dhcp /tmp/dhcp.keep 2>/dev/null || true
-  apk del dnsmasq >/dev/null || die "не удалось заменить dnsmasq"
-  if ! apk add dnsmasq-full >/dev/null; then
+  apk del dnsmasq || die "не удалось заменить dnsmasq"
+  if ! packages apk add dnsmasq-full; then
     apk add dnsmasq || true
     [ ! -f /tmp/dhcp.keep ] || cp /tmp/dhcp.keep /etc/config/dhcp
     /etc/init.d/dnsmasq restart || true
@@ -291,14 +544,17 @@ if dnsmasq --version 2>/dev/null | grep -q no-nftset; then
   fi
   [ -f /tmp/dhcp.keep ] && mv /tmp/dhcp.keep /etc/config/dhcp
   /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
-  trap 'exit 1' HUP
+  trap 'die "Установка прервана"' HUP
 fi
 /etc/init.d/rpcd restart >/dev/null 2>&1 || true
 
 # --- 3. DoH-резолвер ---------------------------------------------------------
 
-step 3/6 "DoH-резолвер"
-apk add https-dns-proxy luci-app-https-dns-proxy >/dev/null
+ok "Сетевые модули"
+step 3 "Настройка DNS"
+packages apk add https-dns-proxy luci-app-https-dns-proxy || die "Не удалось установить DNS-over-HTTPS"
+ok "Установка DNS-over-HTTPS"
+busy "Настройка DNS-серверов"
 
 uci set https-dns-proxy.config.dnsmasq_config_update='0'
 uci set https-dns-proxy.config.force_dns='0'
@@ -356,7 +612,6 @@ echo "  слушает 127.0.0.1:5053, 127.0.0.1:5054, 127.0.0.1:5055, $DOH_SYS_
 
 # --- 4. WAN DNS --------------------------------------------------------------
 
-step 4/6 "DNS на WAN"
 WAN=$(uci show network 2>/dev/null | sed -n "s/^network\.\([a-z0-9_]*\)\.proto='pppoe'/\1/p" | head -1)
 [ -n "$WAN" ] || WAN=$(uci show network 2>/dev/null | sed -n "s/^network\.\([a-z0-9_]*\)\.proto='dhcp'/\1/p" | grep -v '^lan$' | head -1)
 [ -n "$WAN" ] || WAN=wan
@@ -373,15 +628,15 @@ mkdir -p /tmp/resolv.conf.d
 printf '# Interface %s\nnameserver %s\nnameserver %s\n' "$WAN" "$DOH_SYS_ADDR" "$DNS_FALLBACK" \
   > /tmp/resolv.conf.d/resolv.conf.auto
 echo "  $WAN -> $DOH_SYS_ADDR, запасной $DNS_FALLBACK"
+ok "Настройка DNS-серверов"
 
 # --- 5. Заготовка PassWall2 --------------------------------------------------
 
 # Zapret ставится после скрипта, но при повторном запуске он уже может стоять.
 # Стратегия fake на весь TCP/443 бьёт и по Reality-хендшейку до наших нод —
 # всё, что PassWall2 шлёт в прокси, висит. По SNI это лечится исключением.
+step 4 "Настройка маршрутизации"
 exclude_vpn_domains
-
-step 5/6 "Базовая настройка PassWall2"
 if [ "$(uci -q get passwall2.$SHUNT)" != "nodes" ]; then
   uci set passwall2.$SHUNT=nodes
   uci set passwall2.$SHUNT.remarks="$SHUNT"
@@ -420,7 +675,7 @@ if [ "$N_GROUPS" -le 1 ] && [ -n "${RULE_GROUPS#g:}" ]; then
 elif [ "$N_GROUPS" -le 1 ]; then
   uci -q delete passwall2.$SHUNT.shunt_group || true
 else
-  echo "  ВНИМАНИЕ: правила в разных группах: $(echo "$RULE_GROUPS" | sed 's/^g:$/default/; s/^g://' | tr '\n' ' ')"
+  warn "Правила PassWall2 находятся в разных группах"
   echo "  узел $SHUNT видит только группу «$(uci -q get passwall2.$SHUNT.shunt_group || echo default)»"
 fi
 
@@ -462,7 +717,11 @@ uci commit passwall2
   && echo "  узел $SHUNT создан, модуль включён, IPv6 идёт через PassWall2" \
   || die "не удалось включить модуль PassWall2"
 
-/etc/init.d/passwall2 enable >/dev/null 2>&1 || true
+ok "Настройка IPv4 и IPv6"
+ok "Настройка правил маршрутизации"
+step 5 "Запуск служб"
+busy "Запуск PassWall2"
+/etc/init.d/passwall2 enable || warn "Не удалось включить автозапуск PassWall2"
 
 # ucitrack регистрирует триггеры только при своём старте, а на момент загрузки
 # роутера passwall2 ещё не было. Без этого рестарта Save & Apply в LuCI сохранит
@@ -472,19 +731,24 @@ sleep 2
 if ubus call service list '{"name":"ucitrack","verbose":true}' 2>/dev/null | grep -q passwall2; then
   echo "  Save & Apply будет перезапускать PassWall2 сам"
 else
-  echo "  ВНИМАНИЕ: триггер ucitrack не зарегистрировался,"
-  echo "  перезапускать PassWall2 придётся вручную"
+  warn "После изменения настроек PassWall2 придется перезапускать вручную"
 fi
 
-/etc/init.d/passwall2 restart
+/etc/init.d/passwall2 restart || die "Не удалось запустить PassWall2"
 rm -f "$unfinished"
 sleep 8
-
+if pidof xray >/dev/null; then
+  ok "Запуск PassWall2"
+else
+  warn "Xray еще запускается. Повторим проверку в конце установки."
+fi
+busy "Установка и запуск DoxfieVPN"
 install_panel
 
 # --- 6. Проверка -------------------------------------------------------------
 
-step 6/6 "Проверка"
+step 6 "Проверка подключения"
+busy "Проверка DNS"
 FAIL=0
 check_dns() {
   IP=$(nslookup example.com "$1" 2>/dev/null | sed -n '/Name:/,$p' | grep -m1 -oE '[0-9]{1,3}(\.[0-9]{1,3}){3}' || true)
@@ -501,6 +765,8 @@ fi
 # Сам роутер теперь тоже ходит через PassWall2 (localhost_proxy), а xray после
 # рестарта поднимается не сразу: первые секунды соединения уходят в пустоту, curl
 # отвечает 000, хотя через полминуты всё работает. Поэтому несколько попыток
+if [ "$FAIL" = 0 ]; then ok "DNS"; else warn "Не все DNS-серверы ответили"; fi
+busy "Проверка интернета"
 CODE=
 for i in 1 2 3 4 5 6; do
   CODE=$(curl -s -o /dev/null -m 10 -w '%{http_code}' https://www.google.com/generate_204 2>/dev/null || true)
@@ -508,14 +774,14 @@ for i in 1 2 3 4 5 6; do
   [ "$i" = 1 ] && echo "  интернет: ждём, пока поднимется PassWall2..."
   sleep 5
 done
-if [ "$CODE" = 204 ]; then echo "  интернет: ok"; else echo "  интернет: НЕ РАБОТАЕТ (код '$CODE')"; FAIL=1; fi
-
-echo
-if [ "$FAIL" = 0 ]; then
+if [ "$CODE" = 204 ]; then ok "Интернет"; else echo "Интернет: HTTP $CODE"; FAIL=1; fi
+if ! pidof xray >/dev/null; then
+  die "Xray не запустился. Проверьте журнал PassWall2."
+elif [ "$FAIL" = 0 ]; then
   finish_panel
 else
   echo "Что-то не поднялось. Логи:"
   echo "  logread -e https-dns-proxy"
   echo "  logread | grep passwall2"
-  exit 1
+  die "Проверка подключения не пройдена. Проверьте интернет и настройки DNS."
 fi
