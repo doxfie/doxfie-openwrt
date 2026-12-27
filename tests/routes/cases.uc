@@ -452,6 +452,17 @@ mocknode(c, 'travel', '🇷🇺 Россия', 'sub', '443');
 expect(settings.is_server(c.get_all(conf, 'travel')) && !settings.auto_peer(c.get_all(conf, 'travel')),
 	'Russia is available manually but excluded from subscription auto peers');
 mocknode(c, 'outside', 'Other [RU-bridge]', 'other', '443');
+mocknode(c, 'marked', '🇵🇱 Польша', 'sub', '443');
+expect(sync_auto_exclusion(c, c.get_all(conf, 'marked'), true) &&
+	settings.is_server(c.get_all(conf, 'marked')) && !settings.auto_peer(c.get_all(conf, 'marked')),
+	'marked country remains selectable manually');
+c.set(conf, 'marked', 'remarks', '🇦🇹 Австрия');
+expect(!settings.auto_peer(c.get_all(conf, 'marked')), 'exclusion survives local rename');
+expect(sync_auto_exclusion(c, c.get_all(conf, 'marked'), null) && settings.auto_peer(c.get_all(conf, 'marked')),
+	'removing the marker clears cached exclusion');
+expect(sync_auto_exclusion(c, c.get_all(conf, 'travel'), false) && settings.auto_peer(c.get_all(conf, 'travel')) &&
+	sync_auto_exclusion(c, c.get_all(conf, 'travel'), null), 'explicit false overrides old name fallback');
+sync_auto_exclusion(c, c.get_all(conf, 'marked'), true);
 const group = settings.auto_plan(c, settings.active_profile(c), settings.route_nodes(c).nodes);
 expect(length(group.ids) == 2 && index(group.ids, 'srv') >= 0 && index(group.ids, 'extra') >= 0,
 	'auto includes both subscription servers and excludes other groups');

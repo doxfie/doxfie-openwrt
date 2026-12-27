@@ -121,13 +121,15 @@ function renewed_server(nodes, name, group) {
 	return length(matching) == 1 ? matching[0]['.name'] : null;
 }
 
-// The travel exit stays available for explicit routes, including custom lists.
-function travel_exit(node) {
+function excluded_from_auto(node) {
+	if (node?.doxfie_exclude_from_auto != null)
+		return node.doxfie_exclude_from_auto == '1';
+	// Older subscriptions and manually configured travel exits have no marker.
 	return node?.remarks == '🇷🇺 Россия';
 }
 
 function auto_peer(node) {
-	return !travel_exit(node) && node.type == 'Xray' && node.protocol && !match(node.protocol, /^_/) && !node.chain_proxy;
+	return !excluded_from_auto(node) && node.type == 'Xray' && node.protocol && !match(node.protocol, /^_/) && !node.chain_proxy;
 }
 
 // 1.1.30-r1 could already have added the travel exit. Preserve all other members and their order.
@@ -140,8 +142,8 @@ function migrate_auto(ctx) {
 			return;
 		const peers = type(node.balancing_node) == 'array' ? node.balancing_node :
 			node.balancing_node ? [node.balancing_node] : [];
-		const keep = filter(peers, peer => !travel_exit(ctx.get_all(conf, peer)));
-		const dropFallback = node.fallback_node && travel_exit(ctx.get_all(conf, node.fallback_node));
+		const keep = filter(peers, peer => !excluded_from_auto(ctx.get_all(conf, peer)));
+		const dropFallback = node.fallback_node && excluded_from_auto(ctx.get_all(conf, node.fallback_node));
 		if (length(keep) == length(peers) && !dropFallback)
 			return;
 		if (!length(keep) || !set_options(ctx, conf, id, {

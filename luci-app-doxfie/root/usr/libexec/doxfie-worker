@@ -246,6 +246,13 @@ function fetch(url) {
 	}
 }
 
+function sync_auto_exclusion(ctx, node, excluded) {
+	const key = 'doxfie_exclude_from_auto';
+	if (excluded == null)
+		return node[key] == null || ctx.delete(conf, node['.name'], key);
+	return ctx.set(conf, node['.name'], key, excluded ? '1' : '0');
+}
+
 function subscription(action, payload) {
 	const ctx = cursor();
 	const owned = lifecycle_subscription(ctx, 'doxfie_subscription');
@@ -298,11 +305,15 @@ function subscription(action, payload) {
 		settings.restore_passwall(old);
 		return { state: 'failed' };
 	}
-	const ok = system('/usr/bin/lua /usr/libexec/doxfie-subscribe >/dev/null 2>&1') == 0;
+	let ok = system('/usr/bin/lua /usr/libexec/doxfie-subscribe >/dev/null 2>&1') == 0;
 	const fresh = cursor();
 	const imported = [];
 	fresh.foreach(conf, 'nodes', node => {
 		if (node.group == remark && node.add_mode == '2' && node.address && index(next.nodes, node.remarks) >= 0) {
+			if (!sync_auto_exclusion(fresh, node, next.autoExclusions?.[node.remarks])) {
+				ok = false;
+				return;
+			}
 			fresh.set(conf, node['.name'], 'doxfie_country', '1');
 			push(imported, node.remarks);
 		}
@@ -312,6 +323,7 @@ function subscription(action, payload) {
 		return { state: 'subscription_failed' };
 	}
 
+	let group_changed = false;
 	let active = settings.active_profile(fresh);
 	if (active?.doxfie_shared_mode == 'auto') {
 		const id = active.doxfie_shared_target;
@@ -322,6 +334,9 @@ function subscription(action, payload) {
 				if (n.group == remark && n.add_mode == '2' && settings.auto_peer(n) && n.port && index(next.nodes, n.remarks) >= 0)
 					push(choices, n['.name']);
 			});
+			// PassWall2 hashes parsed fields only. A marker-only change can leave its MD5 unchanged.
+			group_changed = balancer.fallback_node != null || balancer.node_add_mode != 'manual' ||
+				sprintf('%J', balancer.balancing_node) != sprintf('%J', choices);
 			if (!length(choices) || !fresh.set(conf, id, 'node_add_mode', 'manual') ||
 				(balancer.fallback_node != null && !fresh.delete(conf, id, 'fallback_node')) ||
 				!fresh.set(conf, id, 'balancing_node', choices)) {
@@ -361,7 +376,7 @@ function subscription(action, payload) {
 	}
 	unlink(preview + '/info');
 	unlink(preview + '/body');
-	const needs_restart = !owned || owned.url != next.url || owned.update_week_mode ||
+	const needs_restart = group_changed || !owned || owned.url != next.url || owned.update_week_mode ||
 		owned.md5 != fresh.get(conf, section, 'md5') || sprintf('%J', old_profile) != sprintf('%J', settings.active_profile(fresh));
 	return { state: !needs_restart || restart() ? 'done' : 'restart_failed' };
 }

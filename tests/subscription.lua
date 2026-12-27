@@ -25,3 +25,18 @@ for _, suffix in ipairs({" [для поездок за границу]", " [дл
 	assert(#nodes == 2 and nodes[1] == name and nodes[2] == "🇦🇹 Австрия [RU-bridge]")
 	assert(files["/tmp/doxfie-sub-preview/body"] == base .. api.UrlEncode(name) .. "\n" .. base .. nodes[2] .. "\n")
 end
+
+local function marked(param, label)
+	return base:sub(1, -2) .. "&" .. param .. "#" .. api.UrlEncode(label)
+end
+files["/tmp/doxfie-job/subscription"] = table.concat({
+	marked("excludeFromAutoSelect=true", name .. " [для поездок за границу]"),
+	marked("excludeFromAutoSelect=false", name),
+	marked("excludeFromAutoSelect=%74rue&type=tcp", "🇵🇱 Польша"),
+	marked("excludeFromAutoSelect=false", "🇦🇹 Австрия"),
+	marked("path=excludeFromAutoSelect=true", "🇦🇹 Австрия [RU-bridge]")
+}, "\n")
+dofile("/usr/libexec/doxfie-subscribe")
+local flags = api.jsonc.parse(files["/tmp/doxfie-sub-preview/info"]).autoExclusions
+assert(flags[name] == true and flags["🇵🇱 Польша"] == true)
+assert(flags["🇦🇹 Австрия"] == false and flags["🇦🇹 Австрия [RU-bridge]"] == nil)
