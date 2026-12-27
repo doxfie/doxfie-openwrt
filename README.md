@@ -18,7 +18,7 @@
 
 ```sh
 (
-  url=https://raw.githubusercontent.com/doxfie/doxfie-openwrt/2b824f9330d05e94101bebf53b3e33c4f464ac29/install.sh
+  url=https://raw.githubusercontent.com/doxfie/doxfie-openwrt/2effdf11be22d08986b59cb1c58705b9a0b1445b/install.sh
   for attempt in 1 2 3; do
     uclient-fetch -T 15 -O /tmp/doxfie-install.sh "$url" && exec sh /tmp/doxfie-install.sh
     code=$?
