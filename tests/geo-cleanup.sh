@@ -136,6 +136,14 @@ check wrong 0
 rm sums
 touch backup/geoip.dat backup/geosite.dat
 check valid 0
+# PassWall2 26.9.9 has no acl_ in the name. A core of a single device never counts.
+cp cmd cmd.new
+touch backup/geoip.dat backup/geosite.dat
+printf 'xray\0run\0-c\0/tmp/etc/passwall2/acl/acl_default1.json\0' >cmd
+check valid 2
+printf 'xray\0run\0-c\0/tmp/etc/passwall2/acl/default.json\0' >cmd
+check valid 0
+mv cmd.new cmd
 
 # A killed update leaves a half of the new file. Put the previous one back.
 cp assets/geosite.dat full

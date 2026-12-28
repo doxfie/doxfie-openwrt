@@ -104,9 +104,10 @@ function layout(ctx) {
 	for (let name in [pkg, 'dhcp', 'passwall2'])
 		if (length(ctx.changes(name) ?? {})) unsaved = true;
 	const enabled = ctx.get('passwall2', '@global[0]', 'enabled') == '1';
-	const conf = readfile(acl + 'acl_default_dnsmasq.conf') ?? '';
+	// PassWall2 26.9.9 has no acl_ in these names.
+	const conf = readfile(acl + 'acl_default_dnsmasq.conf') ?? readfile(acl + 'default_dnsmasq.conf') ?? '';
 	const port = match('\n' + conf, /\nport=([0-9]+)\n/)?.[1];
-	const direct = readfile(acl + 'dns_acl_default_direct.conf') ?? '';
+	const direct = readfile(acl + 'dns_acl_default_direct.conf') ?? readfile(acl + 'dns_default_direct.conf') ?? '';
 	const upstreams = filter(split(direct, '\n'), s => index(s, 'server=') == 0);
 	const path = !enabled || (port && int(port) > 0 && int(port) <= 65535 &&
 		length(upstreams) == 1 && upstreams[0] == 'server=' + main);

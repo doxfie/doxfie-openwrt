@@ -130,7 +130,9 @@ local function active_core(changed)
     for pid in (api.sys.exec("pidof xray") or ""):gmatch("%d+") do
         local proc = "/proc/" .. pid .. "/"
         local cmd = read(proc .. "cmdline") or ""
-        if cmd:find("/tmp/etc/passwall2/acl/acl_default.json\0", 1, true) then
+        -- PassWall2 26.9.9 names the file default.json.
+        if cmd:find("/tmp/etc/passwall2/acl/acl_default.json\0", 1, true) or
+            cmd:find("/tmp/etc/passwall2/acl/default.json\0", 1, true) then
             local fields = {}
             for v in (read(proc .. "stat") or ""):gmatch("%S+") do fields[#fields+1] = v end
             local start = tonumber(fields[22])

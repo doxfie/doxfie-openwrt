@@ -18,7 +18,8 @@ function runtime_status() {
 		const args = split(cmdline, '\x00');
 		if (match(args[0], /^\/tmp\/etc\/passwall2\/bin\//)) {
 			for (let arg in args) {
-				if (match(arg, /\/acl_default\.json$/))
+				// PassWall2 26.9.9 names the file default.json.
+				if (match(arg, /\/(acl_)?default\.json$/))
 					passwall_running = true;
 			}
 		}

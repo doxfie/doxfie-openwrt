@@ -535,7 +535,7 @@ function actionRow(description, button, attributes = {}) {
 
 // Searches and the log already have a container with its own spacing.
 function emptyList(message, { inline = false } = {}) {
-	const text = E('span', { class: 'dx-help dx-empty-list' }, [message]);
+	const text = E('span', { class: 'dx-help dx-empty-list' }, [message].flat());
 	return inline ? text : E('div', { class: 'dx-row' }, [text]);
 }
 

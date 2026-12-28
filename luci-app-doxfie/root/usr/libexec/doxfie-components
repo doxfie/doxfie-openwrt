@@ -9,6 +9,8 @@ component_state=/etc/doxfie-components/state
 component_prev=/etc/doxfie-components/prev
 component_work=/tmp/doxfie-components
 component_config=/tmp/etc/passwall2/acl/acl_default.json
+# PassWall2 26.9.9 uses this name.
+component_config_old=/tmp/etc/passwall2/acl/default.json
 
 component_version() {
   apk --network=no list --installed "$1" 2>/dev/null | sed -n "s/^$1-\\([^ ]*\\) .*/\\1/p"
@@ -132,7 +134,7 @@ component_release_pins() {
 component_running() {
   local pid
   for pid in $(pidof xray); do
-    if tr '\0' '\n' <"/proc/$pid/cmdline" 2>/dev/null | grep -qxF "$component_config"; then
+    if tr '\0' '\n' <"/proc/$pid/cmdline" 2>/dev/null | grep -qxF -e "$component_config" -e "$component_config_old"; then
       # A process that still runs a replaced binary has not been restarted.
       case "$(readlink "/proc/$pid/exe")" in *'(deleted)') continue ;; esac
       return 0
@@ -205,7 +207,7 @@ component_geo_codes() {
 # Free flash by keeping only the categories this router uses. The VPN works on
 # these files as is, and doxfie-cron downloads the complete ones afterwards.
 component_slim() {
-  local kind dir="$component_work/geo" asset
+  local kind dir="$component_work/geo" asset config
   asset=$(uci -q get 'passwall2.@global_rules[0].v2ray_location_asset')
   asset=${asset:-/usr/share/v2ray}
   [ "${asset%/}" = /usr/share/v2ray ] || return 1
@@ -218,10 +220,12 @@ component_slim() {
     echo private >>"$dir/$kind.extra"
     lua /usr/libexec/doxfie-geo-slim "/usr/share/v2ray/$kind.dat" "$dir/$kind.dat" "$dir/$kind.codes" "$dir/$kind.extra" || return 1
   done
-  if [ -f "$component_config" ]; then
+  config=$component_config
+  [ -f "$config" ] || config=$component_config_old
+  if [ -f "$config" ]; then
     # Under memory pressure lose this check, not the working VPN.
     (echo 1000 >/proc/self/oom_score_adj
-     XRAY_LOCATION_ASSET="$dir" exec /usr/bin/xray run -test -config "$component_config") >/dev/null 2>&1 || return 1
+     XRAY_LOCATION_ASSET="$dir" exec /usr/bin/xray run -test -config "$config") >/dev/null 2>&1 || return 1
   fi
   mkdir -p /etc/doxfie-components && : >/etc/doxfie-components/geo || return 1
   for kind in geoip geosite; do
