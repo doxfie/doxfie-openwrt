@@ -61,6 +61,9 @@
 	--seg-on: #fff;
 	--seg-hover: var(--btn);
 	--switch-off: #d4d4da;
+	--switch-on: #257de0;
+	--switch-on-hover: #2370cd;
+	--switch-hover-duration: 100ms;
 	--btn: #e8e8ed;
 	--btn-hover: #dcdce2;
 	--row-hover: #f2f2f5;
@@ -127,7 +130,15 @@
 
 .dx .dx-switch, .dx .dx-list-toggle { transition: none; }
 .dx .dx-switch { position: relative; flex: none; width: 60px; height: 34px; margin: 0 0 0 auto; padding: 0; border: 0; border-radius: 17px; background: var(--switch-off); cursor: pointer; }
-.dx .dx-switch[aria-checked='true'] { background: var(--accent); }
+.dx .dx-switch[aria-checked='true'] { background: var(--switch-on); }
+@media (hover: hover) and (pointer: fine) {
+	.dx .dx-switch:enabled:not([aria-disabled='true']):hover {
+		background-color: color-mix(in srgb, var(--switch-off) 90%, black);
+	}
+	.dx .dx-switch[aria-checked='true']:enabled:not([aria-disabled='true']):hover {
+		background-color: var(--switch-on-hover);
+	}
+}
 .dx .dx-switch:is(:disabled, [aria-disabled='true']) { opacity: 0.5; cursor: default; }
 .dx-switch-knob { position: absolute; top: 3px; left: 3px; width: 28px; height: 28px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25); }
 .dx .dx-switch[aria-checked='true'] .dx-switch-knob { transform: translateX(26px); }
@@ -204,6 +215,7 @@ body:has(> .dx-modal) { overflow: hidden; }
 @media (prefers-reduced-motion: no-preference) {
 	.dx-modal { transition: opacity var(--duration-slow) var(--ease-standard); }
 	.dx-modal-box { transition: transform var(--motion-slow); }
+	.dx .dx-switch { transition: background-color var(--switch-hover-duration) var(--ease-standard); }
 	.dx .dx-link-row, :is(.dx, .dx-modal) .dx-button { transition: background-color var(--motion-fast); }
 	.dx .dx-button.dx-list-new { transition: background-color var(--motion-fast), opacity var(--motion-fast); }
 	.dx .dx-tab, .dx .dx-support-segment, .dx .dx-copy { transition: color var(--motion-fast), background-color var(--motion-fast); }
@@ -424,6 +436,8 @@ body:has(> .dx-modal) { overflow: hidden; }
 	/* Safari on iPhone zooms the page when a focused field has smaller text. */
 	.dx input.dx-input { font-size: var(--size-touch); }
 }
+.dx .dx-route-select, .dx .dx-route-select option { cursor: pointer; }
+.dx .dx-route-select:is(:disabled, [aria-disabled='true']), .dx .dx-route-select option:disabled { cursor: default; }
 .dx .dx-route-select {
 	appearance: none;
 	padding-inline-end: 30px;
@@ -569,18 +583,14 @@ body:has(> .dx-modal) { overflow: hidden; }
 	}
 }
 .dx .dx-sub-link-row { gap: 8px; }
-@media (max-width: 440px) {
-	.dx .dx-sub-editing { flex-wrap: wrap; justify-content: flex-end; }
-	.dx .dx-sub-editing .dx-sub-field { flex-basis: 100%; }
-}
 .dx .dx-sub-link-row .dx-sub-edit { border-radius: 5px; }
 .dx-sub-link-row:has(> .dx-sub-save-error) { flex-wrap: wrap; }
 .dx .dx-sub-link-row .dx-sub-save-error { flex: 0 0 100%; min-width: 0; color: var(--error); overflow-wrap: anywhere; }
-.dx-sub-field { position: relative; flex: 1 1 12rem; min-width: 0; }
+.dx-sub-field { position: relative; flex: 1; min-width: 0; }
 .dx .dx-sub-link { width: 100%; height: 38px; box-sizing: border-box; padding-block: 0 3px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font: var(--size-small)/20px ui-monospace, Consolas, monospace; }
 .dx .dx-sub-display { align-content: center; -webkit-user-select: none; user-select: none; }
 @media (pointer: fine) {
-	.dx .dx-sub-link { padding-block-end: 1px; }
+	.dx .dx-sub-link { padding-block-end: 0; }
 }
 .dx .dx-sub-editable .dx-sub-link { padding-inline-end: 40px; }
 .dx .dx-sub-editing .dx-sub-link { color: var(--text); }
@@ -1074,16 +1084,18 @@ html.dx-resizing { overflow-anchor: none; }
 .dx .dx-geo-result .dx-list-head { cursor: pointer; }
 .dx .dx-geo-via { display: inline-flex; align-items: center; gap: 7px; vertical-align: middle; }
 .dx .dx-geo-route-icon { width: 18px; height: 18px; color-scheme: light dark; }
-.dx .dx-geo-pages { justify-content: space-between; gap: 4px; }
-.dx .dx-geo-pages .dx-value { text-align: center; }
+.dx .dx-entry-pages { display: flex; align-items: center; gap: 6px; }
+.dx .dx-entry-pages .dx-value { margin-inline-end: 8px; font-variant-numeric: tabular-nums; }
+.dx .dx-page-arrow { flex: 0 0 var(--button-height); padding: 0; place-items: center; }
+.dx .dx-page-arrow::before { mask-image: url('chevron-right.svg'); }
+.dx .dx-page-arrow:first-of-type::before { transform: rotate(180deg); }
 @media (max-width: 440px) {
 	.dx .dx-geo-examples { margin-inline: 9px; gap: 4px; }
 	.dx .dx-geo-tag { padding-inline: 5px; font-size: var(--size-caption); }
 }
 @media (max-width: 370px) {
 	.dx .dx-geo-examples > span { display: none; }
-	.dx .dx-geo-pages { padding-inline: 8px; }
-	.dx .dx-geo-pages .dx-value { font-size: var(--size-caption); }
+	.dx .dx-entry-pages .dx-value { font-size: var(--size-caption); }
 }
 .dx .dx-list-head { position: relative; gap: 8px; padding-block: 7px; padding-inline-end: 46px; }
 .dx .dx-list-toggle { position: absolute; inset: 0; display: flex; align-items: center; justify-content: flex-end; width: 100%; height: 100%; padding: 0 var(--row-gutter); margin: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; cursor: pointer; }
@@ -1113,8 +1125,15 @@ html.dx-resizing { overflow-anchor: none; }
 .dx-list-body { display: grid; grid-template-rows: 1fr; }
 .dx-list-body[inert] { grid-template-rows: 0fr; }
 .dx-list-content { min-height: 0; overflow: hidden; }
+.dx-list-results { display: flex; flex-direction: column; }
+.dx-list-results > .dx-list-entries { flex: 1 0 auto; align-content: flex-start; }
 .dx .dx-list-search { min-height: 0; padding-block: 6px; }
 .dx .dx-list-search input.dx-input { height: var(--control-height); margin: 0; }
+@media (max-width: 540px) {
+	.dx .dx-list-search { flex-wrap: wrap; row-gap: 6px; }
+	.dx .dx-entry-pages { flex-basis: 100%; }
+	.dx .dx-entry-pages .dx-value { margin-inline-end: auto; text-align: start; }
+}
 .dx-list-count { font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) {
 	.dx .dx-list-head:hover { background: var(--row-hover); }
@@ -1136,7 +1155,8 @@ html.dx-resizing { overflow-anchor: none; }
 @media (pointer: coarse) {
 	.dx .dx-editable-name .dx-sub-link { font-size: var(--size-touch); }
 }
-.dx .dx-list-entries:not(:empty) { max-height: min(220px, 35vh); overflow-y: auto; overscroll-behavior-y: contain; display: flex; flex-wrap: wrap; gap: 4px; border-block: 1px solid var(--line); padding: 8px var(--row-gutter); }
+.dx .dx-list-entries:not(:empty) { display: flex; flex-wrap: wrap; gap: 4px; border-block: 1px solid var(--line); padding: 8px var(--row-gutter); }
+.dx .dx-geo-result .dx-list-entries:not(:empty) { max-height: min(220px, 35vh); overflow-y: auto; overscroll-behavior-y: contain; }
 .dx-list-tag { display: grid; flex: none; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px; box-sizing: border-box; width: max-content; max-width: 100%; padding-inline-start: 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--row-hover); font-size: var(--size-small); }
 .dx-list-tag-value { min-width: 0; overflow-wrap: anywhere; }
 .dx-list-tag-value > span { font: inherit; vertical-align: baseline; color: var(--muted); }

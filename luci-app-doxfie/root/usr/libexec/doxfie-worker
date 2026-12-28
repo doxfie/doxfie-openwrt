@@ -932,6 +932,8 @@ function scheduled_updates() {
 }
 
 if (ARGV[0] == '--upgrade') {
+	const request = read_json(job + '/job');
+	settings.remember_panel_update(request?.action == 'panel_update' ? request.version : null);
 	// Let doxfie-cron update Xray and PassWall2 right away.
 	unlink('/tmp/doxfie-components-retry');
 	unlink(protection_mark);

@@ -57,6 +57,10 @@ function subscriptionLinkRow(data, ui, canEdit, saveError) {
 	const link = ui.subscriptionLink;
 	const url = link?.url ?? '';
 	const field = E('div', { class: 'dx-sub-field' });
+	const row = E('div', { class: 'dx-row dx-sub-link-row' + (ui.subscriptionEditing ? ' dx-sub-editing' : '') }, [
+		field, ...(url ? subscriptionCopy(url, ui) : []),
+		...(saveError ? [saveError] : [])
+	]);
 	if (canEdit)
 		field.classList.add('dx-sub-editable');
 	if (canEdit && ui.subscriptionEditing) {
@@ -84,7 +88,7 @@ function subscriptionLinkRow(data, ui, canEdit, saveError) {
 				input.removeAttribute('aria-describedby');
 			}
 		});
-		editKeys(field, input, () => save.click(), () => ui.cancelSubscriptionEdit());
+		editKeys(row, input, () => save.click(), () => ui.cancelSubscriptionEdit());
 	} else {
 		const display = url || (link?.loading ? 'Загружаем…' : data.has_subscription ? '••••••••••••' : 'Не настроена');
 		field.append(E('div', { class: 'dx-input dx-sub-link dx-sub-display' }, display));
@@ -96,11 +100,7 @@ function subscriptionLinkRow(data, ui, canEdit, saveError) {
 		edit.title = 'Редактировать ссылку';
 		field.append(edit);
 	}
-	return E('div', { class: 'dx-row dx-sub-link-row' + (ui.subscriptionEditing ? ' dx-sub-editing' : '') }, [
-		field, ...(url ? subscriptionCopy(url, ui) : []),
-		...(ui.subscriptionEditing ? [actionButton('Отмена', () => ui.cancelSubscriptionEdit(), ui.busy)] : []),
-		...(saveError ? [saveError] : [])
-	]);
+	return row;
 }
 
 function refreshSubscriptionButton(ui, disabled, { label = 'Обновить сейчас', icon = 'rotate-cw' } = {}) {
@@ -202,7 +202,7 @@ function bindSubscription(ui) {
 
 	ui.subscriptionChanged = () => ui.subscriptionUrl !== ui.originalSubscription;
 	const cancelOutsideSubscription = event => {
-		if (!ui.busy && !ui.subscriptionChanged() && !event.target.closest('.dx-sub-link-row'))
+		if (!ui.busy && !event.target.closest('.dx-sub-field, .dx-sub-link-row button'))
 			ui.cancelSubscriptionEdit(false);
 	};
 	ui.startSubscriptionEdit = url => {

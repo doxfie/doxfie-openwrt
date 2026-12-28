@@ -2,11 +2,9 @@
 'require baseclass';
 'require doxfie.components as dxComponents';
 'require doxfie.routing as dxRouting';
-'require doxfie.presets as dxPresets';
 
 const { section, emptyList, confirmRestart, control, editInput, editableName, actionButton, described } = dxComponents;
 const { sharedRoute, bridgeName } = dxRouting;
-const { proxyOverrideWarning } = dxPresets;
 
 function deviceRouteName(data, target) {
 	if (target === sharedRoute)
@@ -86,7 +84,7 @@ function deviceRow(device, data, ui, stale) {
 			}, ui.busy)
 		]));
 	}
-	return [...rows, ...proxyOverrideWarning(data, target, ui)];
+	return rows;
 }
 
 function devicesTab(data, ui) {

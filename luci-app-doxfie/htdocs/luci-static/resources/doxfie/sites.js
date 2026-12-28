@@ -11,7 +11,7 @@ const {
 	confirmDialog, confirmRestart
 } = dxComponents;
 const { routeLabel, modeLabel, sitesAndServicesLabel, siteChoices, defaultTarget } = dxRouting;
-const { presetIntro, presetRows, proxyOverrideWarning, addressOverrideWarning } = dxPresets;
+const { presetIntro, presetRows, addressOverrideWarning } = dxPresets;
 
 function sites(data, ui) {
 	const shunt = data.shunt;
@@ -80,6 +80,41 @@ function listTag(entry, remove, disabled) {
 }
 
 const listLimit = 500;
+const compactLists = window.matchMedia('(max-width: 540px)');
+const desktopPageSize = 30;
+const listPageSize = () => compactLists.matches ? 10 : desktopPageSize;
+const pageStart = (index, size) => Math.floor(Math.max(0, index) / size) * size;
+
+function entryPager(search, onPage, disabled) {
+	let offset, size, focused;
+	const arrow = (label, step) => buttonControl('', () => onPage(offset + step * size), disabled,
+		'dx-button dx-button-secondary dx-button-icon dx-page-arrow', { 'aria-label': label, title: label });
+	const previous = arrow('Предыдущая страница', -1);
+	const next = arrow('Следующая страница', 1);
+	const range = E('span', { class: 'dx-value', role: 'status' });
+	const row = E('div', { class: 'dx-entry-pages', hidden: '' }, [range, previous, next]);
+	return {
+		toolbar: E('div', { class: 'dx-row dx-list-search' }, [search, row]),
+		pending() {
+			if (row.contains(document.activeElement))
+				focused = document.activeElement;
+			previous.disabled = next.disabled = true;
+		},
+		update(start, length, total, pageSize) {
+			offset = start;
+			size = pageSize;
+			row.hidden = total <= size && !offset;
+			range.textContent = row.hidden ? '' : (offset + 1) + '–' + (offset + length) + ' из ' + total;
+			const active = focused || (row.contains(document.activeElement) && document.activeElement);
+			previous.disabled = disabled || !offset;
+			next.disabled = disabled || offset + length >= total;
+			if (active && !row.hidden && (document.activeElement === document.body || document.activeElement === active))
+				(active.disabled ? row.querySelector('button:enabled') : active)?.focus({ preventScroll: true });
+			focused = null;
+		}
+	};
+}
+
 const entryForms = new Intl.PluralRules('ru');
 function entryCount(total, limited = true) {
 	const noun = { one: 'запись', few: 'записи' }[entryForms.select(total)] || 'записей';
@@ -135,7 +170,7 @@ function listCard(data, ui, list) {
 		ui.updateSitesBar();
 	};
 	const input = editInput('dx-list-input-' + key, 'Записи списка', view.input, {
-		placeholder: window.matchMedia('(max-width: 540px)').matches ? 'example.com' : 'example.com, geosite:youtube, 192.0.2.0/24',
+		placeholder: compactLists.matches ? 'example.com' : 'example.com, geosite:youtube, 192.0.2.0/24',
 		autocapitalize: 'none', autocorrect: 'off'
 	});
 	input.disabled = disabled;
@@ -183,6 +218,7 @@ function listCard(data, ui, list) {
 		}
 		view.input = input.value = '';
 		view.search = search.value = '';
+		view.offset = pageStart(unique.size - 1, listPageSize());
 		updateEntries([...unique]);
 		if (!saving)
 			input.focus({ preventScroll: true });
@@ -197,12 +233,14 @@ function listCard(data, ui, list) {
 	const search = editInput('dx-list-search-' + key, 'Поиск по списку', view.search, {
 		type: 'search', placeholder: 'Поиск'
 	});
-	const searchRow = E('div', { class: 'dx-row dx-list-search' }, [search]);
 	const entries = E('div', { class: 'dx-list-entries' });
-	entries.addEventListener('scroll', () => {
-		if (entries.isConnected && view.open)
-			view.scroll = entries.scrollTop;
-	});
+	const pager = entryPager(search, offset => {
+		const resize = heightMotion(card);
+		view.offset = offset;
+		drawEntries();
+		resize?.(card);
+	}, ui.busy);
+	const results = E('div', { class: 'dx-list-results' }, [pager.toolbar, entries]);
 	const addButton = actionButton('Добавить', () => add(), disabled, { icon: 'plus' });
 	addButton.addEventListener('mousedown', event => {
 		if (event.button === 0 && document.activeElement === input)
@@ -211,44 +249,49 @@ function listCard(data, ui, list) {
 	// Keep the input mounted and focused while editing the draft.
 	const updateEntries = values => {
 		const resize = heightMotion(card);
-		const scroll = entries.scrollTop;
 		edit(next => { next.entries = values; });
 		feedback.textContent = view.feedback;
 		drawEntries();
-		entries.scrollTop = scroll;
 		resize?.(card);
 	};
 	const updateCount = found => {
 		const total = current.entries.length;
-		count.textContent = found == null ? entryCount(total) : 'Найдено ' + found + ' из ' + total;
+		count.textContent = found == null ? entryCount(total) :
+			(compactLists.matches ? '' : 'Найдено ') + found + ' из ' + total;
 	};
+	let matches;
 	const drawEntries = () => {
-		searchRow.hidden = current.entries.length <= 10 && !view.search;
+		const size = listPageSize();
+		pager.toolbar.hidden = current.entries.length <= Math.min(10, size) && !view.search;
 		const query = view.search.trim().toLowerCase();
+		// Keep the search field in place when filtering near the bottom of the document.
+		if (!query)
+			results.style.minHeight = '';
+		else if (results.isConnected)
+			results.style.minHeight = results.getBoundingClientRect().height + 'px';
 		const filtered = current.entries.filter(entry => entry.toLowerCase().includes(query));
-		updateCount(query ? filtered.length : null);
-		dom.content(entries, filtered.length ? filtered.map((entry, index) => listTag(entry,
-			() => {
-				view.feedback = '';
-				updateEntries(current.entries.filter(value => value !== entry));
-				const remaining = entries.querySelectorAll('button');
-				(remaining[index] || remaining[index - 1] || input).focus({ preventScroll: true });
-			}, disabled)) :
-			[emptyList(query ? 'Совпадений нет' : 'В списке пока нет записей', { inline: true })]);
+		matches = query ? filtered.length : null;
+		updateCount(matches);
+		view.offset = pageStart(Math.min(view.offset || 0, filtered.length - 1), size);
+		const page = filtered.slice(view.offset, view.offset + size);
+		dom.content(entries, page.length ? page.map((entry, index) => listTag(entry, () => {
+			view.feedback = '';
+			updateEntries(current.entries.filter(value => value !== entry));
+			const remaining = entries.querySelectorAll('button');
+			(remaining[index] || remaining[index - 1] || input).focus({ preventScroll: true });
+		}, disabled)) : [emptyList(query ? 'Совпадений нет' : 'В списке пока нет записей', { inline: true })]);
+		pager.update(view.offset, page.length, filtered.length, size);
 	};
-	search.addEventListener('input', () => { view.search = search.value; drawEntries(); });
-	if (view.open) {
+	search.addEventListener('input', () => {
+		view.search = search.value;
+		view.offset = 0;
 		drawEntries();
-		if (view.scroll)
-			requestAnimationFrame(() => {
-				if (entries.isConnected)
-					entries.scrollTop = view.scroll;
-			});
-	}
+	});
+	if (view.open)
+		drawEntries();
 	const { field: target, select: targetSelect } = dxComponents.routeControl(choices, current.target,
 		value => {
 			const resize = heightMotion(card);
-			view.scroll = entries.scrollTop;
 			edit(next => { next.target = value; });
 			ui.draw();
 			const updated = document.getElementById(card.id);
@@ -283,8 +326,7 @@ function listCard(data, ui, list) {
 	}, disabled, { variant: list.id ? 'danger' : 'secondary', className: 'dx-list-delete', icon: list.id && 'trash-2' });
 	const tools = E('div', { class: 'dx-row dx-list-tools dx-list-actions' }, [remove]);
 	const content = E('div', { class: 'dx-list-content' }, [
-		searchRow,
-		entries,
+		results,
 		E('div', { class: 'dx-row dx-search-tools dx-list-add' }, [input, addButton]),
 		feedback,
 		...(current.strict ? [E('p', { class: 'dx-note' }, 'Пока VPN включен, недоступный сервер закрывает доступ по этому списку')] : []),
@@ -339,11 +381,11 @@ function listCard(data, ui, list) {
 			tools.prepend(count);
 		else
 			caption.append(count);
-		updateCount(view.open && view.search.trim() ? entries.querySelectorAll('.dx-list-tag').length : null);
+		updateCount(view.open ? matches : null);
 	};
 	card.append(E('div', { class: 'dx-row dx-list-head' }, [
 		caption, target, toggle
-	]), ...proxyOverrideWarning(data, current.target, ui), addressNote, body, ...ui.errors(action));
+	]), addressNote, body, ...ui.errors(action));
 	syncAddressNote();
 	syncOpen();
 	return card;
@@ -386,7 +428,6 @@ function geoCheck(data, ui) {
 		ui.cancelGeo();
 		check.setPending(false);
 		ui.geoResult = null;
-		ui.setError('geo_lookup');
 		hideResult();
 	});
 	const lookup = value => {
@@ -422,10 +463,12 @@ function geoCheck(data, ui) {
 		]),
 		E('p', { class: 'dx-note dx-help dx-geo-saved' }, 'Проверка учитывает только сохраненные изменения')
 	];
-	const view = ui.geoView = { panel, check };
+	const view = ui.geoView = { panel, check, hideResult };
 	const render = () => {
 		view.updatePage = null;
-		output.replaceChildren(...ui.errors('geo_lookup'), ...geoRows(data, ui, view, categoryTag, disabled));
+		const error = ui.errorMessage('geo_lookup');
+		output.replaceChildren(...(error ? [E('div', { class: 'dx-action-error dx-help', role: 'alert' }, error)] :
+			geoRows(data, ui, view, categoryTag, disabled)));
 	};
 	view.update = (kind, error) => {
 		check.setPending(ui.geoJob?.kind === 'check');
@@ -472,22 +515,28 @@ function geoRows(data, ui, view, categoryTag, disabled) {
 		});
 		search.disabled = disabled;
 		const matches = E('div', { class: 'dx-list-content' });
-		let pageFocus;
+		const pager = entryPager(search, offset => {
+			const page = ui.geoResult;
+			// A category response holds up to 50 entries. Keep requests aligned
+			// to desktop pages so all three mobile pages also fit after rotation.
+			if (pageStart(offset, desktopPageSize) === page.offset) {
+				ui.geoOffset = offset;
+				renderPage(page);
+			} else {
+				ui.requestGeo(page.category, 'page', offset, page.search);
+			}
+		}, disabled);
 		const renderPage = page => {
 			const resize = matches.isConnected && heightMotion(matches);
 			count.textContent = page.search ? 'Найдено ' + page.matched + ' из ' + page.total : entryCount(page.total, false);
-			matches.replaceChildren(page.entries.length ? E('div', { class: 'dx-list-entries' }, page.entries.map(entry =>
+			const size = listPageSize();
+			const offset = pageStart(ui.geoOffset, size);
+			const start = offset - page.offset;
+			const entries = page.entries.slice(start, start + size);
+			matches.replaceChildren(entries.length ? E('div', { class: 'dx-list-entries' }, entries.map(entry =>
 				E('span', { class: 'dx-list-tag dx-geo-tag' }, [E('span', { class: 'dx-list-tag-value' }, entry)]))) :
 				emptyList(page.search ? 'Совпадений нет' : 'В категории нет записей'));
-			if (page.matched > 50 || page.offset) {
-				matches.append(E('div', { class: 'dx-row dx-geo-pages' }, [
-					actionButton('Назад', () => ui.requestGeo(page.category, 'page', page.offset - 50, page.search), disabled || !page.offset),
-					E('span', { class: 'dx-value' }, (page.offset + 1) + '–' + (page.offset + page.entries.length) +
-						' из ' + page.matched),
-					actionButton('Далее', () => ui.requestGeo(page.category, 'page', page.offset + 50, page.search),
-						disabled || page.offset + page.entries.length >= page.matched)
-				]));
-			}
+			pager.update(offset, entries.length, page.matched, size);
 			if (resize) {
 				resize(matches);
 				matches.firstElementChild.classList.add('dx-geo-fade');
@@ -495,19 +544,12 @@ function geoRows(data, ui, view, categoryTag, disabled) {
 		};
 		view.updatePage = error => {
 			if (ui.geoJob) {
-				if (matches.contains(document.activeElement))
-					pageFocus = [...matches.querySelectorAll('button')].indexOf(document.activeElement);
-				matches.querySelectorAll('button').forEach(button => { button.disabled = true; });
+				pager.pending();
 				if (ui.geoJob.kind === 'search')
 					count.textContent = 'Ищем…';
 				return;
 			}
 			renderPage(ui.geoResult);
-			if (pageFocus != null && document.activeElement === document.body) {
-				const buttons = matches.querySelectorAll('button');
-				(buttons[pageFocus]?.disabled ? matches.querySelector('button:enabled') : buttons[pageFocus])?.focus();
-			}
-			pageFocus = null;
 			if (error)
 				count.textContent = error;
 		};
@@ -528,8 +570,8 @@ function geoRows(data, ui, view, categoryTag, disabled) {
 			}
 		});
 		rows.push(row('Категория', count));
-		if (result.total > 50 || result.search)
-			rows.push(E('div', { class: 'dx-row dx-list-search' }, [search]));
+		if (result.total > listPageSize() || result.search)
+			rows.push(pager.toolbar);
 		renderPage(result);
 		rows.push(matches);
 		rows.push(selectList(result.category));
@@ -541,7 +583,6 @@ function geoRows(data, ui, view, categoryTag, disabled) {
 		const via = proxy ? 'Прокси · ' + proxy.name : route.kind === 'disabled' ? 'VPN выключен' :
 			route.kind === 'unknown' ? 'Маршрут не определен' : routeLabel(route);
 		rows.push(row('Маршрут', E('span', { class: 'dx-geo-via' }, [...(icon ? [icon] : []), via])));
-		rows.push(...proxyOverrideWarning(data, route.target, ui));
 		if (route.rule)
 			rows.push(row(route.source === 'list' ? 'Список' : 'Правило', route.rule));
 		if (route.conditional)
@@ -673,9 +714,18 @@ function bindLists(ui) {
 	ui.listView = new Map();
 	ui.listWarnings = new Map();
 	ui.geoInput = '';
+	ui.geoOffset = 0;
+	function resizeLists() {
+		if (!ui.panel.isConnected)
+			compactLists.removeEventListener('change', resizeLists);
+		else if (ui.activeTab === 'sites')
+			ui.draw();
+	}
+	compactLists.addEventListener('change', resizeLists);
 	let geoTimer;
 	ui.cancelGeo = () => {
 		clearTimeout(geoTimer);
+		ui.setError('geo_lookup');
 		ui.geoJob = null;
 	};
 	ui.requestGeo = (value, kind = 'check', offset = 0, search = '', delay = 0) => {
@@ -683,7 +733,6 @@ function bindLists(ui) {
 			return;
 		ui.cancelGeo();
 		const job = ui.geoJob = { kind, search };
-		ui.setError('geo_lookup');
 		ui.geoView?.update(kind);
 		const run = async () => {
 			// A single router worker handles reads and saves. Discard superseded requests.
@@ -691,7 +740,7 @@ function bindLists(ui) {
 				await ui.geoSearchTask;
 			if (job !== ui.geoJob)
 				return;
-			ui.geoSearchTask = dxApi.send('geo_lookup', { value, offset, search });
+			ui.geoSearchTask = dxApi.send('geo_lookup', { value, offset: pageStart(offset, desktopPageSize), search });
 			const reply = await ui.geoSearchTask;
 			ui.geoSearchTask = null;
 			if (job !== ui.geoJob)
@@ -702,10 +751,19 @@ function bindLists(ui) {
 				dxApi.operationMessages[reply.state] || 'Не удалось выполнить проверку';
 			if (fullCheck) {
 				ui.geoExpanded = false;
-				ui.setError('geo_lookup', error);
+				if (error) {
+					ui.setError('geo_lookup', error);
+					geoTimer = setTimeout(() => {
+						ui.setError('geo_lookup');
+						if (ui.geoView?.panel.isConnected)
+							ui.geoView.hideResult();
+					}, 6000);
+				}
 			}
-			if (!error || fullCheck)
+			if (!error || fullCheck) {
+				ui.geoOffset = offset;
 				ui.geoResult = reply.geo ?? null;
+			}
 			if (ui.geoView?.panel.isConnected)
 				ui.geoView.update(kind, error);
 		};
@@ -728,17 +786,19 @@ function bindLists(ui) {
 			entries: [...(source?.entries ?? [])], revision: ui.data.management.lists_revision
 		};
 		const duplicate = value && draft.entries.includes(value);
+		let offset = ui.listView.get(key)?.offset || 0;
 		if (value && !duplicate) {
 			if (draft.entries.length >= listLimit) {
 				ui.setError('list:' + key, 'В списке уже 500 записей');
 			} else {
 				draft.entries.push(value);
+				offset = pageStart(draft.entries.length - 1, listPageSize());
 			}
 		}
 		if (!source || (value && !duplicate && draft.entries.length > source.entries.length))
 			ui.listDrafts.set(key, draft);
 		ui.updateSitesBar();
-		ui.listView.set(key, { input: '', ...ui.listView.get(key), search: '', open: true,
+		ui.listView.set(key, { input: '', ...ui.listView.get(key), search: '', open: true, offset,
 			feedback: duplicate ? 'Эта запись уже есть в списке' : '' });
 		const slot = () => ui.panel.querySelector('.dx-list-editor');
 		const resize = creating && heightMotion(slot());

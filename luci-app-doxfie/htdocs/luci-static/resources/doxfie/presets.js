@@ -79,11 +79,6 @@ function overrideNote(text, ui) {
 	])];
 }
 
-function proxyOverrideWarning(data, target, ui) {
-	return data.xray?.override_destination === false && data.proxies?.some(proxy => proxy.id === target)
-		? overrideNote('Если приложение не работает через прокси, включи «Использовать домен вместо IP-адреса».', ui) : [];
-}
-
 function addressOverrideWarning(data, entries, ui) {
 	return data.xray?.override_destination && entries.some(entry => !/^(domain|full|geosite):/.test(entry))
 		? overrideNote('Записи с IP не действуют на большинство сайтов, пока включено «Использовать домен вместо IP-адреса».', ui) : [];
@@ -158,8 +153,6 @@ function presetRows(data, ui, wizard) {
 			]) : field);
 		}
 		rows.push(E('div', { class: 'dx-row dx-preset-row' + (protectedRow ? ' dx-preset-row-protected' : '') }, controls));
-		if (preset.enabled && !wizard)
-			rows.push(...proxyOverrideWarning(data, preset.target, ui));
 	}
 	return rows.length ? rows : [emptyList('Нет доступных сайтов и сервисов')];
 }
@@ -253,4 +246,4 @@ function bindPresets(ui) {
 	};
 }
 
-return baseclass.extend({ presetIntro, presetRows, proxyOverrideWarning, addressOverrideWarning, draftRevision, bindPresets });
+return baseclass.extend({ presetIntro, presetRows, addressOverrideWarning, draftRevision, bindPresets });

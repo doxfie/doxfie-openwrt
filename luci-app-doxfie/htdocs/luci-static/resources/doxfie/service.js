@@ -218,27 +218,57 @@ function panelUpdate(management, ui, disabled) {
 	])];
 }
 
-// The panel is already new. Finish the release or follow a run started by the scheduler.
-function runComponents(ui, following) {
-	ui.notify('Обновляем Xray и PassWall2. VPN ненадолго прервется');
-	return ui.run('components_update', {}, 'Xray и PassWall2 обновлены', following ? {
+function updateNotice(before, after, panel) {
+	const changed = key => before?.[key] && after?.[key] && before[key] !== after[key];
+	const xray = changed('xray'), passwall = changed('passwall');
+	if (xray && passwall)
+		return 'Xray и PassWall2 обновлены';
+	if (xray || passwall)
+		return (xray ? 'Xray' : 'PassWall2') + ' обновлен';
+	return panel ? 'DoxfieVPN обновлен' : '';
+}
+
+// A successful component check can have an empty installation plan.
+async function runComponents(ui, following, panel) {
+	const before = panel?.versions ?? ui.data.management.versions;
+	const reply = await ui.run('components_update', {}, '', following ? {
 		start: () => Promise.resolve({ state: 'running' })
 	} : {});
+	if (reply?.state === 'done')
+		notifyUpdate(ui, before, panel);
+}
+
+function notifyUpdate(ui, before, panel) {
+	if (panel) {
+		const key = 'doxfie.lastPanelUpdate';
+		const id = panel.versions.doxfie + '/' + panel.at;
+		try {
+			if (localStorage.getItem(key) === id)
+				return;
+			localStorage.setItem(key, id);
+		} catch {}
+	}
+	const message = updateNotice(before, ui.data.management.versions, !!panel);
+	if (message)
+		ui.notify(message);
 }
 
 function continueComponents(ui) {
-	const state = ui.data.management?.components?.state;
+	const { components, panel_update: panel } = ui.data.management ?? {};
+	const state = components?.state;
 	if (!ui.busy && (state === 'pending' || state === 'running'))
-		runComponents(ui, state === 'running');
+		return runComponents(ui, state === 'running', panel);
+	if (state === 'done' && panel)
+		notifyUpdate(ui, panel.versions, panel);
 }
 
 function componentsUpdate(management, ui, disabled) {
 	const { state, message } = management.components ?? {};
 	if (ui.pending('components_update'))
 		return [E('div', { class: 'dx-update', role: 'status' }, [
-			E('strong', { class: 'dx-update-progress' }, 'Обновляем Xray и PassWall2'),
+			E('strong', { class: 'dx-update-progress' }, 'Проверяем компоненты'),
 			E('p', { class: 'dx-update-reason' },
-				'Обычно это занимает пару минут, VPN ненадолго прервется. Вкладку можно закрыть, роутер закончит обновление сам')
+				'Если потребуется обновление, VPN ненадолго прервется. Вкладку можно закрыть')
 		])];
 	if (state !== 'failed')
 		return ui.errors('components_update');

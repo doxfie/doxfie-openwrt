@@ -932,6 +932,27 @@ function build_info() {
 	return result;
 }
 
+// Capture the versions before cron can start, even when upgrading from an older UI.
+const panel_update = '/tmp/doxfie-release/panel-update';
+
+function remember_panel_update(version) {
+	// During post-upgrade apk may still report the old panel. Verify the target on read.
+	if (version)
+		writefile(panel_update, sprintf('%J', { versions: { ...build_info(), doxfie: version }, at: time() }));
+	else
+		unlink(panel_update);
+}
+
+function recent_panel_update(version) {
+	try {
+		const update = json(readfile(panel_update, 1024));
+		const age = time() - update.at;
+		if (version && update.versions.doxfie == version && age >= 0 && age < 900)
+			return update;
+	} catch {}
+	return null;
+}
+
 // A panel release pins Xray and PassWall2. Each release gets one automatic attempt.
 function components(installed) {
 	if (!access('/usr/share/doxfie/components.lock'))
@@ -1026,6 +1047,7 @@ function details(ctx, active, shunt, has_subscription) {
 		dns: dns.details(ctx),
 		versions,
 		components: components(versions.doxfie),
+		panel_update: recent_panel_update(versions.doxfie),
 		update: release_info(versions.doxfie),
 		previous: previous_release(versions.doxfie),
 		check_due: time() - (stat('/tmp/doxfie-release/checked')?.mtime ?? 0) >= 21600,
@@ -1476,7 +1498,7 @@ function logs(only_errors) {
 		});
 }
 
-export { components, hostname, catalog, presets, state, finish, subscription_info, subscription_link, details, update_preset_rule, action, logs, plain_log, launch, configured_routes, preset_lock };
+export { remember_panel_update, components, hostname, catalog, presets, state, finish, subscription_info, subscription_link, details, update_preset_rule, action, logs, plain_log, launch, configured_routes, preset_lock };
 export { is_personal_proxy, proxy_public, proxy_host, proxy_kind, proxy_sni, proxy_node, proxy_references,
 	valid_proxy_auth, proxy_draft, save_proxy, delete_proxy, configure_xray };
 
