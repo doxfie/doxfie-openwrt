@@ -4,6 +4,7 @@ import { access, open, rename, readfile, writefile, glob, popen, stat, unlink } 
 import { cursor } from 'uci';
 import * as dns from 'doxfie.dns';
 import * as geo from 'doxfie.geo';
+import * as guard from 'doxfie.guard';
 import * as store from 'doxfie.store';
 import * as updates from 'doxfie.updates';
 
@@ -1056,7 +1057,8 @@ function details(ctx, active, shunt, has_subscription) {
 			access('/usr/share/luci/menu.d/luci-app-zapret.json') ? 'zapret' : null,
 		zapret_excluded: index(split(readfile('/opt/zapret/ipset/zapret-hosts-user-exclude.txt', 65536) ?? '', '\n'), 'doxfie.top') >= 0 &&
 			index(split(readfile('/opt/zapret/ipset/zapret-hosts-user-exclude.txt', 65536) ?? '', '\n'), 'doxfie.net') >= 0,
-		strict: ctx.get('dhcp', 'doxfie_leak', 'name') != null && access('/etc/nftables.d/30-doxfie-leak.nft')
+		guard: guard.view(ctx, active_profile),
+		strict: index(ctx.get('dhcp', 'doxfie_leak', 'name') ?? [], 'doxfie_dynamic_4') >= 0 && access('/etc/nftables.d/30-doxfie-leak.nft')
 	};
 }
 
@@ -1411,6 +1413,8 @@ function action(name, data, ctx, active, nodes, shared) {
 			return { state: 'invalid' };
 		return launch(name, { id: data.id, revision: data.revision, include_tax: data.include_tax === true });
 	}
+	if (name == 'guard_set')
+		return launch(name, { enabled: data.enabled });
 	if (name == 'xray_settings')
 		return launch(name, { enabled: data.enabled, expected: data.expected });
 	if (name == 'subscription_preview') {
@@ -1420,7 +1424,7 @@ function action(name, data, ctx, active, nodes, shared) {
 		return launch(name, { url: data.url });
 	}
 	if (index(['subscription_save', 'subscription_refresh', 'checks', 'dns_check', 'geo', 'panel_check', 'panel_cached', 'zapret_install', 'components_update',
-		'restart', 'backup', 'restore', 'reset', 'presets_sync', 'leak_check'], name) >= 0)
+		'restart', 'telegram_test', 'telegram_disconnect', 'backup', 'restore', 'reset', 'presets_sync', 'leak_check'], name) >= 0)
 		return launch(name, name == 'restore' ? { backup: data.backup } :
 			name == 'subscription_save' ? { receipt: data.receipt } : {});
 	if (!active || length(ctx.changes(conf) ?? {}) ||
@@ -1480,7 +1484,7 @@ function logs(only_errors) {
 	const proc = popen("tail -n 150 /tmp/log/passwall2.log 2>/dev/null; " +
 		"tail -n 50 /tmp/doxfie-maintenance.log 2>/dev/null; " +
 		"tail -n 30 /tmp/zapret-manager-luci/install_zapret.log 2>/dev/null | sed '/^__DONE__ /d'; " +
-		"logread -e ' doxfie-support:' 2>/dev/null | tail -n 25", 'r');
+		"logread -e ' doxfie-\\(support\\|guard\\):' 2>/dev/null | tail -n 25", 'r');
 	if (!proc)
 		return [];
 	const lines = split(plain_log(proc.read(65536) ?? ''), '\n');

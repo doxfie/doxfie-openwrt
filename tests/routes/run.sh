@@ -14,7 +14,7 @@ cp -a /usr/lib/libucode* /usr/lib/libjson-c* usr/lib/
 cp /usr/lib/ucode/fs.so /usr/lib/ucode/uci.so /usr/lib/ucode/socket.so usr/lib/ucode/
 cp /usr/bin/ucode usr/bin/
 cp /bin/busybox bin/
-for cmd in sh chmod mv mkdir cat rm rmdir sleep; do ln -s busybox "bin/$cmd"; done
+for cmd in sh chmod mv mkdir cat rm rmdir sleep touch; do ln -s busybox "bin/$cmd"; done
 ln -s ../../bin/busybox usr/bin/sha256sum
 cp -R /usr/share/ucode/doxfie usr/share/ucode/
 cp /usr/share/ucode/luci/zoneinfo.uc usr/share/ucode/luci/

@@ -3,6 +3,7 @@
 import { readfile, glob, unlink, popen } from 'fs';
 import { cursor } from 'uci';
 import * as settings from 'doxfie.settings';
+import * as guard from 'doxfie.guard';
 import * as store from 'doxfie.store';
 import * as updates from 'doxfie.updates';
 
@@ -173,7 +174,7 @@ function support_status() {
 
 function overview(request) {
 	if (request.args.support_only)
-		return { support: support_status() };
+		return { support: support_status(), guard: guard.view(cursor(), settings.active_profile) };
 	const ctx = cursor();
 	const config = ctx.get_all('passwall2', '@global[0]');
 	if (!config)
@@ -243,6 +244,12 @@ return {
 				unlink(path);
 				return { contents };
 			}
+			if (action == 'guard_allow')
+				return { state: guard.allow(data.country) ? 'done' : 'conflict' };
+			if (action == 'telegram_connect')
+				return guard.connect(data.token, data.wanted);
+			if (action == 'telegram_cancel')
+				return guard.cancel();
 			if (action == 'subscription_link')
 				return { url: settings.subscription_link(cursor()) };
 			const ctx = cursor();

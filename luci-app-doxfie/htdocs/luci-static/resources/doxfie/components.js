@@ -761,5 +761,5 @@ return baseclass.extend({
 	compactSwitch, heightMotion, redrawCard, redrawResults, suspendAnchoring, disclosure, confirmDialog, control, routeControl, touchField, copyButton, copyText, motionAllowed,
 	buttonControl, actionButton, pendingButton, actionRow, emptyList, listIntro, segments, checkDescription, editKeys, editButton, editableName, section, editInput, statusTransition, row, dot, linkRow,
 	latencyValue, checkedServices, confirmDeleteList, confirmRestart, labeled, described, settingRow, localSwitch, switchRow,
-	connectionWarning
+	connectionWarning, motionTiming, waitForMotion
 });

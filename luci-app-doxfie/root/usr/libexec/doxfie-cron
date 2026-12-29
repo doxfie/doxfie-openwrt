@@ -18,6 +18,13 @@ sync_lists() {
 	/usr/libexec/doxfie-lists >/dev/null 2>&1
 }
 
+# Check the country of the Claude server every minute and as soon as the VPN has restarted.
+watch_country() {
+	[ -f /etc/doxfie-guard.json ] || return 0
+	[ "${1:-}" = now ] || { [ -f /tmp/etc/passwall2/PSW2_RULE.nft ] && [ ! -f /tmp/etc/passwall2/doxfie-guard ]; } || return 0
+	/usr/bin/ucode /usr/libexec/doxfie-guard </dev/null >/dev/null 2>&1 &
+}
+
 case "${1:-}" in
 	--install)
 		remove_legacy_jobs && "$service" enable || exit 1
@@ -74,6 +81,7 @@ case "${1:-}" in
 		# also stops the old process after downgrading to a cron-based build.
 		while [ -x "$service" ]; do
 			sync_lists
+			watch_country now
 			"$0" --tick >/dev/null 2>&1 || logger -t doxfie -p daemon.err 'Не удалось проверить расписание обновлений'
 			left=$((60 - $(date +%s) % 60))
 			while [ "$left" -gt 0 ]; do
@@ -85,6 +93,7 @@ case "${1:-}" in
 				delay=
 				left=$((left - step))
 				sync_lists
+				[ "$left" -le 0 ] || watch_country
 			done
 		done
 		exit 0

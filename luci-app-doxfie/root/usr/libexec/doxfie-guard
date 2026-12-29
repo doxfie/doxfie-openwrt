@@ -1,0 +1,22 @@
+#!/usr/bin/ucode
+'use strict';
+
+// Watches the country of the server behind Claude. doxfie-cron starts it every minute and after a VPN restart.
+import { cursor } from 'uci';
+import * as settings from 'doxfie.settings';
+import * as guard from 'doxfie.guard';
+
+if (ARGV[0] == '--link') {
+	if (!guard.wait_recipient(cursor())?.wanted)
+		exit(0);
+	// The user came here from the shield, so switch it on. Another job may still be running.
+	for (let attempt = 0; attempt < 60; attempt++) {
+		if (settings.launch('guard_set', { enabled: true }).state != 'busy')
+			break;
+		system('sleep 1');
+	}
+	exit(0);
+}
+
+const ctx = cursor();
+guard.run(ctx, settings.active_profile(ctx), false);

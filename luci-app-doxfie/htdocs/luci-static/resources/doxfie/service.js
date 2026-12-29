@@ -3,6 +3,7 @@
 'require doxfie.components as dxComponents';
 'require doxfie.support as dxSupport';
 'require doxfie.routing as dxRouting';
+'require doxfie.guard as dxGuard';
 'require doxfie.subscription as dxSubscription';
 'require doxfie.api as dxApi';
 
@@ -79,6 +80,7 @@ function serviceTab(data, ui) {
 		]),
 		updateSchedule(management, ui, disabled, make),
 		...(data.support ? [supportCard(data.support, ui)] : []),
+		dxGuard.telegramCard(ui),
 		logCard(ui),
 		section('Zapret', [
 			...(data.management.zapret_installed ? [

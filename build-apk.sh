@@ -57,6 +57,10 @@ cat >"$stage/pre-deinstall" <<'PRE'
 #!/bin/sh
 [ -z "${IPKG_INSTROOT:-}" ] || exit 0
 /usr/libexec/doxfie-cron --remove
+# Nothing checks the country without the package. Open Claude and remove the bot token.
+nft flush set inet fw4 doxfie_guard_on 2>/dev/null
+rm -f /etc/doxfie-guard.json
+exit 0
 PRE
 if [ -n "${DOXFIE_APK_SIGNING_KEY:-}" ]; then
 	set -- --sign-key "$DOXFIE_APK_SIGNING_KEY"

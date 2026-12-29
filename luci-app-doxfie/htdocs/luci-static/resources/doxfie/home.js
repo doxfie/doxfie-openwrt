@@ -2,6 +2,7 @@
 'require baseclass';
 'require doxfie.components as dxComponents';
 'require doxfie.routing as dxRouting';
+'require doxfie.guard as dxGuard';
 'require doxfie.support as dxSupport';
 'require doxfie.subscription as dxSubscription';
 
@@ -54,7 +55,7 @@ function home(data, ui) {
 	state.dataset.dxHomeState = '';
 	state.hidden = !protectionWarning && (!support || support.mode === 'off');
 	return [
-		E('section', { class: 'dx-card dx-hero' }, [
+		E('div', {}, [E('section', { class: 'dx-card dx-hero' }, [
 			E('div', { class: 'dx-hero-status' }, [
 				dot(color), E('h1', {}, [E('span', { role: 'status' }, title)]),
 				...(data.management && running && (!pending || restarting) ?
@@ -66,7 +67,7 @@ function home(data, ui) {
 				E('div', { class: 'dx-row dx-help', 'data-dx-result': '' }, 'Нажми кнопку питания, чтобы попробовать снова')
 			] : []),
 			...ui.errors('vpn')
-		]),
+		]), dxGuard.guardHome(ui)]),
 		data.management ? openSubscription(data, ui) : section('Подписка', [
 			row('Ссылка', data.has_subscription ? '••••••••••••' : 'Не настроена'),
 			linkRow(data.has_subscription ? 'Изменить подписку в PassWall2' : 'Добавить подписку в PassWall2',

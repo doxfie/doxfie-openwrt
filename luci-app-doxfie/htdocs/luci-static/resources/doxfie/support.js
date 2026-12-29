@@ -168,12 +168,15 @@ function bindSupport(ui) {
 	const showingWizardSupport = () => ui.data?.management?.setup && ui.wizardStep() === 1;
 	window.setInterval(async () => {
 		if (!ui.panel.isConnected || document.hidden || !ui.data?.support || ui.supportBusy || readingSupport ||
-			(ui.activeTab !== 'service' && ui.activeTab !== 'home' && !showingWizardSupport()))
+			(!['service', 'home', 'sites'].includes(ui.activeTab) && !showingWizardSupport()))
 			return;
 		readingSupport = true;
 		const before = ui.data.support;
+		const guardBefore = ui.data.management?.guard;
 		try {
-			const { support } = await overview(true);
+			const { support, guard } = await overview(true);
+			if (!ui.busy && ui.data?.management?.guard === guardBefore)
+				ui.setGuard(guard);
 			if (!support || ui.supportBusy || ui.data?.support !== before)
 				return;
 			ui.data.support = support;

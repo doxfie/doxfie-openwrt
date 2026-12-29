@@ -1,13 +1,14 @@
 #!/usr/bin/ucode
 'use strict';
 
-import { access, readfile, writefile, popen, unlink, stat, rename } from 'fs';
+import { access, glob, readfile, writefile, popen, unlink, stat, rename } from 'fs';
 import { cursor } from 'uci';
 import { addrinfo, SOCK_STREAM } from 'socket';
 import * as settings from 'doxfie.settings';
 import * as store from 'doxfie.store';
 import * as dns from 'doxfie.dns';
 import * as geo from 'doxfie.geo';
+import * as guard from 'doxfie.guard';
 import * as updates from 'doxfie.updates';
 
 const conf = 'passwall2';
@@ -44,6 +45,24 @@ function save_rules(contents) {
 	return false;
 }
 
+// The country guard closes Claude for every device, connections that are already open included. The chain
+// comes before PassWall2, which would accept them. The check itself goes through SOCKS and is not affected.
+// The rules stay loaded and do nothing until doxfie_guard_on is filled: a firewall reload keeps sets.
+function guard_rules(leak) {
+	let rules = 'set doxfie_guard_on { type nf_proto; }\n';
+	for (let family in [4, 6])
+		rules += sprintf('set doxfie_guard_%d { type ipv%d_addr; flags timeout; timeout 7d; }\n', family, family);
+	rules += 'chain doxfie_guard { type filter hook prerouting priority -155; policy accept;\n' +
+		'meta nfproto != @doxfie_guard_on return\n';
+	// Real addresses of these names can belong to other sites as well. FakeDNS gives each name its own.
+	const targets = ['ip daddr 198.18.0.0/16 ip daddr @doxfie_guard_4', 'ip6 daddr 2001:2::/48 ip6 daddr @doxfie_guard_6',
+		...map(leak.ipv4 ?? [], range => 'ip daddr ' + range), ...map(leak.ipv6 ?? [], range => 'ip6 daddr ' + range)];
+	for (let target in targets)
+		rules += target + ' meta l4proto tcp counter reject with tcp reset\n' +
+			target + ' counter reject with icmpx admin-prohibited\n';
+	return rules + '}\n';
+}
+
 // Background checks pass keep: they add and refresh the rules but never remove them. A damaged
 // configuration must not open direct access, only turning the Kill switch off in the panel does.
 function protection(ctx, catalog, keep) {
@@ -51,15 +70,26 @@ function protection(ctx, catalog, keep) {
 	const domains = [];
 	const ipv4 = [];
 	const ipv6 = [];
+	let watched = null;
 	for (let p in (catalog ?? settings.presets())?.presets ?? []) {
 		const id = 'dx_' + p.id;
-		if (!active?.[id] || active[id + '_dof_strict'] != '1' || !p.leak)
+		if (!active?.[id] || !p.leak)
+			continue;
+		if (id == 'dx_claude' && guard.enabled())
+			watched = p.leak;
+		if (active[id + '_dof_strict'] != '1')
 			continue;
 		push(domains, ...p.leak.domains);
 		push(ipv4, ...(p.leak.ipv4 ?? []));
 		push(ipv6, ...(p.leak.ipv6 ?? []));
 	}
-	if (!length(domains) && (keep || (!access(nftfile) && !ctx.get_all('dhcp', 'doxfie_leak'))))
+	const strict = length(domains) > 0;
+	// dnsmasq uses only one line per domain, so the country guard shares the section and its domains.
+	const names = [...(strict ? ['doxfie_dynamic_4', 'doxfie_dynamic_6'] : []),
+		...(watched ? ['doxfie_guard_4', 'doxfie_guard_6'] : [])];
+	push(domains, ...(watched?.domains ?? []));
+	if (!strict && ((keep && (!watched || index(readfile(nftfile) ?? '', 'chain doxfie_leak ') >= 0)) ||
+		(!watched && !access(nftfile) && !ctx.get_all('dhcp', 'doxfie_leak'))))
 		return true;
 
 	if (length(domains) && (!access('/sbin/fw4') ||
@@ -67,7 +97,7 @@ function protection(ctx, catalog, keep) {
 		return false;
 
 	let contents = '';
-	if (length(domains)) {
+	if (strict) {
 		for (let family in [4, 6]) {
 			const entries = uniq(family == 4 ? ipv4 : ipv6);
 			contents += sprintf('set doxfie_static_%d { type ipv%d_addr; flags interval; auto-merge; %s }\n',
@@ -100,11 +130,14 @@ function protection(ctx, catalog, keep) {
 			contents += 'oifname != "lo" fib saddr type local ' + target + ' counter drop\n';
 		contents += '}\n';
 	}
+	if (watched)
+		contents += guard_rules(watched);
 
 	const previous = readfile(nftfile);
 	const old_dhcp = readfile('/etc/config/dhcp');
 	if (contents == (previous ?? '') && (length(domains) == 0 ||
-		sprintf('%J', ctx.get('dhcp', 'doxfie_leak', 'domain')) == sprintf('%J', uniq(domains))))
+		(sprintf('%J', ctx.get('dhcp', 'doxfie_leak', 'domain')) == sprintf('%J', uniq(domains)) &&
+		sprintf('%J', ctx.get('dhcp', 'doxfie_leak', 'name')) == sprintf('%J', names))))
 		return true;
 	// The commit below would also apply unsaved changes from another LuCI page.
 	if (length(ctx.changes('dhcp') ?? {}))
@@ -119,7 +152,7 @@ function protection(ctx, catalog, keep) {
 	let success = system('umask 022; /sbin/fw4 check >/dev/null 2>&1 && /sbin/fw4 reload >/dev/null 2>&1') == 0;
 	if (success && length(domains)) {
 		success = ctx.set('dhcp', 'doxfie_leak', 'ipset') &&
-			ctx.set('dhcp', 'doxfie_leak', 'name', ['doxfie_dynamic_4', 'doxfie_dynamic_6']) &&
+			ctx.set('dhcp', 'doxfie_leak', 'name', names) &&
 			ctx.set('dhcp', 'doxfie_leak', 'domain', uniq(domains));
 	} else if (success && ctx.get_all('dhcp', 'doxfie_leak')) {
 		success = ctx.delete('dhcp', 'doxfie_leak');
@@ -137,6 +170,59 @@ function protection(ctx, catalog, keep) {
 		writefile('/etc/config/dhcp', old_dhcp);
 	system('umask 022; /sbin/fw4 reload >/dev/null 2>&1; /etc/init.d/dnsmasq reload >/dev/null 2>&1');
 	return false;
+}
+
+// Devices ask a second dnsmasq. PassWall2 copies the settings for it only when the VPN starts, so put
+// the current sets there and restart that process alone. Xray and open connections are not affected.
+function sync_vpn_dns() {
+	const ctx = cursor();
+	const names = ctx.get('dhcp', 'doxfie_leak', 'name') ?? [];
+	const line = length(names) ? 'nftset=/' + join('/', ctx.get('dhcp', 'doxfie_leak', 'domain')) + '/' +
+		join(',', map(names, name => substr(name, -1) + '#inet#fw4#' + name)) : null;
+	const binary = '/tmp/etc/passwall2/bin/dnsmasq';
+	for (let path in glob('/tmp/etc/passwall2/acl/*_dnsmasq.conf')) {
+		const pidfile = replace(path, /\.conf$/, '.pid');
+		const pid = trim(readfile(pidfile) ?? '');
+		const previous = readfile(path);
+		if (!match(pid, /^[0-9]+$/) || !previous || index(readfile('/proc/' + pid + '/cmdline') ?? '', path) < 0)
+			continue;
+		const lines = split(previous, '\n');
+		const rest = filter(lines, value => !match(value, /^nftset=.*#inet#fw4#doxfie_/));
+		if (length(lines) - length(rest) == (line ? 1 : 0) && (!line || index(lines, line) >= 0))
+			continue;
+		const start = () => system('umask 022; ' + binary + ' -C ' + path + ' -x ' + pidfile + ' >/dev/null 2>&1') == 0;
+		if (!writefile(path, join('\n', line ? [line, ...rest] : rest)) ||
+			system(binary + ' --test -C ' + path + ' >/dev/null 2>&1') != 0) {
+			writefile(path, previous);
+			return false;
+		}
+		system('kill ' + pid + '; for i in 1 2 3 4 5; do [ -d /proc/' + pid + ' ] || break; sleep 1; done');
+		if (!start()) {
+			writefile(path, previous);
+			start();
+			return false;
+		}
+	}
+	return true;
+}
+
+function guard_set(enabled) {
+	const ctx = cursor();
+	const active = settings.active_profile(ctx);
+	if (type(enabled) != 'bool' || (enabled && guard.subject(ctx, active).state != 'server'))
+		return { state: 'conflict' };
+	const previous = guard.enabled();
+	if (!guard.enable(enabled))
+		return { state: 'failed' };
+	if (!protection(ctx) || !sync_vpn_dns()) {
+		guard.enable(previous);
+		return { state: 'protection_failed' };
+	}
+	if (enabled) {
+		guard.seed();
+		guard.run(cursor(), active, true);
+	}
+	return { state: 'done' };
 }
 
 function strict_shared_target(ctx, profile) {
@@ -381,22 +467,7 @@ function subscription(action, payload) {
 	return { state: !needs_restart || restart() ? 'done' : 'restart_failed' };
 }
 
-function service_socks() {
-	const ctx = cursor();
-	const port = ctx.get(conf, '@global[0]', 'node_socks_port') ?? '1070';
-	if (ctx.get(conf, '@global[0]', 'enabled') != '1' ||
-		!match(port, /^[0-9]{1,5}$/) || +port < 1 || +port > 65535)
-		return null;
-
-	const listeners = readfile('/proc/net/tcp') ?? '';
-	const local = sprintf(':%04X', +port);
-	for (let line in split(listeners, '\n')) {
-		const entry = match(line, /\s[0-9]+:\s+(0100007F|00000000)(:[0-9A-F]{4})\s+\S+\s+0A\s/);
-		if (entry?.[2] == local)
-			return 'socks5h://127.0.0.1:' + (+port);
-	}
-	return null;
-}
+const service_socks = () => guard.socks(cursor());
 
 // PassWall2 can return from restart while Xray is still opening its SOCKS port.
 function wait_socks(seconds) {
@@ -826,6 +897,15 @@ function perform(action, data) {
 	}
 	if (action == 'checks')
 		return check_services();
+	if (action == 'guard_set')
+		return guard_set(data.enabled);
+	if (action == 'telegram_test')
+		return guard.test(cursor());
+	if (action == 'telegram_disconnect') {
+		if (!guard.disconnect())
+			return { state: 'failed' };
+		return { state: protection(cursor()) && sync_vpn_dns() ? 'done' : 'protection_failed' };
+	}
 	if (action == 'dns_check')
 		return { state: 'done', dns: dns.probe(dns.providers, 'example.com') };
 	if (action == 'dns_change')
@@ -862,7 +942,7 @@ function perform(action, data) {
 		} };
 	}
 	if (action == 'protection_sync') {
-		if (!protection(cursor(), null, true))
+		if (!protection(cursor(), null, true) || (guard.enabled() && !sync_vpn_dns()))
 			return { state: 'protection_failed' };
 		// Not again until the next boot or panel update.
 		writefile(protection_mark, '999999999\n');
@@ -960,5 +1040,8 @@ if (data?.action) {
 	}
 }
 system('rm -f /tmp/doxfie-job/job /tmp/doxfie-job/subscribe.json /tmp/doxfie-job/subscription /tmp/doxfie-job/subscription.partial /tmp/doxfie-job/subscription.hwid /tmp/doxfie-job/presets /tmp/doxfie-job/candidate /tmp/doxfie-job/export /tmp/doxfie-job/staging/passwall2 /tmp/doxfie-job/deltas/passwall2 /tmp/doxfie-job/curl.conf /tmp/doxfie-job/trace; rmdir /tmp/doxfie-job/staging /tmp/doxfie-job/deltas /tmp/doxfie-job 2>/dev/null');
+// The subscription can move a server to another address and keep its name.
+if (index(['subscription_save', 'subscription_refresh', 'updates_tick'], data?.action) >= 0)
+	guard.recheck();
 if (result)
 	settings.finish({ ...result, action: data.action == 'apply' ? data.requested : data.action });

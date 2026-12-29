@@ -1206,3 +1206,48 @@ html.dx-resizing { overflow-anchor: none; }
 }
 
 :is(.dx, .dx-modal) :is(label, select, selectedcontent, option, optgroup, button, input, textarea):not(.dx-sub-link) { font-family: var(--panel-font); }
+
+/* The guard of the Claude country and Telegram notifications. */
+.dx-preset-guards { display: flex; align-items: center; gap: 10px; justify-self: end; }
+.dx-guard-box { position: relative; display: flex; }
+.dx .dx-guard {
+	--button-bg: transparent;
+	--button-border: transparent;
+	--button-text: var(--muted);
+	display: grid; place-items: center;
+	width: var(--control-height); min-width: 0; height: var(--control-height); min-height: 0; padding: 0;
+}
+.dx-guard::before { mask-image: url('shield.svg'); }
+.dx .dx-guard-on { --button-text: var(--ok-text); --button-bg: color-mix(in srgb, var(--ok) 16%, transparent); --button-hover: color-mix(in srgb, var(--ok) 26%, transparent); }
+.dx-guard-on::before { mask-image: url('shield-check.svg'); }
+.dx { --guard-warn: #995000; }
+@media (prefers-color-scheme: dark) { .dx { --guard-warn: #ffb454; } }
+.dx .dx-guard-warn { --button-text: var(--guard-warn); --button-bg: color-mix(in srgb, var(--guard-warn) 16%, transparent); --button-hover: color-mix(in srgb, var(--guard-warn) 26%, transparent); }
+.dx-guard-warn::before { mask-image: url('shield-alert.svg'); }
+/* The lock nearby is tinted red as well, so the alarm is solid. */
+.dx .dx-guard-alert { --button-text: #fff; --button-bg: #c9302c; --button-hover: #b02a26; }
+.dx-guard-alert::before { mask-image: url('shield-alert.svg'); }
+.dx .dx-guard-link { color: var(--accent); text-decoration: underline; }
+.dx .dx-value.dx-guard-alarm { display: inline-flex; align-items: center; gap: 6px; color: var(--error); }
+.dx .dx-value.dx-guard-unknown { color: var(--guard-warn); }
+.dx-icon-triangle-alert::before { mask-image: url('triangle-alert.svg'); }
+.dx-guard-state { display: inline-flex; align-items: center; gap: 10px; }
+.dx .dx-guard-step { padding-bottom: 10px; }
+.dx-guard-field { display: flex; padding: 0 var(--row-gutter) 10px; }
+.dx .dx-guard-field .dx-input { width: 100%; min-width: 0; margin: 0; }
+.dx .dx-guard-error { margin: 0; padding: 0 var(--row-gutter) 10px; color: var(--error); font: var(--help-font); }
+.dx-guard-buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 0 var(--row-gutter) 14px; }
+.dx-guard-moving { overflow: hidden; }
+.dx .dx-guard-home { margin-top: 28px; }
+@media (max-width: 600px) { .dx .dx-guard-home { margin-top: 22px; } }
+@media (max-width: 440px) {
+	.dx .dx-guard-home .dx-link-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
+	.dx .dx-guard-home .dx-value { grid-area: 2 / 1; justify-self: start; max-width: none; white-space: nowrap; }
+	.dx .dx-guard-home .dx-chevron { grid-area: 1 / 2 / 3 / 3; align-self: center; width: 6px; }
+}
+@media (max-width: 360px) {
+	.dx .dx-preset-row-protected { column-gap: 6px; }
+	.dx .dx-preset-row-protected .dx-preset-toggle { gap: 6px; }
+	.dx .dx-preset-row-protected .dx-preset-toggle .dx-label { overflow-wrap: normal; }
+	.dx-preset-guards { gap: 4px; }
+}

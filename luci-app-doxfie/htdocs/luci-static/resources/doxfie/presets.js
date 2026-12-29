@@ -2,22 +2,14 @@
 'require baseclass';
 'require doxfie.components as dxComponents';
 'require doxfie.routing as dxRouting';
+'require doxfie.guard as dxGuard';
 
 const { buttonControl, compactSwitch, confirmDialog, confirmRestart, routeControl, emptyList } = dxComponents;
 const { sharedRoute, siteChoices, defaultTarget } = dxRouting;
 
-function presetSwitch(label, checked, onChange, disabled, id, protectionFor) {
-	const button = compactSwitch(protectionFor ? label + ' — ' + protectionFor : label,
-		id, checked, disabled, onChange);
-	const control = E('div', { class: 'dx-preset-toggle' + (protectionFor ? ' dx-preset-protection' : '') }, [
-		button, E('label', { class: 'dx-label', for: id }, label)
-	]);
-	if (!protectionFor)
-		return control;
-
-	const helpId = id + '-help';
+function withHint(control, button, helpId, text) {
 	const help = E('span', { id: helpId, role: 'tooltip', class: 'dx-preset-help' },
-		'Если VPN недоступен, сервис не сможет подключиться напрямую');
+		text);
 	button.setAttribute('aria-describedby', helpId);
 	control.append(help);
 	const show = visible => help.classList.toggle('dx-preset-help-visible', visible);
@@ -44,6 +36,18 @@ function presetSwitch(label, checked, onChange, disabled, id, protectionFor) {
 		}
 	});
 	return control;
+}
+
+function presetSwitch(label, checked, onChange, disabled, id, protectionFor) {
+	const button = compactSwitch(protectionFor ? label + ' — ' + protectionFor : label,
+		id, checked, disabled, onChange);
+	const control = E('div', { class: 'dx-preset-toggle' + (protectionFor ? ' dx-preset-protection' : '') }, [
+		button, E('label', { class: 'dx-label', for: id }, label)
+	]);
+	if (!protectionFor)
+		return control;
+
+	return withHint(control, button, id + '-help', 'Если VPN недоступен, сервис не сможет подключиться напрямую');
 }
 
 function presetProtectionAvailable(preset) {
@@ -126,14 +130,15 @@ function presetRows(data, ui, wizard) {
 		const controls = [toggle];
 		if (preset.enabled && protectedRow) {
 			const protectionId = 'dx-p-strict-' + id;
-			controls.push(presetSwitch('Kill switch', preset.strict, strict => {
+			const protection = presetSwitch('Kill switch', preset.strict, strict => {
 				ui.editConfig(config => {
 					const entry = config.presets.find(row => row.id === id);
 					entry.strict = strict;
 					if ((strict && ['_direct', '_default'].includes(entry.target)) || (!strict && entry.target === '_blackhole'))
 						entry.target = defaultTarget(data);
 				}, wizard);
-			}, presetDisabled, protectionId, current.name));
+			}, presetDisabled, protectionId, current.name);
+			controls.push(wizard ? protection : E('div', { class: 'dx-preset-guards' }, [protection, dxGuard.guardButton(ui, withHint)]));
 		}
 		if (preset.enabled) {
 			const blocked = preset.target === '_blackhole';
@@ -153,6 +158,8 @@ function presetRows(data, ui, wizard) {
 			]) : field);
 		}
 		rows.push(E('div', { class: 'dx-row dx-preset-row' + (protectedRow ? ' dx-preset-row-protected' : '') }, controls));
+		if (protectedRow && !wizard)
+			rows.push(...ui.errors('guard_set'));
 	}
 	return rows.length ? rows : [emptyList('Нет доступных сайтов и сервисов')];
 }

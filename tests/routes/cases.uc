@@ -573,3 +573,66 @@ unlink(nftfile);
 expect(perform('apply', {requested: 'rules', previous: original}).state == 'protection_failed' &&
 	settings.passwall_snapshot() == original, 'failed protection restores previous config');
 expect(settings.restore_passwall(snapshot), 'restore blocked test state');
+
+// The guard of the Claude country. curl, nft and logger are stubs, the state files are real.
+function stub(path, body) {
+	writefile(path, '#!/bin/sh\n' + body + '\n');
+	system('chmod 755 ' + path);
+}
+system('mkdir -p /proc/net /tmp/etc/passwall2/acl');
+writefile('/proc/uptime', '1000.00 1.00\n');
+writefile('/proc/net/tcp', '  sl  local_address rem_address   st\n   0: 0100007F:042E 00000000:0000 0A 0\n');
+stub('/bin/logger', 'exit 0');
+stub('/bin/nft', 'case "$1" in add) echo on >/tmp/closed;; flush) echo off >/tmp/closed;; *) exit 1;; esac');
+stub('/bin/curl', 'case "$*" in *claude.ai*) read -r c </tmp/loc;; *anthropic*) read -r c </tmp/loc2;; ' +
+	'*) [ -f /tmp/down ] && exit 7; echo x >>/tmp/sent; echo "{\\"ok\\":true}"; exit 0;; esac\n' +
+	'[ "$c" != none ] || exit 28; echo "loc=$c"');
+let watched = 'one';
+const servers = {
+	one: { remarks: 'One', group: 'sub', add_mode: '2', address: 'a' }, two: { remarks: 'Two', group: 'sub', add_mode: '2', address: 'b' },
+	auto: { protocol: '_balancing' }
+};
+const guardCtx = { get: (config, section, option) => option == 'enabled' ? '1' : null, get_all: (config, id) => servers[id] };
+const guardProfile = () => ({ type: 'Xray', protocol: '_shunt', dx_claude: watched });
+const guardView = () => guard.view(guardCtx, guardProfile);
+function country(first, second) {
+	writefile('/tmp/loc', first + '\n');
+	writefile('/tmp/loc2', (second ?? first) + '\n');
+	guard.run(guardCtx, guardProfile(), true);
+	return guardView().state;
+}
+const messages = () => length(split(readfile('/tmp/sent') ?? '', '\n')) - 1;
+const closed = () => trim(readfile('/tmp/closed') ?? '') == 'on';
+const generation = n => writefile('/tmp/etc/passwall2/acl/acl_default.json', '') != null && system('touch -d @' + (1700000000 + n) + ' /tmp/etc/passwall2/acl/acl_default.json') == 0;
+generation(1);
+expect(!guard.enabled() && guardView().state == 'setup' && !guard.enable(true), 'the guard needs Telegram');
+expect(guard.connect('abc').state == 'invalid' && guard.connect('12345:x"y').state == 'invalid', 'reject a broken bot token');
+const startMessage = (text, kind) => ({ message: { text, chat: { id: 5, type: kind }, from: { first_name: 'A' } } });
+expect(!guard.recipient([startMessage('/start', 'private'), startMessage('/start other', 'private'), startMessage('/start code', 'group')], 'code') &&
+	guard.recipient([startMessage('/start code', 'private')], 'code').chat == 5, 'only the link from the panel sets the recipient');
+writefile('/etc/doxfie-guard.json', '{"bot":{"token":"secret","name":"b","chat":5,"user":"A"}}');
+expect(guard.enable(true) && country('KZ') == 'ok' && guardView().country == 'Казахстан' && !messages(), 'remember the first country');
+expect(index(sprintf('%J', guardView()), 'secret') < 0, 'the bot token stays on the router');
+expect(country('NL', 'KZ') == 'ok' && !closed(), 'a second address can clear a false alarm');
+expect(country('NL') == 'alarm' && closed() && messages() == 1, 'another country closes Claude');
+expect(country('NL') == 'alarm' && messages() == 1, 'one message per alarm');
+expect(country('none') == 'alarm' && closed(), 'no answer does not open Claude');
+expect(!guard.allow('DE') && country('KZ') == 'ok' && !closed() && messages() == 2, 'the return opens Claude');
+expect(country('NL', 'none') == 'alarm' && guard.allow('NL') && !closed() && guardView().country == 'Нидерланды', 'allow the new country');
+expect(country('none') == 'ok' && messages() == 3, 'a single timeout is not shown');
+writefile('/proc/uptime', '1301.00 1.00\n');
+expect(country('none') == 'silent' && !closed() && messages() == 4, 'five minutes without an answer');
+expect(country('none') == 'silent' && country('NL') == 'ok' && messages() == 5, 'the check works again');
+writefile('/tmp/down', '');
+expect(country('PL') == 'alarm' && messages() == 5, 'Telegram is not available');
+unlink('/tmp/down');
+expect(country('PL') == 'alarm' && messages() == 6, 'deliver the message later');
+watched = 'two';
+expect(country('PL') == 'alarm', 'the previous server works until PassWall2 rebuilds the configuration');
+generation(2);
+expect(country('PL') == 'ok' && !closed() && guardView().country == 'Польша' && messages() == 6, 'remember the country of a new server');
+watched = 'auto';
+expect(country('US') == 'auto' && !closed(), 'nothing to watch in auto selection');
+watched = 'two';
+expect(country('PL') == 'ok' && guard.enable(false) && country('US') == 'off' && !closed(), 'switch off');
+expect(guard.disconnect() && !access('/etc/doxfie-guard.json') && guardView().state == 'setup', 'disconnect Telegram');

@@ -14,6 +14,7 @@
 'require doxfie.proxies as dxProxies';
 'require doxfie.servers as dxServers';
 'require doxfie.support as dxSupport';
+'require doxfie.guard as dxGuard';
 
 const { fetchOverview, operationMessages, send } = dxApi;
 const { actionButton, row, section } = dxComponents;
@@ -28,6 +29,7 @@ const { bindPresets } = dxPresets;
 const { bindProxies } = dxProxies;
 const { createServersPage } = dxServers;
 const { bindSupport } = dxSupport;
+const { bindGuard } = dxGuard;
 
 const tabs = [
 	{ id: 'home', label: 'Главная', icon: 'home' },
@@ -556,6 +558,7 @@ return view.extend({
 		const syncLogTimer = bindService(ui);
 		const storeWizard = bindWizard(ui);
 		bindSupport(ui);
+		bindGuard(ui);
 
 		window.addEventListener('beforeunload', event => {
 			if (panel.isConnected && !data?.management?.setup && unsavedChanges()) {
