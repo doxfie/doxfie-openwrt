@@ -41,4 +41,6 @@ python3 build-managed.py "$SDK/staging_dir/host/bin/apk" /tmp/doxfie-candidate \
 - Тест сборки без сети: собрать снимок с `--feed-only`, затем `python3 tests/managed-release.py "$SDK/staging_dir/host/bin/apk" /tmp/doxfie-snapshot`.
 - На одноразовом OpenWrt: `sh tests/components.sh`, `sh tests/install-lock.sh`, `sh tests/geo-cleanup.sh`, `sh tests/routes/run.sh`, чистая установка, переход с опубликованной панели, отказ новой версии, обрыв загрузки и отключение питания во время установки. Рабочие роутеры для этого не использовать.
 - После разрешения на выпуск создать GitHub Release `v<версия>`. Приложить APK панели, SHA-256 и все файлы с префиксом платформы (.adb и .apk) без переименования. Проверить их скачивание. В `releases/v<версия>/` положить APK панели для зеркала. Последним шагом заменить `releases/latest.json` на `latest.json` сборки.
+- Описание версии добавить в начало `CHANGELOG.md`.
+- На GitHub и в `releases/` держать три последних релиза и тот, на который указывает `components.lock` (сейчас 1.1.26-r1): с него роутеры скачивают Xray и PassWall2. Остальные удалять после проверки нового.
 - Тестовые сборки и ключи подписи не публиковать.
