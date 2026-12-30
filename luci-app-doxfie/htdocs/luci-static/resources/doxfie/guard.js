@@ -20,41 +20,51 @@ function atTime(time) {
 	return time.includes(' ') ? time : 'в ' + time;
 }
 
-function guardHint({ state, country, checked, since }) {
+const protects = 'Kill switch закроет Claude, если VPN отключится или сменится страна';
+
+function guardHint({ state, auto, country, checked, since, alarm }) {
 	return {
-		setup: 'Следить за страной сервера. Сначала подключи Telegram',
-		off: 'Следить за страной сервера',
-		auto: 'Чтобы следить за страной, выбери один сервер вместо Автовыбора',
-		none: 'Чтобы следить за страной, выбери сервер для Claude',
-		ok: 'Слежу за страной' + (country ? ': ' + country : ' сервера') + (checked ? ', проверено ' + atTime(checked) : ''),
-		silent: 'Не удается проверить страну с ' + since + '. Claude не закрыт',
-		alarm: 'Страна сменилась, Claude закрыт'
+		off: protects,
+		none: 'Kill switch работает только через VPN. Выбери сервер для Claude',
+		blocked: 'Kill switch закрыл Claude: сервер пропал из подписки. Выбери другой',
+		unsaved: 'Чтобы изменить Kill switch, сначала сохрани правила',
+		ok: 'Kill switch включен. ' + (auto ? 'При Автовыборе страна не проверяется' : !country ? 'Определяем страну сервера' :
+			'Страна: ' + country + (checked ? ', проверено ' + atTime(checked) : '')),
+		silent: 'Kill switch включен, но страну не удается проверить с ' + since,
+		alarm: 'Claude закрыт: страна сменилась. Сейчас: ' + alarm?.country
 	}[state];
 }
 
-function watchingText(country) {
-	return 'Слежу за страной Claude' + (country ? ': ' + country : '');
+// The switch works at once and changes the settings on the router. Unsaved changes on the page stay valid.
+function moveDrafts(ui, reply, shared, enabled) {
+	const { data } = ui;
+	for (const config of [ui.configDraft, ui.presetBaseline]) {
+		const entry = config?.presets.find(preset => preset.id === 'claude');
+		if (!entry)
+			continue;
+		entry.strict = entry.expected_strict = enabled;
+		if (config.revision === shared)
+			config.revision = data.shunt?.shared?.revision;
+	}
+	for (const list of ui.listDrafts.values())
+		for (let draft = list; draft; draft = draft.previous)
+			if (draft.revision === reply.previous)
+				draft.revision = reply.revision;
 }
 
-async function setWatching(ui, enabled) {
-	const reply = await ui.run('guard_set', { enabled }, '');
-	if (reply?.state === 'done')
-		ui.notify(enabled ? watchingText(guardData(ui).country) : 'Страна Claude больше не проверяется');
+async function setProtection(ui, enabled) {
+	const shared = ui.data.shunt?.shared?.revision;
+	const reply = await ui.run('guard_set', { enabled, profile: ui.data.shunt?.id }, '');
+	if (reply?.state !== 'done')
+		return;
+	moveDrafts(ui, reply, shared, enabled);
+	ui.draw();
+	ui.notify(enabled ? 'Kill switch включен' : 'Kill switch выключен');
 }
 
-async function guardClick(ui) {
+async function guardClick(ui, locked) {
 	const guard = guardData(ui);
-	if (guard.state === 'setup') {
-		ui.guardWanted = true;
-		if (guard.bot.state === 'off')
-			ui.botForm = true;
-		window.location.hash = '#service';
-		window.setTimeout(() => {
-			const field = document.getElementById('dx-bot-token') ?? document.getElementById('dx-bot-open');
-			field?.scrollIntoView({ block: 'center' });
-			field?.focus({ preventScroll: true });
-		}, 50);
-	} else if (guard.state === 'alarm') {
+	if (guard.state === 'alarm') {
 		const { alarm, country, since } = guard;
 		if (!await confirmDialog({ title: 'Сервер сменил страну',
 			text: 'Раньше: ' + country + ', сейчас: ' + alarm.country + '. Claude закрыт с ' + since + ' и откроется сам, когда страна вернется',
@@ -69,29 +79,35 @@ async function guardClick(ui) {
 		} catch {
 			reply ??= { state: 'unknown' };
 		}
-		ui.notify(reply.state === 'done' ? 'Claude открыт' : reply.state === 'conflict' ?
+		ui.notify(reply.state === 'done' ? 'Claude открыт. Новая страна: ' + alarm.country : reply.state === 'conflict' ?
 			'Страна снова изменилась. Проверь ее еще раз' : operationMessages.unknown);
-	} else {
-		setWatching(ui, guard.state === 'off');
+	} else if (guard.state === 'off') {
+		setProtection(ui, true);
+	} else if (locked) {
+		ui.notify('Чтобы выключить Kill switch, сними замок с сервера');
+	} else if (await confirmDialog({ title: 'Выключить Kill switch?',
+		text: 'Claude сможет открыться без VPN или из другой страны', confirm: 'Выключить', danger: true }) && !ui.busy) {
+		setProtection(ui, false);
 	}
 }
 
-function guardButton(ui, withHint) {
-	const guard = guardData(ui);
+function guardButton(ui, withHint, { enabled, locked }) {
+	// A rule that is only switched on in the draft does not exist on the router yet.
+	const guard = enabled ? guardData(ui) : { state: 'unsaved' };
 	const { state } = guard;
-	const on = ['ok', 'silent', 'alarm'].includes(state);
-	const button = buttonControl([], () => guardClick(ui),
-		['auto', 'none'].includes(state) || ui.busy || !L.hasViewPermission(),
+	const on = ['ok', 'silent', 'alarm', 'blocked'].includes(state);
+	const button = buttonControl([], () => guardClick(ui, locked),
+		['none', 'blocked', 'unsaved'].includes(state) || ui.busy || !L.hasViewPermission(),
 		'dx-button dx-button-secondary dx-swap-icon dx-guard' + (on ? ' dx-guard-on' : '') +
 			(state === 'alarm' ? ' dx-guard-alert' : state === 'silent' ? ' dx-guard-warn' : ''),
-		{ id: 'dx-guard', 'aria-label': 'Следить за страной Claude', 'aria-busy': String(ui.pending('guard_set')),
-			...(state === 'setup' ? {} : { 'aria-pressed': String(on) }) });
+		{ id: 'dx-guard', 'aria-label': 'Kill switch для Claude', 'aria-busy': String(ui.pending('guard_set')),
+			'aria-pressed': String(on) });
 	const box = withHint(E('div', { class: 'dx-guard-box' }, [button]), button, 'dx-guard-help', guardHint(guard));
 	ui.redrawGuardButton = () => {
 		if (!box.isConnected)
 			return;
 		const focused = document.activeElement === button;
-		box.replaceWith(guardButton(ui, withHint));
+		box.replaceWith(guardButton(ui, withHint, { enabled, locked }));
 		if (focused)
 			document.getElementById('dx-guard')?.focus({ preventScroll: true });
 	};
@@ -170,7 +186,7 @@ async function connectBot(ui) {
 	});
 	let reply;
 	try {
-		reply = await manage('telegram_connect', { token: ui.botToken.trim(), wanted: !!ui.guardWanted });
+		reply = await manage('telegram_connect', { token: ui.botToken.trim() });
 	} catch {
 		reply = { state: 'unknown' };
 	}
@@ -196,7 +212,7 @@ async function connectBot(ui) {
 async function cancelBot(ui) {
 	const linked = !['off', 'on'].includes(guardData(ui).bot.state);
 	telegramStep(ui, () => {
-		ui.guardWanted = ui.botForm = false;
+		ui.botForm = false;
 		ui.botToken = ui.botError = '';
 		setBot(ui, { state: 'off' });
 	}, 'dx-bot-connect');
@@ -224,7 +240,7 @@ function telegramRows(ui) {
 					ui.busy || locked, 'Отправляем…'),
 				ui.action('telegram_disconnect', 'Отключить', async () => {
 					if (!await confirmDialog({ title: 'Отключить уведомления?',
-						text: 'Токен бота удалится с роутера, страна Claude перестанет проверяться',
+						text: 'Токен бота удалится с роутера. Kill switch продолжит работать',
 						confirm: 'Отключить', danger: true }))
 						return;
 					const reply = await ui.run('telegram_disconnect', {}, '');
@@ -264,7 +280,7 @@ function telegramRows(ui) {
 			E('div', { class: 'dx-guard-buttons' }, [actionButton('Отмена', cancel, locked), next])
 		];
 	}
-	return [actionRow('Роутер напишет, если у Claude сменится страна',
+	return [actionRow('Роутер напишет, если Kill switch закроет Claude из-за смены страны',
 		button('dx-bot-connect', 'Подключить', () => telegramStep(ui, () => { ui.botForm = true; }, 'dx-bot-token')))];
 }
 
@@ -285,8 +301,6 @@ function bindGuard(ui) {
 		if (linked) {
 			ui.botForm = false;
 			ui.botToken = ui.botError = '';
-		} else if (guard.bot.state === 'failed') {
-			ui.guardWanted ||= !!guard.bot.wanted;
 		}
 		if (ui.activeTab === 'service' && JSON.stringify(guard.bot) !== JSON.stringify(previous.bot))
 			telegramStep(ui, update, { wait: 'dx-bot-open', failed: 'dx-bot-token' }[guard.bot.state]);
@@ -296,21 +310,9 @@ function bindGuard(ui) {
 			ui.panel.querySelector('[data-dx-guard-home]')?.replaceWith(guardHome(ui));
 		else if (ui.activeTab === 'sites')
 			ui.redrawGuardButton?.();
-		if (linked) {
-			const wanted = ui.guardWanted;
-			ui.guardWanted = false;
+		if (linked)
 			ui.notify('Telegram подключен');
-			// The router switches the guard on by itself when it knew about it from the start.
-			if (wanted && !previous.bot.wanted && guard.state === 'off')
-				setWatching(ui, true);
-			else if (wanted)
-				ui.guardStarting = true;
-		}
-		if (ui.guardStarting && guard.state === 'ok' && guard.country) {
-			ui.guardStarting = false;
-			ui.notify('Telegram подключен. ' + watchingText(guard.country));
-		}
 	};
 }
 
-return baseclass.extend({ guardButton, guardHome, telegramCard, bindGuard });
+return baseclass.extend({ protects, guardButton, guardHome, telegramCard, bindGuard });

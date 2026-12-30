@@ -75,21 +75,18 @@ function protection(ctx, catalog, keep) {
 		const id = 'dx_' + p.id;
 		if (!active?.[id] || !p.leak)
 			continue;
-		if (id == 'dx_claude' && guard.enabled())
-			watched = p.leak;
 		if (active[id + '_dof_strict'] != '1')
 			continue;
+		if (id == 'dx_claude')
+			watched = p.leak;
 		push(domains, ...p.leak.domains);
 		push(ipv4, ...(p.leak.ipv4 ?? []));
 		push(ipv6, ...(p.leak.ipv6 ?? []));
 	}
 	const strict = length(domains) > 0;
-	// dnsmasq uses only one line per domain, so the country guard shares the section and its domains.
-	const names = [...(strict ? ['doxfie_dynamic_4', 'doxfie_dynamic_6'] : []),
-		...(watched ? ['doxfie_guard_4', 'doxfie_guard_6'] : [])];
-	push(domains, ...(watched?.domains ?? []));
-	if (!strict && ((keep && (!watched || index(readfile(nftfile) ?? '', 'chain doxfie_leak ') >= 0)) ||
-		(!watched && !access(nftfile) && !ctx.get_all('dhcp', 'doxfie_leak'))))
+	// dnsmasq uses only one line per domain, so the country guard shares the section.
+	const names = ['doxfie_dynamic_4', 'doxfie_dynamic_6', ...(watched ? ['doxfie_guard_4', 'doxfie_guard_6'] : [])];
+	if (!strict && (keep || (!access(nftfile) && !ctx.get_all('dhcp', 'doxfie_leak'))))
 		return true;
 
 	if (length(domains) && (!access('/sbin/fw4') ||
@@ -206,23 +203,35 @@ function sync_vpn_dns() {
 	return true;
 }
 
-function guard_set(enabled) {
+// Switch the Kill switch of Claude. Xray and open connections are not affected.
+function guard_set(enabled, profile) {
 	const ctx = cursor();
 	const active = settings.active_profile(ctx);
-	if (type(enabled) != 'bool' || (enabled && guard.subject(ctx, active).state != 'server'))
+	const target = guard.subject(ctx, active).state;
+	const on = guard.enabled(active);
+	if (type(enabled) != 'bool' || !active || profile != active['.name'] || length(ctx.changes(conf) ?? {}) ||
+		on == enabled || index(['server', 'auto'], target) < 0)
 		return { state: 'conflict' };
-	const previous = guard.enabled();
-	if (!guard.enable(enabled))
+	if (active.dx_claude_dof_lock == '1')
+		return { state: 'locked' };
+	const previous = settings.rules_revision();
+	if (!settings.claude_protection(ctx, active, enabled))
 		return { state: 'failed' };
-	if (!protection(ctx) || !sync_vpn_dns()) {
-		guard.enable(previous);
+	if (!protection(cursor()) || !sync_vpn_dns()) {
+		const back = cursor();
+		if (settings.claude_protection(back, settings.active_profile(back), on))
+			protection(cursor());
+		sync_vpn_dns();
 		return { state: 'protection_failed' };
 	}
+	guard.reset();
 	if (enabled) {
 		guard.seed();
-		guard.run(cursor(), active, true);
+		const latest = cursor();
+		guard.run(latest, settings.active_profile(latest), true);
 	}
-	return { state: 'done' };
+	// The panel moves its unsaved changes from the previous revision to this one.
+	return { state: 'done', previous, revision: settings.rules_revision() };
 }
 
 function strict_shared_target(ctx, profile) {
@@ -898,14 +907,11 @@ function perform(action, data) {
 	if (action == 'checks')
 		return check_services();
 	if (action == 'guard_set')
-		return guard_set(data.enabled);
+		return guard_set(data.enabled, data.profile);
 	if (action == 'telegram_test')
 		return guard.test(cursor());
-	if (action == 'telegram_disconnect') {
-		if (!guard.disconnect())
-			return { state: 'failed' };
-		return { state: protection(cursor()) && sync_vpn_dns() ? 'done' : 'protection_failed' };
-	}
+	if (action == 'telegram_disconnect')
+		return { state: guard.disconnect() ? 'done' : 'failed' };
 	if (action == 'dns_check')
 		return { state: 'done', dns: dns.probe(dns.providers, 'example.com') };
 	if (action == 'dns_change')
@@ -942,8 +948,13 @@ function perform(action, data) {
 		} };
 	}
 	if (action == 'protection_sync') {
-		if (!protection(cursor(), null, true) || (guard.enabled() && !sync_vpn_dns()))
+		if (!protection(cursor(), null, true))
 			return { state: 'protection_failed' };
+		if (guard.enabled(settings.active_profile(cursor()))) {
+			if (!sync_vpn_dns())
+				return { state: 'protection_failed' };
+			guard.seed();
+		}
 		// Not again until the next boot or panel update.
 		writefile(protection_mark, '999999999\n');
 		return { state: 'done' };

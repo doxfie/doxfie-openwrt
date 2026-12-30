@@ -585,15 +585,16 @@ writefile('/proc/net/tcp', '  sl  local_address rem_address   st\n   0: 0100007F
 stub('/bin/logger', 'exit 0');
 stub('/bin/nft', 'case "$1" in add) echo on >/tmp/closed;; flush) echo off >/tmp/closed;; *) exit 1;; esac');
 stub('/bin/curl', 'case "$*" in *claude.ai*) read -r c </tmp/loc;; *anthropic*) read -r c </tmp/loc2;; ' +
-	'*) [ -f /tmp/down ] && exit 7; echo x >>/tmp/sent; echo "{\\"ok\\":true}"; exit 0;; esac\n' +
+	'*) [ -f /tmp/down ] && exit 7; echo x >>/tmp/sent; for f in /tmp/doxfie-guard/*.body; do read -r b <$f; echo "$b" >/tmp/last; done; echo "{\\"ok\\":true}"; exit 0;; esac\n' +
 	'[ "$c" != none ] || exit 28; echo "loc=$c"');
 let watched = 'one';
+let strict = '1';
 const servers = {
 	one: { remarks: 'One', group: 'sub', add_mode: '2', address: 'a' }, two: { remarks: 'Two', group: 'sub', add_mode: '2', address: 'b' },
 	auto: { protocol: '_balancing' }
 };
 const guardCtx = { get: (config, section, option) => option == 'enabled' ? '1' : null, get_all: (config, id) => servers[id] };
-const guardProfile = () => ({ type: 'Xray', protocol: '_shunt', dx_claude: watched });
+const guardProfile = () => ({ type: 'Xray', protocol: '_shunt', dx_claude: watched, dx_claude_dof_strict: strict });
 const guardView = () => guard.view(guardCtx, guardProfile);
 function country(first, second) {
 	writefile('/tmp/loc', first + '\n');
@@ -605,17 +606,23 @@ const messages = () => length(split(readfile('/tmp/sent') ?? '', '\n')) - 1;
 const closed = () => trim(readfile('/tmp/closed') ?? '') == 'on';
 const generation = n => writefile('/tmp/etc/passwall2/acl/acl_default.json', '') != null && system('touch -d @' + (1700000000 + n) + ' /tmp/etc/passwall2/acl/acl_default.json') == 0;
 generation(1);
-expect(!guard.enabled() && guardView().state == 'setup' && !guard.enable(true), 'the guard needs Telegram');
+expect(guard.enabled(guardProfile()) && country('KZ') == 'ok' && country('NL') == 'alarm' && closed() && !messages(), 'the Kill switch keeps the country without Telegram');
+expect(guard.reset() && !closed() && !access('/etc/doxfie-guard.json'), 'nothing is left without the Kill switch and Telegram');
+strict = null;
+expect(!guard.enabled(guardProfile()) && country('NL') == 'off' && !closed(), 'no country check without the Kill switch');
+strict = '1';
 expect(guard.connect('abc').state == 'invalid' && guard.connect('12345:x"y').state == 'invalid', 'reject a broken bot token');
 const startMessage = (text, kind) => ({ message: { text, chat: { id: 5, type: kind }, from: { first_name: 'A' } } });
 expect(!guard.recipient([startMessage('/start', 'private'), startMessage('/start other', 'private'), startMessage('/start code', 'group')], 'code') &&
 	guard.recipient([startMessage('/start code', 'private')], 'code').chat == 5, 'only the link from the panel sets the recipient');
 writefile('/etc/doxfie-guard.json', '{"bot":{"token":"secret","name":"b","chat":5,"user":"A"}}');
-expect(guard.enable(true) && country('KZ') == 'ok' && guardView().country == 'Казахстан' && !messages(), 'remember the first country');
+expect(country('KZ') == 'ok' && guardView().country == 'Казахстан' && !messages(), 'remember the first country');
 expect(index(sprintf('%J', guardView()), 'secret') < 0, 'the bot token stays on the router');
 expect(country('NL', 'KZ') == 'ok' && !closed(), 'a second address can clear a false alarm');
 expect(country('NL') == 'alarm' && closed() && messages() == 1, 'another country closes Claude');
+expect(index(readfile('/tmp/last'), '🇰🇿 Казахстан → 🇳🇱 Нидерланды') > 0 && index(readfile('/tmp/last'), '"parse_mode": "HTML"') > 0, 'the alarm names both countries');
 expect(country('NL') == 'alarm' && messages() == 1, 'one message per alarm');
+expect(country('T1') == 'alarm' && guardView().alarm.country == 'сеть Tor' && country('CR') == 'alarm' && guardView().alarm.country == 'Коста-Рика', 'Tor and rare countries');
 expect(country('none') == 'alarm' && closed(), 'no answer does not open Claude');
 expect(!guard.allow('DE') && country('KZ') == 'ok' && !closed() && messages() == 2, 'the return opens Claude');
 expect(country('NL', 'none') == 'alarm' && guard.allow('NL') && !closed() && guardView().country == 'Нидерланды', 'allow the new country');
@@ -632,7 +639,24 @@ expect(country('PL') == 'alarm', 'the previous server works until PassWall2 rebu
 generation(2);
 expect(country('PL') == 'ok' && !closed() && guardView().country == 'Польша' && messages() == 6, 'remember the country of a new server');
 watched = 'auto';
-expect(country('US') == 'auto' && !closed(), 'nothing to watch in auto selection');
+expect(country('US') == 'ok' && guardView().auto && !guardView().country && !closed(), 'nothing to watch in auto selection');
 watched = 'two';
-expect(country('PL') == 'ok' && guard.enable(false) && country('US') == 'off' && !closed(), 'switch off');
-expect(guard.disconnect() && !access('/etc/doxfie-guard.json') && guardView().state == 'setup', 'disconnect Telegram');
+expect(country('PL') == 'ok' && country('US') == 'alarm' && guard.disconnect() && country('US') == 'alarm' && closed() &&
+	guardView().bot.state == 'off', 'the Kill switch works after Telegram is disconnected');
+watched = '_blackhole';
+expect(country('US') == 'blocked', 'the server is gone from the subscription');
+watched = 'two';
+expect(country('PL') == 'ok', 'watch again');
+strict = null;
+expect(country('US') == 'off' && !closed() && !access('/etc/doxfie-guard.json'), 'switched off outside the panel');
+
+// The shield changes only its own options and keeps the lock.
+const shieldCtx = cursor();
+const shieldProfile = settings.active_profile(shieldCtx);
+const shieldOther = sprintf('%J', filter(keys(shieldProfile), key => !match(key, /^(dx_claude_dof_|\.)/)));
+expect(settings.claude_protection(shieldCtx, shieldProfile, true) &&
+	settings.active_profile(cursor()).dx_claude_dof_strict == '1', 'the shield saves the Kill switch');
+expect(settings.claude_protection(cursor(), settings.active_profile(cursor()), false) &&
+	!settings.active_profile(cursor()).dx_claude_dof_strict &&
+	sprintf('%J', filter(keys(settings.active_profile(cursor())), key => !match(key, /^(dx_claude_dof_|\.)/))) == shieldOther,
+	'the shield keeps the other settings');

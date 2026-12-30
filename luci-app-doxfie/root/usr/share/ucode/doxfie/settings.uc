@@ -634,6 +634,19 @@ function preset_lock(ctx, active, data) {
 	return { state: set_options(ctx, conf, active['.name'], options) && store.commit(ctx, conf) ? 'done' : 'failed' };
 }
 
+// The shield switches the Kill switch without a VPN restart: PassWall2 does not read these options.
+function claude_protection(ctx, active, on) {
+	const id = 'dx_claude';
+	const shared = type(active.doxfie_shared_rules) == 'array' ? active.doxfie_shared_rules : [];
+	const options = strict_options(active, id, on, index(shared, id) >= 0 ? '@shared' : active[id],
+		ctx.get_all(conf, active[id]));
+	const saved = set_options(ctx, conf, active['.name'], options) &&
+		(!on || ctx.reorder(conf, id, 0)) && store.commit(ctx, conf);
+	if (!saved)
+		ctx.revert(conf);
+	return saved;
+}
+
 function auto_used_elsewhere(ctx, profile, auto_id, linked, changes) {
 	let referenced = false;
 	ctx.foreach(conf, null, section => {
@@ -1414,7 +1427,7 @@ function action(name, data, ctx, active, nodes, shared) {
 		return launch(name, { id: data.id, revision: data.revision, include_tax: data.include_tax === true });
 	}
 	if (name == 'guard_set')
-		return launch(name, { enabled: data.enabled });
+		return launch(name, { enabled: data.enabled, profile: data.profile });
 	if (name == 'xray_settings')
 		return launch(name, { enabled: data.enabled, expected: data.expected });
 	if (name == 'subscription_preview') {
@@ -1502,7 +1515,7 @@ function logs(only_errors) {
 		});
 }
 
-export { remember_panel_update, components, hostname, catalog, presets, state, finish, subscription_info, subscription_link, details, update_preset_rule, action, logs, plain_log, launch, configured_routes, preset_lock };
+export { remember_panel_update, components, hostname, catalog, presets, state, finish, subscription_info, subscription_link, details, update_preset_rule, action, logs, plain_log, launch, configured_routes, preset_lock, claude_protection, rules_revision };
 export { is_personal_proxy, proxy_public, proxy_host, proxy_kind, proxy_sni, proxy_node, proxy_references,
 	valid_proxy_auth, proxy_draft, save_proxy, delete_proxy, configure_xray };
 

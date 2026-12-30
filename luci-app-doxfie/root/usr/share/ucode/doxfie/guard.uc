@@ -1,6 +1,7 @@
 'use strict';
 
 import { open, popen, readfile, rename, stat, unlink, writefile } from 'fs';
+import { countries } from 'doxfie.countries';
 
 const conf = 'passwall2';
 const saved = '/etc/doxfie-guard.json';
@@ -10,18 +11,6 @@ const link_file = dir + '/link';
 // PassWall2 removes this directory on stop, so a missing mark means that the VPN has restarted.
 const mark = '/tmp/etc/passwall2/doxfie-guard';
 const silent_after = 300;
-
-const countries = {
-	AE: 'ОАЭ', AL: 'Албания', AM: 'Армения', AR: 'Аргентина', AT: 'Австрия', AU: 'Австралия', AZ: 'Азербайджан',
-	BE: 'Бельгия', BG: 'Болгария', BR: 'Бразилия', BY: 'Беларусь', CA: 'Канада', CH: 'Швейцария', CN: 'Китай',
-	CY: 'Кипр', CZ: 'Чехия', DE: 'Германия', DK: 'Дания', EE: 'Эстония', ES: 'Испания', FI: 'Финляндия',
-	FR: 'Франция', GB: 'Великобритания', GE: 'Грузия', GR: 'Греция', HK: 'Гонконг', HR: 'Хорватия', HU: 'Венгрия',
-	IE: 'Ирландия', IL: 'Израиль', IN: 'Индия', IS: 'Исландия', IT: 'Италия', JP: 'Япония', KG: 'Киргизия',
-	KR: 'Южная Корея', KZ: 'Казахстан', LT: 'Литва', LU: 'Люксембург', LV: 'Латвия', MD: 'Молдавия',
-	NL: 'Нидерланды', NO: 'Норвегия', PL: 'Польша', PT: 'Португалия', RO: 'Румыния', RS: 'Сербия', RU: 'Россия',
-	SE: 'Швеция', SG: 'Сингапур', SI: 'Словения', SK: 'Словакия', TH: 'Таиланд', TR: 'Турция', TW: 'Тайвань',
-	UA: 'Украина', US: 'США', UZ: 'Узбекистан', VN: 'Вьетнам'
-};
 
 const country_name = code => code ? countries[code] ?? code : null;
 const uptime = () => int(readfile('/proc/uptime') ?? '0');
@@ -73,7 +62,9 @@ function locked(name, mode, action) {
 function update(edit) {
 	return locked('lock', 'x', () => {
 		const value = read(saved);
-		return edit(value) !== false && write(saved, value);
+		if (edit(value) === false)
+			return false;
+		return length(value) ? write(saved, value) : !stat(saved) || unlink(saved);
 	});
 }
 
@@ -84,12 +75,17 @@ function clock(at) {
 		sprintf('%02d:%02d', then.hour, then.min);
 }
 
+// The Kill switch of the Claude rule also keeps its country. There is no separate setting for that.
+const enabled = active => active?.protocol == '_shunt' && active.type == 'Xray' && !!active.dx_claude &&
+	active.dx_claude_dof_strict == '1';
+
 // Only one server has a country of its own. Its name survives a subscription update, its id does not.
 function subject(ctx, active) {
 	if (active?.protocol != '_shunt' || active.type != 'Xray' || !active.dx_claude)
 		return { state: 'none' };
-	const id = active.dx_claude == '_default' ? active.default_node : active.dx_claude;
-	const node = id && substr(id, 0, 1) != '_' ? ctx.get_all(conf, id) : null;
+	if (active.dx_claude == '_blackhole')
+		return { state: enabled(active) ? 'blocked' : 'none' };
+	const node = substr(active.dx_claude, 0, 1) != '_' ? ctx.get_all(conf, active.dx_claude) : null;
 	if (node?.protocol == '_balancing')
 		return { state: 'auto' };
 	if (!node?.address)
@@ -119,9 +115,27 @@ function trace(host, proxy) {
 		' --connect-timeout 5 --max-time 8 --max-filesize 4096 https://' + host + '/cdn-cgi/trace 2>/dev/null', 'r');
 	const answer = '\n' + (process?.read(4096) ?? '');
 	const ok = process?.close() == 0;
-	const code = ok ? match(answer, /\nloc=([A-Z]{2})(\r?\n|$)/)?.[1] : null;
+	const code = ok ? match(answer, /\nloc=([A-Z][A-Z0-9])(\r?\n|$)/)?.[1] : null;
 	// Cloudflare reports XX when it does not know the country.
 	return code == 'XX' ? null : code;
+}
+
+// Messages look like the ones from our Alertmanager. Without Telegram Premium the plain emoji is shown.
+const headings = {
+	alarm: '<tg-emoji emoji-id="5420323339723881652">🔴</tg-emoji> <b>КРИТИЧНО</b>',
+	warning: '<tg-emoji emoji-id="5447644880824181073">⚠️</tg-emoji> <b>ПРОБЛЕМА</b>',
+	resolved: '<tg-emoji emoji-id="5339112148175959615">✅</tg-emoji> <b>ВОССТАНОВЛЕНО</b>'
+};
+
+const message = (kind, title, quote, note) => headings[kind] + ' · ' + title +
+	'\n\n<blockquote>' + quote + '</blockquote>' + (note ? '\n\n' + note : '');
+
+const flag = code => join('', map(split(code, ''), letter => chr(0xF0, 0x9F, 0x87, 0xA6 + ord(letter) - 65)));
+const flagged = code => (match(code, /^[A-Z]{2}$/) ? flag(code) + ' ' : '') + country_name(code);
+
+function lasted(since) {
+	const minutes = int((time() - since) / 60);
+	return minutes < 1 ? 'меньше минуты' : minutes < 60 ? minutes + ' мин' : int(minutes / 60) + ' ч ' + minutes % 60 + ' мин';
 }
 
 // The token is part of the address. Keep it out of the process list.
@@ -194,7 +208,7 @@ function prune() {
 
 function deliver(config, status, proxy) {
 	while (length(status.outbox)) {
-		const reply = telegram(config.bot.token, 'sendMessage', { chat_id: config.bot.chat, text: status.outbox[0] }, proxy);
+		const reply = telegram(config.bot.token, 'sendMessage', { chat_id: config.bot.chat, parse_mode: 'HTML', text: status.outbox[0] }, proxy);
 		// Without an answer or with a temporary error try again in a minute.
 		if (!reply || (!reply.ok && (reply.error_code == 429 || reply.error_code >= 500)))
 			return;
@@ -215,7 +229,8 @@ function check(ctx, active) {
 	const built = build_id();
 	const status = read(status_file);
 	const vpn = ctx.get(conf, '@global[0]', 'enabled') == '1';
-	const watching = before.enabled && before.bot && vpn && target.state == 'server';
+	const on = enabled(active);
+	const watching = on && vpn && target.state == 'server';
 	const proxy = watching ? socks(ctx) : null;
 	// Until PassWall2 rebuilds the configuration Xray keeps using the previous server.
 	const changed = watching && before.key != target.key && (status.built != built || !before.key);
@@ -228,20 +243,27 @@ function check(ctx, active) {
 
 	status.outbox ??= [];
 	const say = text => {
+		if (!before.bot)
+			return;
 		push(status.outbox, text);
 		status.outbox = slice(status.outbox, -10);
 	};
 	const applied = update(config => {
 		// The user has changed something during the request. The next check starts from the new settings.
-		if (!!config.enabled != !!before.enabled || config.key != before.key || config.country != before.country ||
+		if (config.key != before.key || config.country != before.country ||
 			config.bot?.chat != before.bot?.chat || !!config.alarm != !!before.alarm)
 			return false;
 		const original = sprintf('%J', config);
 		if (!watching) {
 			delete status.failing;
 			delete status.silent;
-			if (vpn && target.state != 'server')
+			if (!on) {
+				delete config.key;
+				delete config.country;
 				delete config.alarm;
+			} else if (vpn) {
+				delete config.alarm;
+			}
 		} else {
 			if (changed) {
 				config.key = target.key;
@@ -254,17 +276,18 @@ function check(ctx, active) {
 				if (!config.alarm && !status.silent && uptime() - status.failing.uptime >= silent_after) {
 					status.silent = true;
 					log('warn', 'Не удается проверить страну Claude');
-					say('🟡 Не удается проверить страну Claude с ' + clock(status.failing.at) +
-						'. Claude не закрыт, роутер повторит проверку сам');
+					say(message('warning', 'Claude', '<b>Не удается проверить страну</b>\nНет ответа с ' + clock(status.failing.at),
+						'Claude не закрыт, роутер повторит проверку сам'));
 				}
 			} else {
 				if (!config.country) {
 					config.country = country;
 				} else if (country == config.country) {
 					if (config.alarm) {
-						delete config.alarm;
 						log('info', 'Страна Claude вернулась: ' + country);
-						say('🟢 Claude открыт. Страна сервера снова ' + country_name(country));
+						say(message('resolved', 'Claude открыт', '<b>Страна сервера вернулась</b>\n' + flagged(country) +
+							' · длилось ' + lasted(config.alarm.at)));
+						delete config.alarm;
 						delete status.silent;
 					}
 				} else if (!config.alarm) {
@@ -273,7 +296,8 @@ function check(ctx, active) {
 					config.alarm.country = country;
 				}
 				if (status.silent && !config.alarm)
-					say('🟢 Проверка страны Claude снова работает: ' + country_name(country));
+					say(message('resolved', 'Claude', '<b>Проверка страны снова работает</b>\n' + flagged(country) +
+						(status.failing ? ' · длилось ' + lasted(status.failing.at) : '')));
 				delete status.failing;
 				delete status.silent;
 				status.checked = time();
@@ -282,9 +306,10 @@ function check(ctx, active) {
 		const closed = block(!!config.alarm);
 		if (config.alarm && !before.alarm) {
 			log('warn', closed ? 'Страна Claude сменилась, Claude закрыт: ' + country : 'Страна Claude сменилась, закрыть Claude не удалось');
-			say('🔴 ' + (closed ? 'Claude закрыт' : 'Не удалось закрыть Claude, не открывай его') + '. Страна сервера сменилась в ' +
-				clock(config.alarm.at) + '\nБыло: ' + country_name(config.country) + '\nСтало: ' + country_name(country) +
-				(closed ? '\n\nClaude откроется сам, когда страна вернется. Остальные сайты работают' : ''));
+			say(message('alarm', closed ? 'Claude закрыт' : 'Claude не закрыт', '<b>Страна сервера сменилась</b>\n' +
+				flagged(config.country) + ' → ' + flagged(country) + ' · ' + clock(config.alarm.at),
+				closed ? 'Откроется сам, когда страна вернется. Остальные сайты работают' :
+					'Закрыть не удалось, не открывай Claude, пока страна не вернется'));
 		}
 		return sprintf('%J', config) != original;
 	});
@@ -306,17 +331,9 @@ function run(ctx, active, wait) {
 	return locked('run', wait ? 'x' : 'xn', () => check(ctx, active));
 }
 
-const enabled = () => {
-	const config = read(saved);
-	return !!(config.enabled && config.bot);
-};
-
-function enable(on) {
+// A new start remembers the current country again.
+function reset() {
 	return update(config => {
-		if (on && !config.bot)
-			return false;
-		config.enabled = on;
-		// A new start remembers the current country again.
 		delete config.key;
 		delete config.country;
 		delete config.alarm;
@@ -340,12 +357,12 @@ function recheck() {
 	unlink(mark);
 }
 
-function connect(token, wanted) {
+function connect(token) {
 	if (type(token) != 'string' || !match(token, /^[0-9]{5,16}:[A-Za-z0-9_-]{30,64}$/))
 		return { state: 'invalid', message: 'Это не похоже на токен. Скопируй его из @BotFather целиком' };
 	const code = hexenc(readfile('/dev/urandom', 16));
 	system('umask 077; mkdir -p ' + dir);
-	if (length(code) != 32 || !write(link_file, { token, code, wanted: wanted === true, state: 'checking', until: uptime() + 900 }) ||
+	if (length(code) != 32 || !write(link_file, { token, code, state: 'checking', until: uptime() + 900 }) ||
 		system('(umask 077; /usr/bin/ucode /usr/libexec/doxfie-guard --link) </dev/null >/dev/null 2>&1 &') != 0) {
 		unlink(link_file);
 		return { state: 'failed' };
@@ -375,7 +392,7 @@ function wait_recipient(ctx) {
 	const current = () => link.code && read(link_file).code == link.code;
 	const fail = error => {
 		if (current())
-			write(link_file, { state: 'failed', error, wanted: link.wanted });
+			write(link_file, { state: 'failed', error });
 	};
 	if (link.state != 'checking')
 		return;
@@ -418,9 +435,9 @@ function wait_recipient(ctx) {
 			return fail('Не удалось сохранить настройки');
 		unlink(status_file);
 		unlink(link_file);
-		telegram(link.token, 'sendMessage', { chat_id: found.chat,
-			text: 'Роутер подключен. Напишу, если у Claude сменится страна' }, proxy);
-		return { wanted: link.wanted };
+		telegram(link.token, 'sendMessage', { chat_id: found.chat, parse_mode: 'HTML',
+			text: '✅ <b>РОУТЕР ПОДКЛЮЧЕН</b>\n\n<blockquote>Напишу, если Kill switch закроет Claude из-за смены страны</blockquote>' }, proxy);
+		return;
 	}
 }
 
@@ -431,17 +448,15 @@ function test(ctx) {
 	const proxy = socks(ctx);
 	if (!proxy)
 		return { state: 'failed', message: no_vpn };
-	const reply = telegram(bot.token, 'sendMessage', { chat_id: bot.chat, text: 'Проверка связи. Сообщения от роутера доходят' }, proxy);
+	const reply = telegram(bot.token, 'sendMessage', { chat_id: bot.chat, parse_mode: 'HTML',
+		text: '✅ <b>ПРОВЕРКА СВЯЗИ</b>\n\n<blockquote>Сообщения от роутера доходят</blockquote>' }, proxy);
 	return reply?.ok ? { state: 'done' } : { state: 'failed', message: telegram_error(reply) };
 }
 
+// The Kill switch keeps watching the country without Telegram.
 function disconnect() {
 	unlink(link_file);
-	return locked('lock', 'x', () => {
-		block(false);
-		unlink(status_file);
-		return !stat(saved) || unlink(saved);
-	});
+	return update(config => { delete config.bot; });
 }
 
 // The token never leaves the router.
@@ -449,15 +464,20 @@ function view(ctx, find_active) {
 	const config = read(saved);
 	const link = read(link_file);
 	const bot = config.bot ? { state: 'on', name: config.bot.name, user: config.bot.user } :
-		link.state ? { state: link.state, name: link.name, error: link.error, wanted: link.wanted,
+		link.state ? { state: link.state, name: link.name, error: link.error,
 			url: link.state == 'wait' ? 'https://t.me/' + link.name + '?start=' + link.code : null } : { state: 'off' };
-	const target = subject(ctx, find_active(ctx)).state;
-	if (!config.bot)
-		return { state: target == 'server' ? 'setup' : target, bot };
+	const active = find_active(ctx);
+	const target = subject(ctx, active).state;
+	if (target == 'none' || target == 'blocked')
+		return { state: target, bot };
+	if (!enabled(active))
+		return { state: 'off', bot };
+	if (target == 'auto')
+		return { state: 'ok', auto: true, bot };
 	const status = read(status_file);
 	bot.undelivered = !!status.undelivered;
 	return {
-		state: target != 'server' ? target : !config.enabled ? 'off' : config.alarm ? 'alarm' : status.silent ? 'silent' : 'ok',
+		state: config.alarm ? 'alarm' : status.silent ? 'silent' : 'ok',
 		country: country_name(config.country),
 		checked: status.checked ? clock(status.checked) : null,
 		since: config.alarm ? clock(config.alarm.at) : status.failing ? clock(status.failing.at) : null,
@@ -466,4 +486,4 @@ function view(ctx, find_active) {
 	};
 }
 
-export { socks, run, enabled, enable, seed, allow, recheck, connect, cancel, recipient, wait_recipient, test, disconnect, view, subject };
+export { socks, run, enabled, reset, seed, allow, recheck, connect, cancel, recipient, wait_recipient, test, disconnect, view, subject };

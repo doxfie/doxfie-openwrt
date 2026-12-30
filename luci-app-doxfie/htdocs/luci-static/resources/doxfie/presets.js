@@ -47,7 +47,7 @@ function presetSwitch(label, checked, onChange, disabled, id, protectionFor) {
 	if (!protectionFor)
 		return control;
 
-	return withHint(control, button, id + '-help', 'Если VPN недоступен, сервис не сможет подключиться напрямую');
+	return withHint(control, button, id + '-help', dxGuard.protects);
 }
 
 function presetProtectionAvailable(preset) {
@@ -129,16 +129,14 @@ function presetRows(data, ui, wizard) {
 		const protectedRow = presetProtectionAvailable(current);
 		const controls = [toggle];
 		if (preset.enabled && protectedRow) {
-			const protectionId = 'dx-p-strict-' + id;
-			const protection = presetSwitch('Kill switch', preset.strict, strict => {
+			controls.push(!wizard ? dxGuard.guardButton(ui, withHint, current) : presetSwitch('Kill switch', preset.strict, strict => {
 				ui.editConfig(config => {
 					const entry = config.presets.find(row => row.id === id);
 					entry.strict = strict;
 					if ((strict && ['_direct', '_default'].includes(entry.target)) || (!strict && entry.target === '_blackhole'))
 						entry.target = defaultTarget(data);
 				}, wizard);
-			}, presetDisabled, protectionId, current.name);
-			controls.push(wizard ? protection : E('div', { class: 'dx-preset-guards' }, [protection, dxGuard.guardButton(ui, withHint)]));
+			}, presetDisabled, 'dx-p-strict-' + id, current.name));
 		}
 		if (preset.enabled) {
 			const blocked = preset.target === '_blackhole';
@@ -157,7 +155,8 @@ function presetRows(data, ui, wizard) {
 				field, presetLock(ui, current, name, disabled || !current.owned)
 			]) : field);
 		}
-		rows.push(E('div', { class: 'dx-row dx-preset-row' + (protectedRow ? ' dx-preset-row-protected' : '') }, controls));
+		rows.push(E('div', { class: 'dx-row dx-preset-row' + (protectedRow ? ' dx-preset-row-protected' : '') +
+			(protectedRow && !wizard ? ' dx-preset-row-shield' : '') }, controls));
 		if (protectedRow && !wizard)
 			rows.push(...ui.errors('guard_set'));
 	}

@@ -20,7 +20,7 @@ sync_lists() {
 
 # Check the country of the Claude server every minute and as soon as the VPN has restarted.
 watch_country() {
-	[ -f /etc/doxfie-guard.json ] || return 0
+	[ -f /etc/doxfie-guard.json ] || grep -q 'dx_claude_dof_strict' /etc/config/passwall2 2>/dev/null || return 0
 	[ "${1:-}" = now ] || { [ -f /tmp/etc/passwall2/PSW2_RULE.nft ] && [ ! -f /tmp/etc/passwall2/doxfie-guard ]; } || return 0
 	/usr/bin/ucode /usr/libexec/doxfie-guard </dev/null >/dev/null 2>&1 &
 }

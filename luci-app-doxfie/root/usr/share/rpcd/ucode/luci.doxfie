@@ -247,7 +247,7 @@ return {
 			if (action == 'guard_allow')
 				return { state: guard.allow(data.country) ? 'done' : 'conflict' };
 			if (action == 'telegram_connect')
-				return guard.connect(data.token, data.wanted);
+				return guard.connect(data.token);
 			if (action == 'telegram_cancel')
 				return guard.cancel();
 			if (action == 'subscription_link')

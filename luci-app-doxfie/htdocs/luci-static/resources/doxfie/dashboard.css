@@ -844,9 +844,9 @@ body:has(> .dx-modal) { overflow: hidden; }
 }
 /* A locked server disables the select, so the color shows the reason. */
 .dx .dx-preset-lock.dx-preset-locked {
-	--button-text: var(--danger-text);
-	--button-bg: var(--danger-bg);
-	--button-hover: var(--danger-hover);
+	--button-text: var(--text);
+	--button-bg: var(--btn);
+	--button-hover: var(--btn);
 }
 @media (pointer: coarse) {
 	.dx-preset-server { --lock-width: 40px; }
@@ -862,7 +862,9 @@ body:has(> .dx-modal) { overflow: hidden; }
 	inset-block-end: calc(100% + 6px);
 	inset-inline-end: 0;
 	box-sizing: border-box;
-	width: min(240px, calc(100vw - 64px));
+	width: max-content;
+	max-width: min(280px, calc(100vw - 64px));
+	text-wrap: pretty;
 	padding: 8px 10px;
 	border: 1px solid var(--line);
 	border-radius: var(--control-radius);
@@ -1208,8 +1210,7 @@ html.dx-resizing { overflow-anchor: none; }
 :is(.dx, .dx-modal) :is(label, select, selectedcontent, option, optgroup, button, input, textarea):not(.dx-sub-link) { font-family: var(--panel-font); }
 
 /* The guard of the Claude country and Telegram notifications. */
-.dx-preset-guards { display: flex; align-items: center; gap: 10px; justify-self: end; }
-.dx-guard-box { position: relative; display: flex; }
+.dx-guard-box { position: relative; display: flex; justify-self: end; }
 .dx .dx-guard {
 	--button-bg: transparent;
 	--button-border: transparent;
@@ -1224,7 +1225,6 @@ html.dx-resizing { overflow-anchor: none; }
 @media (prefers-color-scheme: dark) { .dx { --guard-warn: #ffb454; } }
 .dx .dx-guard-warn { --button-text: var(--guard-warn); --button-bg: color-mix(in srgb, var(--guard-warn) 16%, transparent); --button-hover: color-mix(in srgb, var(--guard-warn) 26%, transparent); }
 .dx-guard-warn::before { mask-image: url('shield-alert.svg'); }
-/* The lock nearby is tinted red as well, so the alarm is solid. */
 .dx .dx-guard-alert { --button-text: #fff; --button-bg: #c9302c; --button-hover: #b02a26; }
 .dx-guard-alert::before { mask-image: url('shield-alert.svg'); }
 .dx .dx-guard-link { color: var(--accent); text-decoration: underline; }
@@ -1247,7 +1247,6 @@ html.dx-resizing { overflow-anchor: none; }
 }
 @media (max-width: 360px) {
 	.dx .dx-preset-row-protected { column-gap: 6px; }
-	.dx .dx-preset-row-protected .dx-preset-toggle { gap: 6px; }
+	.dx .dx-preset-row-protected:not(.dx-preset-row-shield) .dx-preset-toggle { gap: 6px; }
 	.dx .dx-preset-row-protected .dx-preset-toggle .dx-label { overflow-wrap: normal; }
-	.dx-preset-guards { gap: 4px; }
 }

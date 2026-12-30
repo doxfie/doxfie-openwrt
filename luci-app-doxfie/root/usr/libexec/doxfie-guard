@@ -7,14 +7,7 @@ import * as settings from 'doxfie.settings';
 import * as guard from 'doxfie.guard';
 
 if (ARGV[0] == '--link') {
-	if (!guard.wait_recipient(cursor())?.wanted)
-		exit(0);
-	// The user came here from the shield, so switch it on. Another job may still be running.
-	for (let attempt = 0; attempt < 60; attempt++) {
-		if (settings.launch('guard_set', { enabled: true }).state != 'busy')
-			break;
-		system('sleep 1');
-	}
+	guard.wait_recipient(cursor());
 	exit(0);
 }
 
