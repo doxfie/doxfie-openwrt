@@ -4,7 +4,7 @@
 'require doxfie.components as dxComponents';
 'require doxfie.routing as dxRouting';
 
-const { section, control, settingRow, actionButton, disclosure, heightMotion, motionAllowed, editInput, segments, copyButton, copyText, emptyList } = dxComponents;
+const { section, control, settingRow, actionButton, disclosure, heightMotion, motionAllowed, statusTransition, editInput, segments, copyButton, copyText, emptyList } = dxComponents;
 const { routeLabel } = dxRouting;
 const searchFrom = 8, restoreFor = 600, deviceLimit = 8;
 
@@ -185,7 +185,7 @@ function bindCapture(ui) {
 	const toggle = E('span', { class: 'dx-capture-toggle' });
 	status.append(marker, E('span', { class: 'dx-label', role: 'status' }, [caption, hint]), time, toggle);
 	const note = E('p', { class: 'dx-note dx-help dx-capture-note' });
-	const error = E('div', { class: 'dx-action-error', role: 'alert' });
+	const error = E('div', { class: 'dx-action-error dx-tab-enter', role: 'alert' });
 	const filters = E('div', { class: 'dx-row dx-capture-filters' });
 	const search = editInput('dx-capture-search', 'Поиск по доменам', '', { type: 'search', placeholder: 'Поиск' });
 	const list = E('div', { class: 'dx-capture-list' });
@@ -309,6 +309,25 @@ function bindCapture(ui) {
 		state.error = '';
 		animated(update);
 	};
+	const choice = E('span', { class: 'dx-help dx-description', role: 'status' });
+	let choiceText = null, choiceTimer = null;
+	const drawChoice = () => {
+		const count = state.devices.size;
+		const text = count ? deviceNames([...state.devices]) + (count >= deviceLimit ? '. Больше 8 за раз нельзя' : '') :
+			choiceTimer ? 'Выбери хотя бы одно устройство' : 'Если не знаешь, какое нужно, выбери несколько';
+		if (text === choiceText)
+			return;
+		choice.replaceChildren(statusTransition(choiceText, text));
+		choiceText = text;
+	};
+	const askChoice = () => {
+		window.clearTimeout(choiceTimer);
+		choiceTimer = window.setTimeout(() => {
+			choiceTimer = null;
+			drawChoice();
+		}, 4000);
+		drawChoice();
+	};
 	const drawPicker = (live, active) => {
 		const open = choosing;
 		const count = state.devices.size, full = count >= deviceLimit;
@@ -331,9 +350,8 @@ function bindCapture(ui) {
 		const { body, toggle: expand } = disclosure('capture-devices', content, open, opened => { choosing = opened; });
 		expand.id = 'dx-capture-choose';
 		expand.setAttribute('aria-label', 'Выбор устройств');
-		picker.replaceChildren(E('div', { class: 'dx-row dx-list-head' }, [E('span', { class: 'dx-label' }, ['Устройства',
-			E('span', { class: 'dx-help dx-description' }, !count ? 'Если не знаешь, какое нужно, выбери несколько' :
-				deviceNames([...state.devices]) + (full ? '. Больше 8 за раз нельзя' : ''))]),
+		drawChoice();
+		picker.replaceChildren(E('div', { class: 'dx-row dx-list-head' }, [E('span', { class: 'dx-label' }, ['Устройства', choice]),
 			expand]), body);
 		if (focus)
 			(document.getElementById(focus) ?? expand).focus({ preventScroll: true });
@@ -353,9 +371,8 @@ function bindCapture(ui) {
 			return start();
 		const expand = document.getElementById('dx-capture-choose');
 		if (expand.getAttribute('aria-expanded') !== 'true')
-			return expand.click();
-		state.error = 'Выбери хотя бы одно устройство';
-		animated(update);
+			expand.click();
+		askChoice();
 	};
 	const drawControls = () => {
 		const active = ['starting', 'running', 'stopping'].includes(state.phase);
