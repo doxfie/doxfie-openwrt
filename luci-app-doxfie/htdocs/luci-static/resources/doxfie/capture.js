@@ -4,7 +4,7 @@
 'require doxfie.components as dxComponents';
 'require doxfie.routing as dxRouting';
 
-const { section, control, settingRow, actionButton, buttonControl, editInput, segments, copyButton, copyText, emptyList } = dxComponents;
+const { section, control, settingRow, actionButton, disclosure, heightMotion, motionAllowed, editInput, segments, copyButton, copyText, emptyList } = dxComponents;
 const { routeLabel } = dxRouting;
 const searchFrom = 8, restoreFor = 600, deviceLimit = 8;
 
@@ -13,6 +13,8 @@ const plural = (n, one, few, many) => n + ' ' + (n % 10 === 1 && n % 100 !== 11 
 const clock = seconds => Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0');
 
 const routeText = route => !route ? '' : route.rule ? route.rule + ' · ' + routeLabel(route) : routeLabel(route);
+// Only the exact address: the base domain with everything under it is a separate choice.
+const hostEntry = (host, base) => (host === base ? 'full:' : 'domain:') + host;
 const isDirect = route => route?.kind === 'direct';
 const isVpn = route => ['auto', 'node'].includes(route?.kind);
 
@@ -22,10 +24,31 @@ const question = (groups, several) => [
 	'',
 	'Оно не работает без VPN. Ниже домены, к которым ' + (several ? 'обращались устройства' : 'обращалось устройство') + ', пока приложение было открыто.',
 	'Какие из них нужно открывать через VPN, чтобы приложение заработало? Не включай рекламу, аналитику и служебные домены самого устройства.',
-	'Если нужны почти все поддомены, укажи только основной домен. Ответь списком, по одному домену в строке.',
+	'Если нужны почти все поддомены, укажи только основной домен. Но не предлагай целиком общие домены вроде google.com, gstatic.com или cloudflare.com: ими пользуются и другие сайты, для них укажи только нужные поддомены. Ответь списком, по одному домену в строке.',
 	'',
 	...groups.flatMap(group => [group.base, ...group.hosts.filter(host => host !== group.base).map(host => '- ' + host)])
 ].join('\n');
+
+// The dashboard draws the tab first because its listener was added earlier.
+function openTab(hash, find, block, done) {
+	window.addEventListener('hashchange', () => requestAnimationFrame(() => {
+		const target = find();
+		if (!target?.isConnected)
+			return;
+		let timer;
+		// Focus would stop the smooth scrolling, so it waits for the end.
+		const finish = () => {
+			window.clearTimeout(timer);
+			document.removeEventListener('scrollend', finish);
+			if (target.isConnected)
+				done(target);
+		};
+		document.addEventListener('scrollend', finish);
+		timer = window.setTimeout(finish, 1200);
+		target.scrollIntoView({ block, behavior: motionAllowed.matches ? 'smooth' : 'instant' });
+	}), { once: true });
+	window.location.hash = hash;
+}
 
 function bindCapture(ui) {
 	const state = ui.capture = { phase: 'idle', id: '', devices: new Set(), macs: [], from: '', groups: new Map(), count: 0, selected: new Set(),
@@ -39,12 +62,21 @@ function bindCapture(ui) {
 		const names = macs.map(deviceName);
 		return names.length > 3 ? names.slice(0, 2).join(', ') + ' и еще ' + (names.length - 2) : names.join(', ');
 	};
-	const isUnnamed = item => !item.alias && [item.ip, item.mac].includes(item.name);
 	// Only what the device in the filter has opened.
 	const seenBy = visits => state.from ? (visits.has(state.from) ? [visits.get(state.from)] : []) : [...visits.values()];
 	const visibleHosts = group => [...group.hosts.keys()].filter(host => seenBy(group.hosts.get(host)).length);
 	const visibleRoutes = group => [...group.hosts.values()].flatMap(seenBy);
 
+	// Change the height of the card smoothly, like the other cards do.
+	const animated = change => {
+		const box = card?.isConnected && card.querySelector('.dx-card');
+		const resize = box && heightMotion(box);
+		// A quick second click would otherwise measure the height of the unfinished animation.
+		if (resize)
+			box.getAnimations().forEach(animation => animation.cancel());
+		change();
+		resize?.(box);
+	};
 	const clear = () => {
 		Object.assign(state, { id: '', macs: [], from: '', groups: new Map(), count: 0, selected: new Set(), filter: 'all', search: '', elapsed: 0, full: false, error: '' });
 		search.value = '';
@@ -83,11 +115,15 @@ function bindCapture(ui) {
 		} catch {}
 		if (own !== request || !ui.panel.isConnected)
 			return;
+		const { phase, count } = state;
 		if (reply?.id)
 			accept(reply);
 		else if (reply)
 			state.phase = state.count ? 'done' : 'idle';
-		update();
+		if (phase !== state.phase || count !== state.count)
+			animated(update);
+		else
+			update();
 		if (!['idle', 'done'].includes(state.phase))
 			timer = window.setTimeout(poll, 1000);
 	};
@@ -97,10 +133,12 @@ function bindCapture(ui) {
 		return poll();
 	};
 	const start = async () => {
-		clear();
-		choosing = false;
-		state.phase = 'starting';
-		update();
+		animated(() => {
+			clear();
+			choosing = false;
+			state.phase = 'starting';
+			update();
+		});
 		let reply;
 		try {
 			reply = await dxApi.manage('capture_start', { macs: [...state.devices] });
@@ -110,7 +148,7 @@ function bindCapture(ui) {
 		state.phase = 'idle';
 		state.error = reply?.state === 'invalid' ? 'Выбранного устройства нет в сети. Обнови список во вкладке «Устройства»' :
 			'Не удалось начать сбор. Попробуй еще раз';
-		update();
+		animated(update);
 	};
 	const finish = async () => {
 		state.phase = 'stopping';
@@ -133,7 +171,7 @@ function bindCapture(ui) {
 				(reply.state === 'done' && (reply.age > restoreFor || !reply.hosts.length)))
 				return;
 			accept(reply);
-			update();
+			animated(update);
 			if (state.phase !== 'done')
 				timer = window.setTimeout(poll, 1000);
 		} catch {}
@@ -163,68 +201,76 @@ function bindCapture(ui) {
 		'Скопируй домены и отправь ИИ, например ChatGPT или Claude. Домены из ответа вставь в «Мои списки»', copied,
 		{ className: 'dx-capture-advice' });
 	const footer = E('div', { class: 'dx-row dx-capture-footer' });
-	search.addEventListener('input', () => { state.search = search.value.trim().toLowerCase(); update(); });
+	search.addEventListener('input', () => { state.search = search.value.trim().toLowerCase(); animated(update); });
 
-	const check = (value, label = value) => {
-		const box = E('input', { type: 'checkbox', class: 'dx-capture-check', id: 'dx-capture-' + value, 'aria-label': label });
-		box.addEventListener('change', () => {
-			box.checked ? state.selected.add(value) : state.selected.delete(value);
-			// The base domain already covers its subdomains.
-			if (box.checked)
-				for (const host of state.groups.get(value)?.hosts.keys() ?? [])
-					if (host !== value)
-						state.selected.delete(host);
-			update();
-		});
+	const check = (id, label, change) => {
+		const box = E('input', { type: 'checkbox', class: 'dx-capture-check', id: 'dx-capture-' + id, 'aria-label': label });
+		box.addEventListener('change', () => animated(() => { change(box.checked); update(); }));
 		return box;
 	};
+	const choose = (entries, chosen) => entries.forEach(entry => state.selected[chosen ? 'add' : 'delete'](entry));
 	const rows = new Map();
 	const groupRow = group => {
-		const box = check(group.base);
+		const { base } = group, whole = 'domain:' + base;
+		// A whole domain can serve many other sites, so the group takes only what the device has opened.
+		const found = hosts => hosts.map(host => hostEntry(host, base));
+		const box = check(base, 'Найденные адреса ' + base, chosen => {
+			choose([whole, ...found([...group.hosts.keys()])], false);
+			choose(found(visibleHosts(group)), chosen);
+		});
+		const wholeBox = check('whole-' + base, 'Весь домен ' + base, chosen => {
+			choose(found([...group.hosts.keys()]), false);
+			choose([whole], chosen);
+		});
 		const about = E('span', { class: 'dx-help dx-description' }), count = E('span', { class: 'dx-help dx-list-count' });
-		const hosts = E('div', { class: 'dx-list-content' }), known = new Map();
-		const body = E('div', { class: 'dx-list-body', inert: '' }, [hosts]);
-		let open = false;
-		const expand = buttonControl([E('span', { class: 'dx-chevron' })], () => { open = !open; sync(); }, false, 'dx-list-toggle',
-			{ 'aria-label': 'Поддомены ' + group.base });
+		const hosts = E('div', { class: 'dx-list-content' }, [E('label', { class: 'dx-row dx-capture-host' }, [wholeBox,
+			E('span', { class: 'dx-label' }, ['Весь домен ' + base,
+				E('span', { class: 'dx-help dx-description' }, 'И поддомены, которых нет в списке. Может затронуть другие сайты и приложения')])])]);
+		const known = new Map();
+		const { body, toggle: expand } = disclosure('capture-' + base, hosts, false, () => {});
+		expand.setAttribute('aria-label', 'Адреса ' + base);
 		const head = E('label', { class: 'dx-row dx-list-head dx-capture-head' }, [box,
-			E('span', { class: 'dx-label' }, [group.base, about]), count, expand]);
+			E('span', { class: 'dx-label' }, [base, about]), count, expand]);
 		const element = E('div', { class: 'dx-list-card' }, [head, body]);
+		element.addEventListener('animationend', event => event.target === element && element.classList.remove('dx-tab-enter'));
 		const sync = () => {
-			const names = [...group.hosts.keys()].filter(host => host !== group.base);
-			for (const host of names) {
+			for (const host of group.hosts.keys()) {
 				if (known.has(host))
 					continue;
-				const item = check(host), via = E('span', { class: 'dx-help dx-capture-via' });
+				const item = check('host-' + host, host, chosen => choose(found([host]), chosen));
+				const via = E('span', { class: 'dx-help dx-capture-via' });
 				const line = E('label', { class: 'dx-row dx-capture-host' }, [item, E('span', { class: 'dx-label' }, host), via]);
 				known.set(host, { item, via, line });
 				hosts.append(line);
 			}
-			const whole = state.selected.has(group.base);
-			box.checked = whole;
-			box.indeterminate = !whole && names.some(host => state.selected.has(host));
+			const all = state.selected.has(whole), visible = visibleHosts(group);
+			const chosen = found([...group.hosts.keys()]).filter(entry => state.selected.has(entry)).length;
+			wholeBox.checked = all;
+			box.checked = all || (!!visible.length && found(visible).every(entry => state.selected.has(entry)));
+			box.indeterminate = !box.checked && chosen > 0;
 			const routes = new Set(visibleRoutes(group).map(routeText));
 			const several = state.macs.length > 1 && !state.from;
 			const owners = host => state.macs.filter(mac => group.hosts.get(host).has(mac));
 			const groupOwners = state.macs.filter(mac => [...group.hosts.values()].some(visits => visits.has(mac)));
-			let shown = 0;
 			for (const [host, { item, via, line }] of known) {
 				const own = seenBy(group.hosts.get(host));
 				line.hidden = !own.length;
-				shown += own.length ? 1 : 0;
 				via.textContent = [...(routes.size > 1 ? new Set(own.map(routeText)) : []),
 					...(several && groupOwners.length > 1 ? [deviceNames(owners(host))] : [])].filter(Boolean).join(' · ');
 				via.hidden = !via.textContent;
-				item.checked = whole || state.selected.has(host);
-				item.disabled = whole;
+				item.checked = all || state.selected.has(hostEntry(host, base));
+				item.disabled = all;
 			}
+			const names = visible.filter(host => host !== base).length;
 			about.textContent = [routes.size > 1 ? 'Разные маршруты' : [...routes][0], several ? deviceNames(groupOwners) : ''].filter(Boolean).join(' · ');
-			count.textContent = shown ? plural(shown, 'поддомен', 'поддомена', 'поддоменов') : '';
-			expand.hidden = !shown;
-			expand.setAttribute('aria-expanded', String(open));
-			body.inert = !open;
+			count.textContent = names ? plural(names, 'поддомен', 'поддомена', 'поддоменов') : '';
 		};
-		return { element, sync };
+		const show = visible => {
+			if (visible && element.hidden)
+				element.classList.add('dx-tab-enter');
+			element.hidden = !visible;
+		};
+		return { element, sync, show };
 	};
 
 	const updateStatus = () => {
@@ -245,7 +291,7 @@ function bindCapture(ui) {
 		hint.hidden = !about;
 	};
 	const addSelected = () => {
-		const values = [...state.selected].map(host => 'domain:' + host);
+		const values = [...state.selected];
 		const target = footer.querySelector('select').value;
 		ui.addEntryToList(target, values[0]);
 		const key = target === 'new' ? [...ui.listDrafts.keys()].at(-1) : target;
@@ -254,33 +300,21 @@ function bindCapture(ui) {
 		state.selected.clear();
 		ui.notify((values.length === 1 ? 'Домен добавлен' : 'Добавлено: ' + plural(values.length, 'домен', 'домена', 'доменов')) +
 			'. Проверь список и нажми «Сохранить»');
-		update();
+		animated(update);
 	};
 	const pick = macs => {
 		state.devices = new Set(macs);
 		state.error = '';
-		update();
+		animated(update);
 	};
 	const drawPicker = (live, active) => {
 		const open = choosing ?? (!state.devices.size && !active);
 		const count = state.devices.size, full = count >= deviceLimit;
 		const focus = picker.contains(document.activeElement) && document.activeElement.id;
-		const scroll = picker.querySelector('.dx-capture-devices')?.scrollTop ?? 0;
-		const unnamed = live.filter(isUnnamed).map(item => item.mac).slice(0, deviceLimit);
-		const expand = buttonControl([E('span', { class: 'dx-chevron' })], () => {
-			choosing = expand.getAttribute('aria-expanded') !== 'true';
-			expand.setAttribute('aria-expanded', String(choosing));
-			body.inert = !choosing;
-		}, false, 'dx-list-toggle', { id: 'dx-capture-choose', 'aria-expanded': String(open), 'aria-label': 'Выбор устройств' });
-		const quick = [];
-		if (unnamed.length > 1 && !unnamed.every(mac => state.devices.has(mac)))
-			quick.push(actionButton('Выбрать без имени: ' + unnamed.length, () => pick(unnamed), active));
-		if (count > 1)
-			quick.push(actionButton('Снять выбор', () => pick([]), active));
-		quick.forEach((button, index) => button.id = 'dx-capture-quick-' + index);
-		const body = E('div', { class: 'dx-list-body' }, [E('div', { class: 'dx-list-content' }, [
+		const content = E('div', { class: 'dx-list-content' }, [
 			E('div', { class: 'dx-row dx-capture-quick' }, [E('span', { class: 'dx-help dx-label' }, full ? 'Выбрано 8 устройств, больше за раз нельзя' :
-				'Не знаешь, какое устройство нужно? Выбери несколько, возле каждого домена будет видно, чей он'), ...quick]),
+				'Не знаешь, какое устройство нужно? Выбери несколько, возле каждого домена будет видно, чей он'),
+			...(count > 1 ? [actionButton('Снять выбор', () => pick([]), active)] : [])]),
 			E('div', { class: 'dx-capture-devices' }, live.map(item => {
 				const box = E('input', { type: 'checkbox', class: 'dx-capture-check', id: 'dx-capture-device-' + item.mac.replace(/:/g, '') });
 				box.checked = state.devices.has(item.mac);
@@ -294,27 +328,23 @@ function bindCapture(ui) {
 				return E('label', { class: 'dx-row dx-capture-head' }, [box, E('span', { class: 'dx-label' }, [name,
 					E('span', { class: 'dx-help dx-description' }, [item.ip, item.mac].filter(value => value !== name).join(' · '))])]);
 			}))
-		])]);
-		body.inert = !open;
+		]);
+		const { body, toggle: expand } = disclosure('capture-devices', content, open, opened => { choosing = opened; });
+		expand.id = 'dx-capture-choose';
+		expand.setAttribute('aria-label', 'Выбор устройств');
 		picker.replaceChildren(E('div', { class: 'dx-row dx-list-head' }, [E('span', { class: 'dx-label' }, ['Устройства',
 			E('span', { class: 'dx-help dx-description' }, count ? deviceNames([...state.devices]) : 'Выбери одно или несколько')]),
 			expand]), body);
-		picker.querySelector('.dx-capture-devices').scrollTop = scroll;
 		if (focus)
 			(document.getElementById(focus) ?? expand).focus({ preventScroll: true });
 	};
 	const drawSource = () => {
 		const found = mac => [...state.groups.values()].filter(group => [...group.hosts.values()].some(visits => visits.has(mac))).length;
 		const fields = control('Чьи домены', [['', 'Все устройства'], ...state.macs.map(mac => [mac, deviceName(mac) + ' · ' + found(mac)])],
-			state.from, value => { state.from = value; update(); }, false, 'dx-capture-from');
+			state.from, value => { state.from = value; animated(update); }, false, 'dx-capture-from');
 		const rename = actionButton('Переименовать', () => {
 			const id = 'dx-dev-' + state.from.replace(/:/g, '') + '-name-edit';
-			window.location.hash = '#devices';
-			setTimeout(() => {
-				const button = document.getElementById(id);
-				button?.scrollIntoView({ block: 'center' });
-				button?.click();
-			}, 300);
+			openTab('#devices', () => document.getElementById(id), 'center', button => button.click());
 		}, false, { icon: 'pencil' });
 		source.replaceChildren(...fields, ...(state.from && L.hasViewPermission() ? [rename] : []));
 	};
@@ -383,13 +413,13 @@ function bindCapture(ui) {
 		for (const group of all) {
 			if (!rows.has(group.base))
 				rows.set(group.base, groupRow(group));
-			const { element, sync } = rows.get(group.base);
+			const { element, sync, show } = rows.get(group.base);
 			if (!element.parentElement)
 				list.append(element);
 			sync();
 			const names = visibleHosts(group), routes = visibleRoutes(group);
-			element.hidden = !names.length || (state.filter === 'direct' && !routes.some(isDirect)) || (state.filter === 'vpn' && !routes.some(isVpn)) ||
-				(!!state.search && ![...names, group.base].some(host => host.includes(state.search)));
+			show(!(!names.length || (state.filter === 'direct' && !routes.some(isDirect)) || (state.filter === 'vpn' && !routes.some(isVpn)) ||
+				(!!state.search && ![...names, group.base].some(host => host.includes(state.search)))));
 		}
 		const count = match => groups.filter(group => visibleRoutes(group).some(match)).length;
 		const direct = count(isDirect), vpn = count(isVpn);
@@ -399,7 +429,7 @@ function bindCapture(ui) {
 			filtersKey = filterKey;
 			const focus = filters.contains(document.activeElement) && document.activeElement.dataset.dxAction;
 			const buttons = segments('Маршрут', [['all', 'Все ' + groups.length], ['direct', 'Напрямую ' + direct], ['vpn', 'Через VPN ' + vpn]],
-				state.filter, value => { state.filter = value; update(); }, { key: 'capture_', disabled: () => false });
+				state.filter, value => { state.filter = value; animated(update); }, { key: 'capture_', disabled: () => false });
 			if (!filters.contains(search))
 				filters.append(E('span'), search);
 			filters.firstElementChild.replaceWith(buttons);
@@ -443,11 +473,7 @@ function bindCapture(ui) {
 			choosing = false;
 			state.phase = 'idle';
 		}
-		window.location.hash = '#sites';
-		setTimeout(() => {
-			card?.scrollIntoView({ block: 'start' });
-			document.getElementById('dx-capture-run')?.focus({ preventScroll: true });
-		}, 250);
+		openTab('#sites', () => card, 'start', () => document.getElementById('dx-capture-run')?.focus({ preventScroll: true }));
 	};
 }
 

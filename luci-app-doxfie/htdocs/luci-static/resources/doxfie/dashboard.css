@@ -1260,7 +1260,6 @@ html.dx-resizing { overflow-anchor: none; }
 .dx .dx-capture-quick { flex-wrap: wrap; }
 .dx .dx-capture-quick > .dx-label { flex: 1 1 220px; }
 .dx .dx-capture-quick .dx-button { flex: none; }
-.dx-capture-devices { max-height: 336px; overflow-y: auto; }
 .dx-capture-devices > .dx-row { border-top: 1px solid var(--line); }
 .dx .dx-capture-devices > .dx-row:has(:disabled) { cursor: default; }
 .dx .dx-capture-source { flex-wrap: wrap; }
