@@ -51,8 +51,8 @@
 	--text: #1c1c1e;
 	--muted: #5f5f67;
 	--chevron: #a8a8b0;
-	/* The blue of the DoxfieVPN logo, darker on a light background. */
-	--accent: #006e8a;
+	/* The blue of the DoxfieVPN logo, slightly deeper, and darker on a light background. */
+	--accent: #00679e;
 	--ok: #1e9e4f;
 	--ok-text: #15783c;
 	--accent-text: var(--accent);
@@ -62,8 +62,8 @@
 	--seg-on: #fff;
 	--seg-hover: var(--btn);
 	--switch-off: #d4d4da;
-	--switch-on: #0093b8;
-	--switch-on-hover: #00819f;
+	--switch-on: #0086cc;
+	--switch-on-hover: #0076b3;
 	--switch-hover-duration: 100ms;
 	--btn: #e8e8ed;
 	--btn-hover: #dcdce2;
@@ -94,11 +94,11 @@
 		--text: #f2f2f7;
 		--muted: #aeaeb2;
 		--chevron: #7c7c82;
-		--accent: #00b9e7;
+		--accent: #12a9f2;
 		--ok: #30d158;
 		--ok-text: var(--ok);
-		--switch-on: #00b9e7;
-		--switch-on-hover: #00a8d2;
+		--switch-on: #12a9f2;
+		--switch-on-hover: #0f98da;
 		--error: #ff6961;
 		--danger-text: #ff9791;
 		--seg: #2c2c2e;
