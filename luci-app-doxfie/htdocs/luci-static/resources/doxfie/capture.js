@@ -53,7 +53,7 @@ function openTab(hash, find, block, done) {
 function bindCapture(ui) {
 	const state = ui.capture = { phase: 'idle', id: '', devices: new Set(), macs: [], from: '', groups: new Map(), count: 0, selected: new Set(),
 		filter: 'all', search: '', list: '', elapsed: 0, full: false, error: '' };
-	let card, timer, restored = false, request = 0, choosing = null;
+	let card, timer, restored = false, request = 0, choosing = false;
 	const deviceName = mac => {
 		const item = ui.data.management.devices.find(device => device.mac === mac);
 		return item?.alias || item?.name || mac;
@@ -285,7 +285,7 @@ function bindCapture(ui) {
 			caption.textContent = text;
 		const about = running && several ? 'Сделай на нужном устройстве то, что не работает. Если не знаешь, какое это устройство, выключи его и включи снова: при запуске оно обычно обращается к своим сайтам' :
 			running ? 'Если оно уже открыто, закрой его полностью и запусти снова. Сделай то, что не работает: включи видео или войди в аккаунт' :
-			idle ? 'Не знаешь, какое устройство нужно? Выбери несколько, возле каждого домена будет видно, чей он' :
+			idle ? 'Узнай, к каким сайтам обращается приложение или устройство, и добавь нужные в список' :
 			state.phase !== 'done' ? '' : !found ? 'Доменов нет' : state.full ? 'Собраны первые 500 адресов' :
 			'Найдено: ' + plural(found, 'домен', 'домена', 'доменов');
 		if (hint.textContent !== about)
@@ -309,9 +309,8 @@ function bindCapture(ui) {
 		state.error = '';
 		animated(update);
 	};
-	// The button stays above the list of devices, however long it is.
 	const drawPicker = (live, active) => {
-		const open = choosing ?? (!state.devices.size && !active);
+		const open = choosing;
 		const count = state.devices.size, full = count >= deviceLimit;
 		const focus = picker.contains(document.activeElement) && document.activeElement.id;
 		const content = E('div', { class: 'dx-list-content' }, [
@@ -333,9 +332,9 @@ function bindCapture(ui) {
 		expand.id = 'dx-capture-choose';
 		expand.setAttribute('aria-label', 'Выбор устройств');
 		picker.replaceChildren(E('div', { class: 'dx-row dx-list-head' }, [E('span', { class: 'dx-label' }, ['Устройства',
-			E('span', { class: 'dx-help dx-description' }, !count ? 'Выбери одно или несколько' :
+			E('span', { class: 'dx-help dx-description' }, !count ? 'Если не знаешь, какое нужно, выбери несколько' :
 				deviceNames([...state.devices]) + (full ? '. Больше 8 за раз нельзя' : ''))]),
-			expand]), status, body);
+			expand]), body);
 		if (focus)
 			(document.getElementById(focus) ?? expand).focus({ preventScroll: true });
 	};
@@ -348,6 +347,15 @@ function bindCapture(ui) {
 			openTab('#devices', () => document.getElementById(id), 'center', button => button.click());
 		}, false, { icon: 'pencil' });
 		source.replaceChildren(...fields, ...(state.from && L.hasViewPermission() ? [rename] : []));
+	};
+	const begin = () => {
+		if (state.devices.size)
+			return start();
+		const expand = document.getElementById('dx-capture-choose');
+		if (expand.getAttribute('aria-expanded') !== 'true')
+			return expand.click();
+		state.error = 'Выбери хотя бы одно устройство';
+		animated(update);
 	};
 	const drawControls = () => {
 		const active = ['starting', 'running', 'stopping'].includes(state.phase);
@@ -364,7 +372,7 @@ function bindCapture(ui) {
 			'. Списки не действуют, пока во вкладке «Устройства» выбрано «Все напрямую»';
 		note.hidden = !note.textContent;
 		const button = active ? actionButton('Остановить', finish, state.phase !== 'running') :
-			actionButton(state.phase === 'done' ? 'Собрать снова' : 'Начать', start, !state.devices.size || !L.hasViewPermission(),
+			actionButton(state.phase === 'done' ? 'Собрать снова' : 'Начать', begin, !live.length || !L.hasViewPermission(),
 				{ variant: state.phase === 'done' ? 'secondary' : 'primary' });
 		button.id = 'dx-capture-run';
 		const focused = toggle.contains(document.activeElement);
@@ -394,7 +402,6 @@ function bindCapture(ui) {
 			controlsKey = key;
 			drawControls();
 		}
-		intro.hidden = !idle;
 		caption.hidden = idle;
 		error.hidden = !state.error;
 		error.textContent = state.error;
@@ -451,11 +458,9 @@ function bindCapture(ui) {
 			drawFooter();
 		}
 	};
-	const intro = E('p', { class: 'dx-note dx-help dx-capture-intro' },
-		'Покажет, к каким сайтам обращается телевизор, телефон или принтер. Нужные домены можно сразу добавить в список');
 	ui.captureSection = () => {
 		if (!card) {
-			card = section('Сбор доменов', [intro, picker, note, error, source, filters, list, empty, advice, footer]);
+			card = section('Сбор доменов', [status, error, picker, note, source, filters, list, empty, advice, footer]);
 			card.classList.add('dx-capture');
 			card.id = 'dx-capture';
 		}

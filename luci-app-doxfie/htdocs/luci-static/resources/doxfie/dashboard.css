@@ -1254,8 +1254,6 @@ html.dx-resizing { overflow-anchor: none; }
 /* Domain capture */
 .dx .dx-capture { scroll-margin-top: 60px; }
 .dx .dx-capture [hidden] { display: none !important; }
-.dx .dx-capture .dx-capture-intro { margin: 12px var(--row-gutter) 2px; }
-.dx .dx-capture-picker { border-top: 0; }
 .dx .dx-capture-picker > .dx-list-head { padding-inline-start: var(--row-gutter); }
 .dx-capture-devices > .dx-row { border-top: 1px solid var(--line); }
 .dx .dx-capture-devices > .dx-row:has(:disabled) { cursor: default; }
@@ -1265,6 +1263,7 @@ html.dx-resizing { overflow-anchor: none; }
 .dx .dx-capture-note { margin-top: 0; }
 .dx-capture-time { font-variant-numeric: tabular-nums; }
 .dx-capture-toggle { flex: none; }
+.dx-capture-status .dx-description { text-wrap: pretty; }
 .dx .dx-capture-filters { flex-wrap: wrap; border-top: 1px solid var(--line); }
 .dx .dx-capture-filters > .dx-support-modes { flex: 1 1 280px; margin: 0; }
 .dx .dx-capture-filters > .dx-input { box-sizing: border-box; flex: 1 1 140px; min-width: 0; height: var(--control-height); margin: 0; }
