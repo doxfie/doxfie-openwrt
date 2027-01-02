@@ -226,7 +226,7 @@ function bindCapture(ui) {
 		const name = E('span', {}, base), about = E('span', { class: 'dx-help dx-description' }), count = E('span', { class: 'dx-help dx-list-count' });
 		const hosts = E('div', { class: 'dx-list-content' }, [E('label', { class: 'dx-row dx-capture-host' }, [wholeBox,
 			E('span', { class: 'dx-label' }, ['Весь домен ' + base,
-				E('span', { class: 'dx-help dx-description' }, 'И поддомены, которых нет в списке. Может затронуть другие сайты и приложения')])])]);
+				E('span', { class: 'dx-help dx-description' }, 'Добавит все поддомены, не только найденные')])])]);
 		const known = new Map();
 		const { body, toggle: expand } = disclosure('capture-' + base, hosts, false, () => {});
 		expand.setAttribute('aria-label', 'Адреса ' + base);
@@ -378,9 +378,11 @@ function bindCapture(ui) {
 		if (state.devices.size)
 			return start();
 		const expand = document.getElementById('dx-capture-choose');
+		// The opened list already shows what to do. Ask only if the user has seen it and chosen nothing.
 		if (expand.getAttribute('aria-expanded') !== 'true')
 			expand.click();
-		askChoice();
+		else
+			askChoice();
 	};
 	const drawControls = () => {
 		const active = ['starting', 'running', 'stopping'].includes(state.phase);
