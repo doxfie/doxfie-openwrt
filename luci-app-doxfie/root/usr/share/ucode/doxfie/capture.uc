@@ -11,6 +11,7 @@ const job_file = dir + '/job';
 const state_file = dir + '/state';
 const time_limit = 300;
 const host_limit = 500;
+const device_limit = 8;
 const mac_pattern = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/;
 const uptime = () => int(readfile('/proc/uptime') ?? '0');
 
@@ -236,14 +237,24 @@ function listen(mac, name) {
 // Runs in its own process. The job file is removed to stop it and replaced to start another one.
 function collect(ctx) {
 	const job = read(job_file);
-	if (!job.id || !match(job.mac ?? '', mac_pattern))
+	if (!job.id || !length(job.devices))
 		return;
 	const current = () => read(job_file).id == job.id;
-	const state = { id: job.id, mac: job.mac, state: 'starting', hosts: [] };
+	const state = { id: job.id, macs: map(job.devices, device => device.mac), state: 'starting', hosts: [] };
 	const save = () => (!access(job_file) || current()) && write(state_file, state);
-	const route = route_finder(ctx, job.target);
-	const sock = listen(job.mac, interface_of(ctx, job.mac));
-	if (!sock) {
+	const routes = {};
+	const sources = [];
+	// Every device has its own socket, so the kernel tells their packets apart.
+	for (let number, device in job.devices) {
+		const target = device.target ?? '';
+		routes[target] ??= route_finder(ctx, target);
+		const sock = listen(device.mac, interface_of(ctx, device.mac));
+		if (sock)
+			push(sources, { sock, device: number, route: routes[target], seen: {} });
+	}
+	const close = () => map(sources, source => source.sock.close());
+	if (length(sources) != length(job.devices)) {
+		close();
 		state.state = 'failed';
 		save();
 		unlink(job_file);
@@ -251,7 +262,7 @@ function collect(ctx) {
 	}
 	const started = uptime();
 	const waiting = {};
-	const seen = {};
+	const polled = map(sources, source => [source.sock, net.POLLIN]);
 	let saved = 0;
 	let errors = 0;
 	let dirty = true;
@@ -273,23 +284,27 @@ function collect(ctx) {
 			saved = now;
 			dirty = false;
 		}
-		if (!length(net.poll(500, [sock, net.POLLIN])))
+		if (!length(net.poll(500, ...polled)))
 			continue;
-		let frame;
-		let count = 0;
-		while (count < 128 && (frame = sock.recv(65536, net.MSG_DONTWAIT))) {
-			count++;
-			const host = host_name(packet_name(frame, waiting, now));
-			if (!host || seen[host] || length(state.hosts) >= host_limit)
-				continue;
-			seen[host] = true;
-			push(state.hosts, { host, base: base_domain(host), route: route(host) });
-			dirty = true;
+		let received = false;
+		for (let source in sources) {
+			let frame;
+			let count = 0;
+			while (count < 128 && (frame = source.sock.recv(65536, net.MSG_DONTWAIT))) {
+				count++;
+				const host = host_name(packet_name(frame, waiting, now));
+				if (!host || source.seen[host] || length(state.hosts) >= host_limit)
+					continue;
+				source.seen[host] = true;
+				push(state.hosts, { host, base: base_domain(host), route: source.route(host), device: source.device });
+				dirty = true;
+			}
+			received ||= count > 0;
 		}
 		// An interface that went down wakes up poll without packets.
-		errors = count ? 0 : errors + 1;
+		errors = received ? 0 : errors + 1;
 	}
-	sock.close();
+	close();
 	state.state = 'done';
 	state.elapsed = uptime() - started;
 	save();
@@ -297,19 +312,39 @@ function collect(ctx) {
 		unlink(job_file);
 }
 
-function start(ctx, mac) {
-	mac = type(mac) == 'string' ? lc(mac) : '';
-	const device = filter(settings.dhcp_devices(ctx), device => device.mac == mac && device.ip)[0];
-	if (!match(mac, mac_pattern) || !device)
+// Returns null if any of the devices is unknown or offline.
+function chosen_devices(ctx, macs) {
+	if (type(macs) != 'array' || !length(macs) || length(macs) > device_limit)
+		return null;
+	const online = {};
+	for (let device in settings.dhcp_devices(ctx))
+		if (device.ip && match(device.mac, mac_pattern))
+			online[device.mac] = device;
+	const devices = [];
+	for (let mac in macs) {
+		mac = type(mac) == 'string' ? lc(mac) : '';
+		if (!online[mac])
+			return null;
+		push(devices, { mac, target: online[mac].target });
+		// The same device twice would give every domain twice.
+		delete online[mac];
+	}
+	return devices;
+}
+
+function start(ctx, chosen) {
+	const devices = chosen_devices(ctx, chosen);
+	if (!devices)
 		return { state: 'invalid' };
+	const macs = map(devices, device => device.mac);
 	const id = hexenc(readfile('/dev/urandom', 8));
 	if (system('umask 077; mkdir -p ' + dir) != 0 || length(id) != 16 ||
-		!write(job_file, { id, mac, target: device.target }) || !write(state_file, { id, mac, state: 'starting', hosts: [] }) ||
+		!write(job_file, { id, devices }) || !write(state_file, { id, macs, state: 'starting', hosts: [] }) ||
 		system('(umask 077; /usr/bin/ucode /usr/libexec/doxfie-capture) </dev/null >/dev/null 2>&1 &') != 0) {
 		unlink(job_file);
 		return { state: 'failed' };
 	}
-	return { state: 'starting', mac };
+	return { state: 'starting', macs };
 }
 
 function stop() {
@@ -328,10 +363,10 @@ function view(id, from) {
 	// The route tables can take up to ten seconds.
 	const lost = active && age > 20;
 	return {
-		id: state.id, mac: state.mac, state: lost ? 'done' : state.state, offset, age,
+		id: state.id, macs: state.macs ?? [], state: lost ? 'done' : state.state, offset, age,
 		elapsed: state.elapsed ?? (state.started != null ? uptime() - state.started : 0),
 		hosts: slice(state.hosts ?? [], offset), full: length(state.hosts ?? []) >= host_limit
 	};
 }
 
-export { start, stop, view, collect, packet_name, host_name, base_domain, route_finder };
+export { start, stop, view, collect, chosen_devices, packet_name, host_name, base_domain, route_finder };

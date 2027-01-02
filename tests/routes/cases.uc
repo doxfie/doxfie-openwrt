@@ -726,4 +726,7 @@ import * as capture from 'doxfie.capture';
 	for (let item in [['a.b.example.com', 'example.com'], ['example.com', 'example.com'], ['www.bbc.co.uk', 'bbc.co.uk'],
 		['bbc.co.uk', 'bbc.co.uk'], ['d1.x.cloudfront.net', 'x.cloudfront.net'], ['cloudfront.net', 'cloudfront.net'], ['a.t.me', 't.me']])
 		expect(capture.base_domain(item[0]) == item[1], 'capture: base of ' + item[0]);
+	const none = { get: () => null, foreach: () => null, get_all: () => ({}) };
+	for (let macs in [null, 'aa:bb:cc:dd:ee:ff', [], [null], ['x;reboot'], ['aa:bb:cc:dd:ee:ff'], [1, 2, 3, 4, 5, 6, 7, 8, 9]])
+		expect(capture.chosen_devices(none, macs) == null, 'capture: devices refused ' + sprintf('%J', macs));
 }

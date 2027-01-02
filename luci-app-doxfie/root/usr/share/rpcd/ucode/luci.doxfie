@@ -252,7 +252,7 @@ return {
 			if (action == 'telegram_cancel')
 				return guard.cancel();
 			if (action == 'capture_start')
-				return capture.start(cursor(), data.mac);
+				return capture.start(cursor(), data.macs);
 			if (action == 'capture_stop')
 				return capture.stop();
 			if (action == 'capture_read')
