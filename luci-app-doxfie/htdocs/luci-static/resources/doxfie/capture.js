@@ -13,7 +13,7 @@ const plural = (n, one, few, many) => n + ' ' + (n % 10 === 1 && n % 100 !== 11 
 const clock = seconds => Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0');
 
 const routeText = route => !route ? '' : route.rule ? route.rule + ' · ' + routeLabel(route) : routeLabel(route);
-// Only the exact address: the base domain with everything under it is a separate choice.
+// Only the exact address: the head of the group adds the base domain with everything under it.
 const hostEntry = (host, base) => (host === base ? 'full:' : 'domain:') + host;
 const isDirect = route => route?.kind === 'direct';
 const isVpn = route => ['auto', 'node'].includes(route?.kind);
@@ -226,20 +226,26 @@ function bindCapture(ui) {
 	const rows = new Map();
 	const groupRow = group => {
 		const { base } = group, whole = 'domain:' + base;
-		// A whole domain can serve many other sites, so the group takes only what the device has opened.
 		const found = hosts => hosts.map(host => hostEntry(host, base));
-		const box = check(base, 'Найденные адреса ' + base, chosen => {
+		// A single address is shown instead of its domain.
+		const single = () => {
+			const hosts = visibleHosts(group);
+			return hosts.length === 1 && hosts[0] !== base ? hosts[0] : '';
+		};
+		// The head adds exactly what it shows.
+		const box = check(base, base, chosen => {
 			choose([whole, ...found([...group.hosts.keys()])], false);
-			choose(found(visibleHosts(group)), chosen);
+			choose([single() ? hostEntry(single(), base) : whole], chosen);
 		});
 		const wholeBox = check('whole-' + base, 'Весь домен ' + base, chosen => {
 			choose(found([...group.hosts.keys()]), false);
 			choose([whole], chosen);
 		});
 		const name = E('span', {}, base), about = E('span', { class: 'dx-help dx-description' }), count = E('span', { class: 'dx-help dx-list-count' });
-		const hosts = E('div', { class: 'dx-list-content' }, [E('label', { class: 'dx-row dx-capture-host' }, [wholeBox,
+		const wholeLine = E('label', { class: 'dx-row dx-capture-host' }, [wholeBox,
 			E('span', { class: 'dx-label' }, ['Весь домен ' + base,
-				E('span', { class: 'dx-help dx-description' }, 'Добавит все поддомены, не только найденные')])])]);
+				E('span', { class: 'dx-help dx-description' }, 'Добавит все поддомены, не только найденные')])]);
+		const hosts = E('div', { class: 'dx-list-content' }, [wholeLine]);
 		const known = new Map();
 		const { body, toggle: expand } = disclosure('capture-' + base, hosts, false, () => {});
 		expand.setAttribute('aria-label', 'Адреса ' + base);
@@ -251,16 +257,17 @@ function bindCapture(ui) {
 			for (const host of group.hosts.keys()) {
 				if (known.has(host))
 					continue;
-				const item = check('host-' + host, host, chosen => choose(found([host]), chosen));
+				const text = host === base ? 'Только ' + host : host;
+				const item = check('host-' + host, text, chosen => choose(found([host]), chosen));
 				const via = E('span', { class: 'dx-help dx-capture-via' });
-				const line = E('label', { class: 'dx-row dx-capture-host' }, [item, E('span', { class: 'dx-label' }, host), via]);
+				const line = E('label', { class: 'dx-row dx-capture-host' }, [item, E('span', { class: 'dx-label' }, text), via]);
 				known.set(host, { item, via, line });
 				hosts.append(line);
 			}
-			const all = state.selected.has(whole), visible = visibleHosts(group);
+			const all = state.selected.has(whole), visible = visibleHosts(group), only = single();
 			const chosen = found([...group.hosts.keys()]).filter(entry => state.selected.has(entry)).length;
 			wholeBox.checked = all;
-			box.checked = all || (!!visible.length && found(visible).every(entry => state.selected.has(entry)));
+			box.checked = all || (!!only && state.selected.has(hostEntry(only, base)));
 			box.indeterminate = !box.checked && chosen > 0;
 			const routes = new Set(visibleRoutes(group).map(routeText));
 			const several = !state.from && activeMacs().length > 1;
@@ -278,10 +285,13 @@ function bindCapture(ui) {
 			}
 			const names = visible.filter(host => host !== base).length;
 			about.textContent = [routesLabel(visibleRoutes(group)), several ? deviceNames(groupOwners) : ''].filter(Boolean).join(' · ');
-			// The checkbox takes the found address, so a single one is shown instead of its domain.
-			const title = visible.length === 1 && !all ? visible[0] : base;
-			if (name.textContent !== title)
+			wholeLine.hidden = !only;
+			expand.hidden = [...hosts.children].every(line => line.hidden);
+			const title = only && !all ? only : base;
+			if (name.textContent !== title) {
 				name.textContent = title;
+				box.setAttribute('aria-label', title);
+			}
 			count.textContent = names && title === base ? plural(names, 'поддомен', 'поддомена', 'поддоменов') : '';
 		};
 		const show = visible => {
