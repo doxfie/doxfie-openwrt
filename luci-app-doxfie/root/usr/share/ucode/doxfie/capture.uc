@@ -179,9 +179,15 @@ function route_finder(ctx, target) {
 		const id = rule['.name'];
 		if (!active[id] || rule.group != active.shunt_group || rule.source || rule.port || rule.protocol)
 			return;
-		const values = settings.rule_entries(rule);
-		const categories = [];
-		for (let value in values) {
+		// The same shape as a category, so that one check covers both.
+		const own = { domains: {}, exact: {}, keywords: [], regex: [] };
+		const categories = [own];
+		for (let value in settings.rule_entries(rule)) {
+			const item = geo.entry(value);
+			if (item?.kind == 'domain')
+				own[item.exact ? 'exact' : 'domains'][item.host] = true;
+			else if (index(value, 'keyword:') == 0)
+				push(own.keywords, lc(substr(value, 8)));
 			if (index(value, 'geosite:') != 0)
 				continue;
 			const category = geo.category_rules(ctx, value, deadline, budget);
@@ -192,16 +198,12 @@ function route_finder(ctx, target) {
 			budget -= category.bytes;
 			push(categories, category);
 		}
-		push(rules, { values, categories, route: { ...describe(active[id]), rule: rule.remarks || id } });
+		push(rules, { categories, route: { ...describe(active[id]), rule: rule.remarks || id } });
 	});
 	const fallback = partial ? null : describe('_default');
 	return host => {
 		const item = geo.entry(host);
 		for (let rule in rules) {
-			for (let value in rule.values)
-				if (geo.matches(item, value, []) ||
-					(index(value, 'keyword:') == 0 && index(host, lc(substr(value, 8))) >= 0))
-					return rule.route;
 			for (let category in rule.categories)
 				if (geo.category_matches(item, category))
 					return rule.route;
@@ -255,8 +257,16 @@ function collect(ctx) {
 	let dirty = true;
 	state.state = 'running';
 	state.started = started;
-	while (current() && uptime() - started < time_limit && length(state.hosts) < host_limit && errors < 20) {
-		const now = uptime();
+	let now = started;
+	let checked = time();
+	while (now - started < time_limit && length(state.hosts) < host_limit && errors < 20) {
+		// Busy connections wake the loop many times a second. Reading files once a second is enough.
+		if (time() != checked) {
+			checked = time();
+			now = uptime();
+			if (!current())
+				break;
+		}
 		// Saving from time to time also shows that the process is alive.
 		if ((dirty && now > saved) || now - saved >= 5) {
 			save();
