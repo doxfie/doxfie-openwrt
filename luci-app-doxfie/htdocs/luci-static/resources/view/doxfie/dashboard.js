@@ -314,7 +314,8 @@ return view.extend({
 			heading.hidden = navigation.hidden;
 			links.forEach((link, i) => { link.hidden = i >= visibleTabs.length; });
 			const animate = activeTab != null && activeTab !== id;
-			const editorScroll = !animate && ['sites', 'servers', 'devices'].includes(id) ? window.scrollY : null;
+			// The tab is empty for a moment while it redraws, and the browser may scroll the shorter page up.
+			const previousScroll = animate ? null : window.scrollY;
 			activeTab = id;
 			syncSubscriptionLink(id === 'home' && data?.configured && !navigation.hidden &&
 				data.has_subscription && data.management?.subscription.refreshable && L.hasViewPermission());
@@ -370,8 +371,8 @@ return view.extend({
 					document.getElementById(focusedPicker || focusedId)?.focus({ preventScroll: true });
 			}
 			drawBar();
-			if (editorScroll !== null && window.scrollY !== editorScroll)
-				window.scrollTo(0, editorScroll);
+			if (previousScroll !== null && window.scrollY !== previousScroll)
+				window.scrollTo(0, previousScroll);
 			syncLogTimer();
 			offerUpdate();
 		};

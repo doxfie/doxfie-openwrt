@@ -364,7 +364,7 @@ function commonSchedule(sources) {
 
 function updateSchedule({ auto_updates: sources, subscription, router_clock: clock }, ui, disabled, make) {
 	const updates = [
-		['subscription_refresh', 'Подписка', refreshSubscriptionButton(ui, disabled || !subscription?.refreshable, { label: 'Обновить', icon: null })],
+		['subscription_refresh', 'Подписка', refreshSubscriptionButton(ui, disabled || !subscription?.refreshable, { icon: null })],
 		['presets_sync', sitesAndServicesLabel, make('Обновить', 'presets_sync', 'Правила проверены', 'Проверяем…')],
 		['geo', 'Базы доменов и IP', make('Обновить', 'geo', 'Проверка баз завершена', 'Обновляем…')]
 	];

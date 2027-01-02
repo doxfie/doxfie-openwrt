@@ -415,7 +415,7 @@ function bindCapture(ui) {
 		note.hidden = !note.textContent;
 		const button = active ? actionButton('Остановить', finish, state.phase !== 'running', { icon: 'square' }) :
 			actionButton(state.phase === 'done' ? 'Собрать снова' : 'Начать', begin, !live.length || !L.hasViewPermission(),
-				state.phase === 'done' ? { icon: 'rotate-cw' } : { icon: 'play', variant: 'primary' });
+				{ icon: state.phase === 'done' ? 'rotate-cw' : 'play' });
 		button.id = 'dx-capture-run';
 		const focused = toggle.contains(document.activeElement);
 		toggle.replaceChildren(button);
