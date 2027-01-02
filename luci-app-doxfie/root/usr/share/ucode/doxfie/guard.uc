@@ -117,7 +117,10 @@ function trace(host, proxy) {
 	const ok = process?.close() == 0;
 	const code = ok ? match(answer, /\nloc=([A-Z][A-Z0-9])(\r?\n|$)/)?.[1] : null;
 	// Cloudflare reports XX when it does not know the country.
-	return code == 'XX' ? null : code;
+	if (!code || code == 'XX')
+		return null;
+	// The address goes to the log through the shell, so nothing else may pass.
+	return { country: code, ip: match(answer, /\nip=([0-9A-Fa-f.:]{3,45})(\r?\n|$)/)?.[1] };
 }
 
 // Messages look like the ones from our Alertmanager. Without Telegram Premium the plain emoji is shown.
@@ -132,6 +135,13 @@ const message = (kind, title, quote, note) => headings[kind] + ' · ' + title +
 
 const flag = code => join('', map(split(code, ''), letter => chr(0xF0, 0x9F, 0x87, 0xA6 + ord(letter) - 65)));
 const flagged = code => (match(code, /^[A-Z]{2}$/) ? flag(code) + ' ' : '') + country_name(code);
+
+// Both addresses, or only the new one after a reboot.
+function addresses_seen(before, now) {
+	if (!now)
+		return null;
+	return !before ? now : before == now ? now + ' (не изменился)' : before + ' → ' + now;
+}
 
 function lasted(since) {
 	const minutes = int((time() - since) / 60);
@@ -234,10 +244,17 @@ function check(ctx, active) {
 	const proxy = watching ? socks(ctx) : null;
 	// Until PassWall2 rebuilds the configuration Xray keeps using the previous server.
 	const changed = watching && before.key != target.key && (status.built != built || !before.key);
-	let country = proxy ? trace('claude.ai', proxy) : null;
-	if (country && !changed && !before.alarm && before.country && country != before.country &&
-		trace('api.anthropic.com', proxy) == before.country)
-		country = before.country;
+	let seen = proxy ? trace('claude.ai', proxy) : null;
+	if (seen && !changed && !before.alarm && before.country && seen.country != before.country) {
+		const second = trace('api.anthropic.com', proxy);
+		if (second?.country == before.country)
+			seen = second;
+	}
+	const country = seen?.country;
+	const ips = addresses_seen(status.ip, seen?.ip);
+	const ip_log = ips ? ', IP ' + ips : '';
+	// Telegram turns a plain address into a link.
+	const ip_line = ips ? '\nIP ' + replace(ips, /[0-9A-Fa-f.:]{3,45}/g, '<code>$&</code>') : '';
 	if (build_id() != built)
 		return;
 
@@ -284,9 +301,9 @@ function check(ctx, active) {
 					config.country = country;
 				} else if (country == config.country) {
 					if (config.alarm) {
-						log('info', 'Страна Claude вернулась: ' + country);
+						log('info', 'Страна Claude вернулась: ' + country + ip_log);
 						say(message('resolved', 'Claude открыт', '<b>Страна сервера вернулась</b>\n' + flagged(country) +
-							' · длилось ' + lasted(config.alarm.at)));
+							' · длилось ' + lasted(config.alarm.at) + ip_line));
 						delete config.alarm;
 						delete status.silent;
 					}
@@ -301,14 +318,15 @@ function check(ctx, active) {
 				delete status.failing;
 				delete status.silent;
 				status.checked = time();
+				status.ip = seen.ip;
 			}
 		}
 		const closed = block(!!config.alarm);
 		if (config.alarm && !before.alarm) {
-			log('warn', closed ? 'Страна Claude сменилась, Claude закрыт: ' + country : 'Страна Claude сменилась, закрыть Claude не удалось');
+			log('warn', (closed ? 'Страна Claude сменилась, Claude закрыт: ' : 'Страна Claude сменилась, закрыть Claude не удалось: ') + country + ip_log);
 			say(message('alarm', closed ? 'Claude закрыт' : 'Claude не закрыт', '<b>Страна сервера сменилась</b>\n' +
-				flagged(config.country) + ' → ' + flagged(country) + ' · ' + clock(config.alarm.at),
-				closed ? 'Откроется сам, когда страна вернется. Остальные сайты работают' :
+				flagged(config.country) + ' → ' + flagged(country) + ' · ' + clock(config.alarm.at) + ip_line,
+				closed ? 'Откроется сам, когда страна вернется' :
 					'Закрыть не удалось, не открывай Claude, пока страна не вернется'));
 		}
 		return sprintf('%J', config) != original;

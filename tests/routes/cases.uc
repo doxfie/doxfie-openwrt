@@ -582,11 +582,11 @@ function stub(path, body) {
 system('mkdir -p /proc/net /tmp/etc/passwall2/acl');
 writefile('/proc/uptime', '1000.00 1.00\n');
 writefile('/proc/net/tcp', '  sl  local_address rem_address   st\n   0: 0100007F:042E 00000000:0000 0A 0\n');
-stub('/bin/logger', 'exit 0');
+stub('/bin/logger', 'echo "$*" >/tmp/logged');
 stub('/bin/nft', 'case "$1" in add) echo on >/tmp/closed;; flush) echo off >/tmp/closed;; *) exit 1;; esac');
 stub('/bin/curl', 'case "$*" in *claude.ai*) read -r c </tmp/loc;; *anthropic*) read -r c </tmp/loc2;; ' +
 	'*) [ -f /tmp/down ] && exit 7; echo x >>/tmp/sent; for f in /tmp/doxfie-guard/*.body; do read -r b <$f; echo "$b" >/tmp/last; done; echo "{\\"ok\\":true}"; exit 0;; esac\n' +
-	'[ "$c" != none ] || exit 28; echo "loc=$c"');
+	'[ "$c" != none ] || exit 28; [ ! -f /tmp/ip ] || cat /tmp/ip; echo "loc=$c"');
 let watched = 'one';
 let strict = '1';
 const servers = {
@@ -622,6 +622,7 @@ expect(country('NL', 'KZ') == 'ok' && !closed(), 'a second address can clear a f
 expect(country('NL') == 'alarm' && closed() && messages() == 1, 'another country closes Claude');
 expect(index(readfile('/tmp/last'), '🇰🇿 Казахстан → 🇳🇱 Нидерланды') > 0 && index(readfile('/tmp/last'), '"parse_mode": "HTML"') > 0, 'the alarm names both countries');
 expect(country('NL') == 'alarm' && messages() == 1, 'one message per alarm');
+expect(index(readfile('/tmp/last'), '\\nIP') < 0, 'no address line without an address');
 expect(country('T1') == 'alarm' && guardView().alarm.country == 'сеть Tor' && country('CR') == 'alarm' && guardView().alarm.country == 'Коста-Рика', 'Tor and rare countries');
 expect(country('none') == 'alarm' && closed(), 'no answer does not open Claude');
 expect(!guard.allow('DE') && country('KZ') == 'ok' && !closed() && messages() == 2, 'the return opens Claude');
@@ -649,6 +650,25 @@ watched = 'two';
 expect(country('PL') == 'ok', 'watch again');
 strict = null;
 expect(country('US') == 'off' && !closed() && !access('/etc/doxfie-guard.json'), 'switched off outside the panel');
+
+// The messages and the log show the address before and after the change.
+strict = '1';
+const from = (ip, first, second) => {
+	writefile('/tmp/ip', 'ip=' + ip + '\n');
+	return country(first, second);
+};
+const told = text => index(readfile('/tmp/last'), text) > 0;
+const logged = text => index(readfile('/tmp/logged'), text) > 0;
+writefile('/etc/doxfie-guard.json', '{"bot":{"token":"secret","name":"b","chat":5,"user":"A"}}');
+expect(from('192.0.2.1', 'KZ') == 'ok' && from('192.0.2.2', 'KZ') == 'ok' && from('198.51.100.7', 'US') == 'alarm' &&
+	told('IP <code>192.0.2.2</code> → <code>198.51.100.7</code>') && logged('US, IP 192.0.2.2 → 198.51.100.7'), 'the alarm shows both addresses');
+expect(from('2001:db8::1', 'KZ') == 'ok' && told('IP <code>198.51.100.7</code> → <code>2001:db8::1</code>') &&
+	logged('KZ, IP 198.51.100.7 → 2001:db8::1'), 'the return shows both addresses');
+expect(from('2001:db8::1', 'US') == 'alarm' && told('IP <code>2001:db8::1</code> (не изменился)'), 'the country changed but the address did not');
+expect(from("1'; touch /tmp/bad; '", 'KZ') == 'ok' && !told('IP') && !access('/tmp/bad'), 'ignore a broken address');
+unlink('/tmp/ip');
+strict = null;
+expect(country('US') == 'off', 'switched off again');
 
 // The shield changes only its own options and keeps the lock.
 const shieldCtx = cursor();
