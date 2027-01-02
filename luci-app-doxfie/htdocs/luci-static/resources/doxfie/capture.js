@@ -17,6 +17,12 @@ const routeText = route => !route ? '' : route.rule ? route.rule + ' · ' + rout
 const hostEntry = (host, base) => (host === base ? 'full:' : 'domain:') + host;
 const isDirect = route => route?.kind === 'direct';
 const isVpn = route => ['auto', 'node'].includes(route?.kind);
+// Every domain belongs to one filter, so the numbers add up.
+const routeFilter = routes => routes.every(isDirect) ? 'direct' : routes.every(isVpn) ? 'vpn' : 'other';
+const routesLabel = routes => {
+	const texts = new Set(routes.map(routeText)), labels = new Set(routes.map(route => route ? routeLabel(route) : ''));
+	return texts.size === 1 ? [...texts][0] : labels.size === 1 ? [...labels][0] : routes.every(isVpn) ? 'Через VPN' : 'Разные маршруты';
+};
 
 // The reader fills in the name of the application and sends it to any assistant.
 const question = (groups, several) => [
@@ -58,6 +64,10 @@ function bindCapture(ui) {
 		const item = ui.data.management.devices.find(device => device.mac === mac);
 		return item?.alias || item?.name || mac;
 	};
+	const unnamed = mac => {
+		const item = ui.data.management.devices.find(device => device.mac === mac);
+		return !!item && !item.alias && (!item.name || [item.ip, item.mac].includes(item.name));
+	};
 	const deviceNames = macs => {
 		const names = macs.map(deviceName);
 		return names.length > 3 ? names.slice(0, 2).join(', ') + ' и еще ' + (names.length - 2) : names.join(', ');
@@ -65,6 +75,9 @@ function bindCapture(ui) {
 	// Only what the device in the filter has opened.
 	const seenBy = visits => state.from ? (visits.has(state.from) ? [visits.get(state.from)] : []) : [...visits.values()];
 	const visibleHosts = group => [...group.hosts.keys()].filter(host => seenBy(group.hosts.get(host)).length);
+	// Only the devices that have opened something.
+	const activeMacs = (groups = [...state.groups.values()]) => state.macs.filter(mac =>
+		groups.some(group => [...group.hosts.values()].some(visits => visits.has(mac))));
 	const visibleRoutes = group => [...group.hosts.values()].flatMap(seenBy);
 
 	// Change the height of the card smoothly, like the other cards do.
@@ -250,12 +263,13 @@ function bindCapture(ui) {
 			box.checked = all || (!!visible.length && found(visible).every(entry => state.selected.has(entry)));
 			box.indeterminate = !box.checked && chosen > 0;
 			const routes = new Set(visibleRoutes(group).map(routeText));
-			const several = state.macs.length > 1 && !state.from;
+			const several = !state.from && activeMacs().length > 1;
 			const owners = host => state.macs.filter(mac => group.hosts.get(host).has(mac));
-			const groupOwners = state.macs.filter(mac => [...group.hosts.values()].some(visits => visits.has(mac)));
+			const groupOwners = activeMacs([group]);
 			for (const [host, { item, via, line }] of known) {
 				const own = seenBy(group.hosts.get(host));
-				line.hidden = !own.length;
+				// The head already shows a single address.
+				line.hidden = !own.length || (visible.length === 1 && routes.size < 2);
 				via.textContent = [...(routes.size > 1 ? new Set(own.map(routeText)) : []),
 					...(several && groupOwners.length > 1 ? [deviceNames(owners(host))] : [])].filter(Boolean).join(' · ');
 				via.hidden = !via.textContent;
@@ -263,7 +277,7 @@ function bindCapture(ui) {
 				item.disabled = all;
 			}
 			const names = visible.filter(host => host !== base).length;
-			about.textContent = [routes.size > 1 ? 'Разные маршруты' : [...routes][0], several ? deviceNames(groupOwners) : ''].filter(Boolean).join(' · ');
+			about.textContent = [routesLabel(visibleRoutes(group)), several ? deviceNames(groupOwners) : ''].filter(Boolean).join(' · ');
 			// The checkbox takes the found address, so a single one is shown instead of its domain.
 			const title = visible.length === 1 && !all ? visible[0] : base;
 			if (name.textContent !== title)
@@ -289,11 +303,13 @@ function bindCapture(ui) {
 			(several ? 'Собираем с ' + state.macs.length + ' устройств' : 'Открой приложение на этом устройстве');
 		if (caption.textContent !== text)
 			caption.textContent = text;
+		const owners = several ? activeMacs() : [];
+		const owner = owners.length === 1 ? (found === 1 ? ' у ' : ', все у ') + deviceName(owners[0]) : '';
 		const about = running && several ? 'Перезапусти приложение или устройство и повтори то, что не работает' :
 			running ? 'Если оно уже открыто, закрой его полностью и запусти снова' :
 			idle ? 'Узнай, к каким сайтам обращается приложение или устройство, и добавь нужные в список' :
-			state.phase !== 'done' ? '' : !found ? 'Доменов нет' : state.full ? 'Собраны первые 500 адресов' :
-			'Найдено: ' + plural(found, 'домен', 'домена', 'доменов');
+			state.phase !== 'done' ? '' : !found ? 'Доменов нет' : state.full ? 'Собраны первые 500 адресов' + owner :
+			'Найдено: ' + plural(found, 'домен', 'домена', 'доменов') + owner;
 		if (hint.textContent !== about)
 			hint.textContent = about;
 		hint.hidden = !about;
@@ -365,14 +381,15 @@ function bindCapture(ui) {
 			(document.getElementById(focus) ?? expand).focus({ preventScroll: true });
 	};
 	const drawSource = () => {
-		const found = mac => [...state.groups.values()].filter(group => [...group.hosts.values()].some(visits => visits.has(mac))).length;
-		const fields = control('Чьи домены', [['', 'Все устройства'], ...state.macs.map(mac => [mac, deviceName(mac) + ' · ' + found(mac)])],
+		const owners = activeMacs(), single = owners.length === 1;
+		const found = mac => [...state.groups.values()].filter(group => activeMacs([group]).includes(mac)).length;
+		const fields = single ? [E('span', { class: 'dx-label' }, 'Устройство без имени')] : control('Чьи домены', [['', 'Все устройства'], ...state.macs.map(mac => [mac, deviceName(mac) + ' · ' + found(mac)])],
 			state.from, value => { state.from = value; animated(update); }, false, 'dx-capture-from');
 		const rename = actionButton('Переименовать', () => {
-			const id = 'dx-dev-' + state.from.replace(/:/g, '') + '-name-edit';
+			const id = 'dx-dev-' + (single ? owners[0] : state.from).replace(/:/g, '') + '-name-edit';
 			openTab('#devices', () => document.getElementById(id), 'center', button => button.click());
 		}, false, { icon: 'pencil' });
-		source.replaceChildren(...fields, ...(state.from && L.hasViewPermission() ? [rename] : []));
+		source.replaceChildren(...fields, ...((single || state.from) && L.hasViewPermission() ? [rename] : []));
 	};
 	const begin = () => {
 		if (state.devices.size)
@@ -433,7 +450,9 @@ function bindCapture(ui) {
 		error.hidden = !state.error;
 		error.textContent = state.error;
 		updateStatus();
-		source.hidden = state.macs.length < 2 || !all.length;
+		// One device leaves nothing to choose, but without a name it is hard to recognize.
+		const owners = activeMacs();
+		source.hidden = state.macs.length < 2 || !owners.length || (owners.length === 1 && !unnamed(owners[0]));
 		const nextSource = JSON.stringify([state.from, state.macs, state.count, ui.data.management.devices]);
 		// An open list of options would close, so the numbers wait for the next update.
 		if (!source.hidden && nextSource !== sourceKey && !(state.phase === 'running' && source.contains(document.activeElement) && state.from === sourceFrom)) {
@@ -452,17 +471,19 @@ function bindCapture(ui) {
 				list.append(element);
 			sync();
 			const names = visibleHosts(group), routes = visibleRoutes(group);
-			show(!(!names.length || (state.filter === 'direct' && !routes.some(isDirect)) || (state.filter === 'vpn' && !routes.some(isVpn)) ||
+			show(!(!names.length || (state.filter !== 'all' && routeFilter(routes) !== state.filter) ||
 				(!!state.search && ![...names, group.base].some(host => host.includes(state.search)))));
 		}
-		const count = match => groups.filter(group => visibleRoutes(group).some(match)).length;
-		const direct = count(isDirect), vpn = count(isVpn);
+		const count = filter => groups.filter(group => routeFilter(visibleRoutes(group)) === filter).length;
+		const direct = count('direct'), vpn = count('vpn'), other = count('other');
+		const mixed = groups.every(group => routeFilter(visibleRoutes(group)) !== 'other' || routesLabel(visibleRoutes(group)) === 'Разные маршруты');
 		filters.hidden = !all.length;
-		const filterKey = JSON.stringify([state.filter, groups.length, direct, vpn]);
+		const filterKey = JSON.stringify([state.filter, groups.length, direct, vpn, other, mixed]);
 		if (filterKey !== filtersKey) {
 			filtersKey = filterKey;
 			const focus = filters.contains(document.activeElement) && document.activeElement.dataset.dxAction;
-			const buttons = segments('Маршрут', [['all', 'Все ' + groups.length], ['direct', 'Напрямую ' + direct], ['vpn', 'Через VPN ' + vpn]],
+			const buttons = segments('Маршрут', [['all', 'Все ' + groups.length], ['direct', 'Напрямую ' + direct], ['vpn', 'Через VPN ' + vpn],
+				...(other || state.filter === 'other' ? [['other', (mixed ? 'Разные ' : 'Другие ') + other]] : [])],
 				state.filter, value => { state.filter = value; animated(update); }, { key: 'capture_', disabled: () => false });
 			if (!filters.contains(search))
 				filters.append(E('span'), search);

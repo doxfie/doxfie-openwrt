@@ -1275,7 +1275,7 @@ html.dx-resizing { overflow-anchor: none; }
 .dx .dx-capture-head > .dx-capture-check { margin-top: 2px; }
 .dx .dx-capture-host { min-height: 40px; margin: 0; padding-block: 4px; padding-inline-start: 48px; cursor: pointer; }
 .dx .dx-capture-host + .dx-capture-host { border-top: 0; }
-.dx .dx-capture-host .dx-label { color: var(--muted); font: var(--help-font); }
+.dx .dx-capture-host .dx-label { font: var(--help-font); }
 .dx input.dx-capture-check { appearance: none; flex: none; box-sizing: border-box; width: 18px; min-width: 0; height: 18px; margin: 0; padding: 0; border: 1.5px solid var(--chevron); border-radius: 5px; background: transparent center / 12px no-repeat; box-shadow: none; cursor: pointer; }
 /* LuCI draws its own mark with pseudo-elements. */
 .dx input.dx-capture-check::before { display: none !important; }
@@ -1315,6 +1315,10 @@ html.dx-resizing { overflow-anchor: none; }
 @media (max-width: 600px) {
 	.dx .dx-capture-footer { bottom: calc(54px + env(safe-area-inset-bottom)); }
 	.dx:has(.dx-route-actions:not([hidden])) .dx-capture-footer { bottom: calc(120px + env(safe-area-inset-bottom)); }
+}
+/* Four filters do not fit in one line of a phone. */
+@media (max-width: 440px) {
+	.dx .dx-capture-filters .dx-support-modes:has(> :nth-child(4)) { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 360px) {
 	.dx .dx-capture-filters .dx-support-modes button { padding-inline: 2px; font-size: var(--size-mini); overflow-wrap: normal; word-break: normal; }
