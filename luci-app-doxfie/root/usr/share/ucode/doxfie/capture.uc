@@ -262,7 +262,6 @@ function collect(ctx) {
 	}
 	const started = uptime();
 	const waiting = {};
-	const polled = map(sources, source => [source.sock, net.POLLIN]);
 	let saved = 0;
 	let errors = 0;
 	let dirty = true;
@@ -284,8 +283,12 @@ function collect(ctx) {
 			saved = now;
 			dirty = false;
 		}
-		if (!length(net.poll(500, ...polled)))
+		// Poll returns every socket, also after a quiet half-second, and writes the result over the requested flags.
+		const polled = net.poll(500, ...map(sources, source => [source.sock, net.POLLIN]));
+		if (!length(filter(polled, item => item[1]))) {
+			errors = 0;
 			continue;
+		}
 		let received = false;
 		for (let source in sources) {
 			let frame;
