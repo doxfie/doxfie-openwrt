@@ -282,6 +282,12 @@ expect(settings.sites_change(cursor(), { ...batchData, lists: [batchList, batchL
 const duplicateBatch = { ...batchData, presets: null, lists: [batchNew, { ...batchNew, name: 'Other' }] };
 expect(settings.sites_change(cursor(), duplicateBatch).state == 'list_overlap', 'batch detects overlap between new lists');
 expect(settings.sites_change(cursor(), { ...duplicateBatch, accept_overlap: true }).state == 'valid', 'batch accepts confirmed overlaps');
+const listCheck = (id, entries, profile) => settings.list_check(cursor(), { id, profile: profile ?? 'profile', entries });
+const used = listCheck('', ['domain:sub.private.example.org', 'domain:new.example.net']);
+expect(used.state == 'done' && length(used.warnings) == 1 && used.warnings[0].value == 'domain:sub.private.example.org' &&
+	original == readfile('/etc/config/passwall2'), 'list check names the used entry');
+expect(!length(listCheck(listid, ['domain:private.example.org']).warnings), 'list check skips its own list');
+expect(listCheck('', ['not a domain']).state == 'invalid' && listCheck('', ['domain:a.net'], 'other').state == 'conflict', 'list check rejects bad data');
 const deleted = cursor();
 expect(settings.sites_change(deleted, { ...batchData, lists: [{ ...batchList, remove: true }] }).state == 'valid' &&
 	!deleted.get(conf, listid), 'batch stages deletion');

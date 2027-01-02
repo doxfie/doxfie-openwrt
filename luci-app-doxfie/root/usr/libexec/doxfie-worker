@@ -835,6 +835,8 @@ function geo_lookup(data) {
 function perform(action, data) {
 	if (action == 'geo_lookup')
 		return geo_lookup(data);
+	if (action == 'list_check')
+		return settings.list_check(cursor(), data);
 	if (action == 'list_save' || action == 'sites_save')
 		return list_save(data, action == 'sites_save');
 	if (action == 'proxy_test' || action == 'proxy_preview')

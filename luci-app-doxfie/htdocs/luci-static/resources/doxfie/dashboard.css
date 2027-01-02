@@ -639,8 +639,10 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx .dx-sub-copy { display: grid; flex: 0 0 40px; width: 40px; height: 38px; padding: 0; place-items: center; }
 .dx-copy-icon::before { mask-image: url('copy.svg'); }
 .dx-icon-download::before { mask-image: url('download.svg'); }
+.dx-icon-play::before { mask-image: url('play.svg'); }
 .dx-icon-plus::before { mask-image: url('plus.svg'); }
 .dx-icon-rotate-cw::before { mask-image: url('rotate-cw.svg'); }
+.dx-icon-square::before { mask-image: url('square.svg'); }
 .dx-icon-trash-2::before { mask-image: url('trash-2.svg'); }
 .dx-icon-upload::before { mask-image: url('upload.svg'); }
 /* The hidden text spans all columns, so the icon and the title stay centered together. */

@@ -599,6 +599,17 @@ function overlaps(ctx, active, id, entries) {
 	return { warnings, partial };
 }
 
+// Lets the page warn about used entries before they get into a draft.
+function list_check(ctx, data) {
+	const active = active_profile(ctx);
+	if (active?.protocol != '_shunt' || active['.name'] != data.profile)
+		return { state: 'conflict' };
+	const entries = map(uniq(data.entries), geo.entry);
+	if (length(filter(entries, item => !item)))
+		return { state: 'invalid' };
+	return { state: 'done', warnings: overlaps(ctx, active, data.id, entries).warnings };
+}
+
 // Callers validate eligibility separately. Shared rules follow the profile;
 // a blocked rule must retain the identity it can safely reconnect to.
 function strict_options(active, id, strict, target, node) {
@@ -1362,7 +1373,7 @@ function sites_change(ctx, data) {
 		if (length(check.warnings) || check.partial)
 			push(results, { id: item.id, warnings: check.warnings, warnings_partial: check.partial });
 		for (let warning in check.warnings)
-			if (length(warnings) < 4)
+			if (length(warnings) < 20)
 				push(warnings, warning);
 	}
 	if (data.lists_revision != rules_revision() || length(cursor().changes(conf) ?? {}))
@@ -1383,6 +1394,13 @@ function action(name, data, ctx, active, nodes, shared) {
 			type(data.search) != 'string' || length(data.search) > 160 || match(data.search, /[[:cntrl:]]/))
 			return { state: 'invalid' };
 		return launch(name, { value: data.value, offset: data.offset, search: data.search });
+	}
+	if (name == 'list_check') {
+		if (type(data.id) != 'string' || type(data.profile) != 'string' || type(data.entries) != 'array' ||
+			!length(data.entries) || length(data.entries) > 500 ||
+			length(filter(data.entries, value => type(value) != 'string' || length(value) > 260)))
+			return { state: 'invalid' };
+		return launch(name, { id: data.id, profile: data.profile, entries: data.entries });
 	}
 	if (name == 'list_save') {
 		const revision = rules_revision();
@@ -1519,7 +1537,7 @@ export { remember_panel_update, components, hostname, catalog, presets, state, f
 export { is_personal_proxy, proxy_public, proxy_host, proxy_kind, proxy_sni, proxy_node, proxy_references,
 	valid_proxy_auth, proxy_draft, save_proxy, delete_proxy, configure_xray };
 
-export { list_rule, list_change, sites_change, rule_entries, reconcile_catalog, fakedns_options, sync_rule_fakedns, sync_profile_fakedns };
+export { list_rule, list_check, list_change, sites_change, rule_entries, reconcile_catalog, fakedns_options, sync_rule_fakedns, sync_profile_fakedns };
 export { device_route, dhcp_devices, auto_plan, prepare_auto, auto_used_elsewhere, migrate_auto };
 export { active_profile, route_nodes, is_server, auto_group, auto_peer, renewed_server, service_checks };
 export { supports_strict_shared, retire_openai_protection, passwall_snapshot, restore_passwall, commit_apply };

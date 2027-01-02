@@ -774,6 +774,31 @@ function bindLists(ui) {
 			return run();
 	};
 
+	// The user confirms every match once, in the list or while saving.
+	const accepted = new Set();
+	const matchKey = warning => warning.value + ' ' + warning.name;
+	ui.confirmOverlap = async (warnings, confirm) => {
+		if (warnings.every(warning => accepted.has(matchKey(warning))))
+			return true;
+		const examples = warnings.slice(0, 4).map(warning =>
+			warning.value.replace(/^(domain|full):/, '') + ' уже входит в правило «' + warning.name + '»');
+		const agreed = await confirmDialog({
+			title: 'Некоторые записи уже используются',
+			text: examples.join('. ') + '. При совпадении сработает первое правило',
+			confirm
+		});
+		if (agreed)
+			warnings.forEach(warning => accepted.add(matchKey(warning)));
+		return agreed;
+	};
+	// Saving checks the lists again, so a failed check does not stop the user here.
+	ui.checkEntries = async (key, values) => {
+		if (ui.geoSearchTask)
+			await ui.geoSearchTask;
+		const id = ui.data.management.lists.some(item => item.id === key) ? key : '';
+		const reply = await dxApi.send('list_check', { id, profile: ui.data.shunt.id, entries: values });
+		return reply.state === 'done' ? reply.warnings : [];
+	};
 	let sequence = 0;
 	ui.addEntryToList = (key, value) => {
 		if (key === 'new' && unnamedList(ui))
@@ -827,6 +852,7 @@ function bindLists(ui) {
 			ui.listView.delete(key);
 		}
 		ui.listDrafts.clear();
+		accepted.clear();
 	};
 	ui.saveSites = async () => {
 		// A collapsed editor can still contain text that has not passed validation.
@@ -903,13 +929,7 @@ function bindLists(ui) {
 				ui.draw();
 				return;
 			}
-			const examples = reply.warnings.slice(0, 4).map(warning =>
-				warning.value.replace(/^domain:/, '') + ' уже входит в правило «' + warning.name + '»');
-			if (!await confirmDialog({
-				title: 'Некоторые записи уже используются',
-				text: examples.join('. ') + '. При совпадении сработает первое правило',
-				confirm: 'Сохранить'
-			}))
+			if (!await ui.confirmOverlap(reply.warnings, 'Сохранить'))
 				return;
 			payload.accept_overlap = true;
 			reply = await save();

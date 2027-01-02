@@ -324,14 +324,23 @@ function bindCapture(ui) {
 			hint.textContent = about;
 		hint.hidden = !about;
 	};
-	const addSelected = () => {
+	const addSelected = async () => {
 		const values = [...state.selected];
 		const target = footer.querySelector('select').value;
+		const entries = ui.listDrafts.get(target)?.entries ?? ui.data.management.lists.find(item => item.id === target)?.entries ?? [];
+		const added = values.filter(value => !entries.includes(value));
+		checking = true;
+		add.setPending(true);
+		const warnings = added.length ? await ui.checkEntries(target, added) : [];
+		checking = false;
+		add.setPending(false);
+		if (!card.isConnected || (warnings.length && !await ui.confirmOverlap(warnings, 'Добавить')))
+			return;
 		ui.addEntryToList(target, values[0]);
 		const key = target === 'new' ? [...ui.listDrafts.keys()].at(-1) : target;
 		for (const value of values.slice(1))
 			ui.addEntryToList(key, value);
-		state.selected.clear();
+		values.forEach(value => state.selected.delete(value));
 		ui.notify((values.length === 1 ? 'Домен добавлен' : 'Добавлено: ' + plural(values.length, 'домен', 'домена', 'доменов')) +
 			'. Проверь список и нажми «Сохранить»');
 		animated(update);
@@ -425,15 +434,16 @@ function bindCapture(ui) {
 			(state.devices.size === 1 ? 'Это устройство работает без VPN' : 'Без VPN работает: ' + deviceNames(direct)) +
 			'. Списки не действуют, пока во вкладке «Устройства» выбрано «Все напрямую»';
 		note.hidden = !note.textContent;
-		const button = active ? actionButton('Остановить', finish, state.phase !== 'running') :
+		const button = active ? actionButton('Остановить', finish, state.phase !== 'running', { icon: 'square' }) :
 			actionButton(state.phase === 'done' ? 'Собрать снова' : 'Начать', begin, !live.length || !L.hasViewPermission(),
-				{ variant: state.phase === 'done' ? 'secondary' : 'primary' });
+				state.phase === 'done' ? { icon: 'rotate-cw' } : { icon: 'play', variant: 'primary' });
 		button.id = 'dx-capture-run';
 		const focused = toggle.contains(document.activeElement);
 		toggle.replaceChildren(button);
 		if (focused)
 			button.focus({ preventScroll: true });
 	};
+	let add, checking = false;
 	const drawFooter = () => {
 		const lists = [...ui.data.management.lists.map(item => ui.listDrafts.get(item.id) ?? item),
 			...[...ui.listDrafts.values()].filter(item => !item.id)].filter(item => !item.remove);
@@ -443,8 +453,10 @@ function bindCapture(ui) {
 			state.list = options[0][0];
 		const [, select] = control('Список', options, state.list, value => { state.list = value; }, false, 'dx-capture-list');
 		select.setAttribute('aria-label', 'Добавить в список');
-		footer.replaceChildren(E('span', { class: 'dx-label' }, 'Выбрано ' + state.selected.size), select,
-			actionButton('Добавить', addSelected, false, { icon: 'plus', variant: 'primary', className: 'dx-capture-add' }));
+		add = ui.action('capture_add', 'Добавить', addSelected, false, 'Проверяем…', { icon: 'plus', variant: 'primary', className: 'dx-capture-add' });
+		if (checking)
+			add.setPending(true);
+		footer.replaceChildren(E('span', { class: 'dx-label' }, 'Выбрано ' + state.selected.size), select, add);
 	};
 	let controlsKey, footerKey, filtersKey, sourceKey, sourceFrom;
 	const update = () => {
