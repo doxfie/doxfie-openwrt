@@ -212,7 +212,7 @@ function bindCapture(ui) {
 			return ok;
 		} });
 	const advice = settingRow('Не знаешь, что выбрать?',
-		'Скопируй домены и отправь ИИ, например ChatGPT или Claude. Домены из ответа вставь в «Мои списки»', copied,
+		'Скопируй домены и отправь ИИ, например ChatGPT или Claude', copied,
 		{ className: 'dx-capture-advice' });
 	const footer = E('div', { class: 'dx-row dx-capture-footer' });
 	search.addEventListener('input', () => { state.search = search.value.trim().toLowerCase(); animated(update); });
