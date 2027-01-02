@@ -548,7 +548,13 @@ function bindCapture(ui) {
 			choosing = false;
 			state.phase = 'idle';
 		}
-		openTab('#sites', () => card, 'start', () => document.getElementById('dx-capture-run')?.focus({ preventScroll: true }));
+		openTab('#sites', () => card, 'start', () => {
+			document.getElementById('dx-capture-run')?.focus({ preventScroll: true });
+			// The card is low on the page and often stays below the middle of the screen.
+			// Only the color changes, so this also stays with reduced motion.
+			const glow = { borderColor: 'var(--switch-on)' };
+			card.querySelector('.dx-card').animate([{}, { ...glow, offset: .2 }, { ...glow, offset: .6 }, {}], { duration: 2200, easing: 'ease-in-out' });
+		});
 	};
 }
 
