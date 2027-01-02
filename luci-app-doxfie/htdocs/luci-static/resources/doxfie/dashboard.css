@@ -1161,7 +1161,7 @@ html.dx-resizing, html.dx-resizing body { overflow-anchor: none; }
 	.dx .dx-editable-name .dx-sub-link { font-size: var(--size-touch); }
 }
 .dx .dx-list-entries:not(:empty) { display: flex; flex-wrap: wrap; gap: 4px; border-block: 1px solid var(--line); padding: 8px var(--row-gutter); }
-.dx .dx-geo-result .dx-list-entries:not(:empty) { max-height: min(220px, 35vh); overflow-y: auto; overscroll-behavior-y: contain; }
+.dx .dx-geo-result .dx-list-entries:not(:empty) { max-height: min(220px, 35vh); overflow-y: auto; }
 .dx-list-tag { display: grid; flex: none; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px; box-sizing: border-box; width: max-content; max-width: 100%; padding-inline-start: 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--row-hover); font-size: var(--size-small); }
 .dx-list-tag-value { min-width: 0; overflow-wrap: anywhere; }
 .dx-list-tag-value > span { font: inherit; vertical-align: baseline; color: var(--muted); }
