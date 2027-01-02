@@ -1047,7 +1047,8 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx .dx-section:has(.dx-list-tools) { scroll-margin-top: 52px; }
 .dx .dx-list-tools { flex-wrap: wrap; }
 .dx-list-editor { overflow: hidden; }
-html.dx-resizing { overflow-anchor: none; }
+/* LuCI scrolls the page through body, where the rule on html has no effect. */
+html.dx-resizing, html.dx-resizing body { overflow-anchor: none; }
 .dx-list-card { position: relative; overflow: hidden; overflow-anchor: none; border-top: 1px solid var(--line); }
 .dx-list-card::after {
 	content: '';
