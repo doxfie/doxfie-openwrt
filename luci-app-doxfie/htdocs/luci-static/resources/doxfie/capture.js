@@ -223,7 +223,7 @@ function bindCapture(ui) {
 			choose(found([...group.hosts.keys()]), false);
 			choose([whole], chosen);
 		});
-		const about = E('span', { class: 'dx-help dx-description' }), count = E('span', { class: 'dx-help dx-list-count' });
+		const name = E('span', {}, base), about = E('span', { class: 'dx-help dx-description' }), count = E('span', { class: 'dx-help dx-list-count' });
 		const hosts = E('div', { class: 'dx-list-content' }, [E('label', { class: 'dx-row dx-capture-host' }, [wholeBox,
 			E('span', { class: 'dx-label' }, ['Весь домен ' + base,
 				E('span', { class: 'dx-help dx-description' }, 'И поддомены, которых нет в списке. Может затронуть другие сайты и приложения')])])]);
@@ -231,7 +231,7 @@ function bindCapture(ui) {
 		const { body, toggle: expand } = disclosure('capture-' + base, hosts, false, () => {});
 		expand.setAttribute('aria-label', 'Адреса ' + base);
 		const head = E('label', { class: 'dx-row dx-list-head dx-capture-head' }, [box,
-			E('span', { class: 'dx-label' }, [base, about]), count, expand]);
+			E('span', { class: 'dx-label' }, [name, about]), count, expand]);
 		const element = E('div', { class: 'dx-list-card' }, [head, body]);
 		element.addEventListener('animationend', event => event.target === element && element.classList.remove('dx-tab-enter'));
 		const sync = () => {
@@ -264,7 +264,11 @@ function bindCapture(ui) {
 			}
 			const names = visible.filter(host => host !== base).length;
 			about.textContent = [routes.size > 1 ? 'Разные маршруты' : [...routes][0], several ? deviceNames(groupOwners) : ''].filter(Boolean).join(' · ');
-			count.textContent = names ? plural(names, 'поддомен', 'поддомена', 'поддоменов') : '';
+			// The checkbox takes the found address, so a single one is shown instead of its domain.
+			const title = visible.length === 1 && !all ? visible[0] : base;
+			if (name.textContent !== title)
+				name.textContent = title;
+			count.textContent = names && title === base ? plural(names, 'поддомен', 'поддомена', 'поддоменов') : '';
 		};
 		const show = visible => {
 			if (visible && element.hidden)
