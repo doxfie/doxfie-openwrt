@@ -4,6 +4,7 @@ import { readfile, glob, unlink, popen } from 'fs';
 import { cursor } from 'uci';
 import * as settings from 'doxfie.settings';
 import * as guard from 'doxfie.guard';
+import * as capture from 'doxfie.capture';
 import * as store from 'doxfie.store';
 import * as updates from 'doxfie.updates';
 
@@ -250,6 +251,12 @@ return {
 				return guard.connect(data.token);
 			if (action == 'telegram_cancel')
 				return guard.cancel();
+			if (action == 'capture_start')
+				return capture.start(cursor(), data.mac);
+			if (action == 'capture_stop')
+				return capture.stop();
+			if (action == 'capture_read')
+				return capture.view(data.id, data.from);
 			if (action == 'subscription_link')
 				return { url: settings.subscription_link(cursor()) };
 			const ctx = cursor();

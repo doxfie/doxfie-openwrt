@@ -680,3 +680,50 @@ expect(settings.claude_protection(cursor(), settings.active_profile(cursor()), f
 	!settings.active_profile(cursor()).dx_claude_dof_strict &&
 	sprintf('%J', filter(keys(settings.active_profile(cursor())), key => !match(key, /^(dx_claude_dof_|\.)/))) == shieldOther,
 	'the shield keeps the other settings');
+
+// Domain capture reads names from DNS queries and from TLS ClientHello messages.
+import * as capture from 'doxfie.capture';
+{
+	const be = (value, size) => {
+		let out = '';
+		for (let i = size - 1; i >= 0; i--)
+			out += chr((value >> (i * 8)) & 255);
+		return out;
+	};
+	const fill = count => { let out = ''; for (let i = 0; i < count; i++) out += chr(0); return out; };
+	const mac = hexdec('020000000001') + hexdec('02de00000003');
+	const ip4 = (protocol, body) => mac + be(0x0800, 2) + chr(0x45, 0) + be(20 + length(body), 2) + fill(4) +
+		chr(64, protocol, 0, 0, 192, 168, 1, 21, 192, 0, 2, 1) + body;
+	const ip6 = (protocol, body) => mac + be(0x86dd, 2) + chr(0x60, 0, 0, 0) + be(length(body), 2) + chr(protocol, 64) + fill(32) + body;
+	const tcp = (sequence, body) => be(50000, 2) + be(443, 2) + be(sequence, 4) + fill(4) + chr(0x50, 0x18) + fill(6) + body;
+	const dns = name => {
+		let body = be(50001, 2) + be(53, 2) + fill(4) + fill(12);
+		for (let label in split(name, '.'))
+			body += chr(length(label)) + label;
+		return body + chr(0, 0, 1, 0, 1);
+	};
+	const hello = (name, padding) => {
+		const sni = be(0, 2) + be(length(name) + 5, 2) + be(length(name) + 3, 2) + chr(0) + be(length(name), 2) + name;
+		const ext = be(21, 2) + be(padding, 2) + fill(padding) + sni;
+		const body = be(0x0303, 2) + fill(32) + chr(0) + be(2, 2) + be(0x1301, 2) + chr(1, 0) + be(length(ext), 2) + ext;
+		return chr(22, 3, 1) + be(length(body) + 4, 2) + chr(1) + be(length(body), 3) + body;
+	};
+	const name = (frame, waiting) => capture.packet_name(frame, waiting ?? {}, 0);
+	expect(name(ip4(17, dns('Www.Example.com'))) == 'www.example.com', 'capture: DNS IPv4');
+	expect(name(ip6(17, dns('example.com'))) == 'example.com', 'capture: DNS IPv6');
+	expect(name(ip4(6, tcp(1, hello('tv.example.com', 10)))) == 'tv.example.com', 'capture: TLS IPv4');
+	expect(name(ip6(6, tcp(1, hello('tv.example.com', 10)))) == 'tv.example.com', 'capture: TLS IPv6');
+	const long = hello('split.example.com', 1700);
+	const waiting = {};
+	expect(name(ip4(6, tcp(4294967000, substr(long, 0, 1400))), waiting) == null && length(waiting) == 1, 'capture: first part waits');
+	expect(name(ip4(6, tcp(5, 'other data')), waiting) == null && length(waiting) == 1, 'capture: unrelated part ignored');
+	expect(name(ip4(6, tcp(1104, substr(long, 1400))), waiting) == 'split.example.com' && !length(waiting), 'capture: parts joined across sequence wrap');
+	for (let size in [0, 13, 20, 40, 60, 70, 90])
+		name(substr(ip4(6, tcp(1, hello('tv.example.com', 10))), 0, size));
+	expect(name(ip4(17, be(1, 2) + be(53, 2) + fill(16) + chr(200))) == null, 'capture: broken DNS ignored');
+	expect(capture.host_name('bad_name.example.com') == null && capture.host_name('printer.lan') == null &&
+		capture.host_name('1.168.192.in-addr.arpa') == null && capture.host_name('ok.example.com') == 'ok.example.com', 'capture: only public names');
+	for (let item in [['a.b.example.com', 'example.com'], ['example.com', 'example.com'], ['www.bbc.co.uk', 'bbc.co.uk'],
+		['bbc.co.uk', 'bbc.co.uk'], ['d1.x.cloudfront.net', 'x.cloudfront.net'], ['cloudfront.net', 'cloudfront.net'], ['a.t.me', 't.me']])
+		expect(capture.base_domain(item[0]) == item[1], 'capture: base of ' + item[0]);
+}

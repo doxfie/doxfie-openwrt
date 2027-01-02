@@ -15,6 +15,7 @@
 'require doxfie.servers as dxServers';
 'require doxfie.support as dxSupport';
 'require doxfie.guard as dxGuard';
+'require doxfie.capture as dxCapture';
 
 const { fetchOverview, operationMessages, send } = dxApi;
 const { actionButton, row, section } = dxComponents;
@@ -30,6 +31,7 @@ const { bindProxies } = dxProxies;
 const { createServersPage } = dxServers;
 const { bindSupport } = dxSupport;
 const { bindGuard } = dxGuard;
+const { bindCapture } = dxCapture;
 
 const tabs = [
 	{ id: 'home', label: 'Главная', icon: 'home' },
@@ -559,6 +561,7 @@ return view.extend({
 		const storeWizard = bindWizard(ui);
 		bindSupport(ui);
 		bindGuard(ui);
+		bindCapture(ui);
 
 		window.addEventListener('beforeunload', event => {
 			if (panel.isConnected && !data?.management?.setup && unsavedChanges()) {

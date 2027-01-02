@@ -32,6 +32,13 @@ function bindDevices(ui) {
 	};
 }
 
+function captureButton(device, ui) {
+	const button = actionButton('', () => ui.captureDevice(device.mac), ui.busy, { className: 'dx-device-capture' });
+	button.title = 'Собрать домены';
+	button.setAttribute('aria-label', 'Собрать домены с устройства «' + (device.alias || device.name) + '»');
+	return button;
+}
+
 function deviceRow(device, data, ui, stale) {
 	const mac = device.mac;
 	const id = 'dx-dev-' + mac.replace(/:/g, '');
@@ -73,7 +80,8 @@ function deviceRow(device, data, ui, stale) {
 	});
 	const info = described(name, details);
 	select.setAttribute('aria-describedby', details.id);
-	const rows = [E('div', { class: 'dx-row dx-device-row' }, [info, select])];
+	const rows = [E('div', { class: 'dx-row dx-device-row' }, [info, E('span', { class: 'dx-device-actions' }, [select,
+		...(device.ip && shared && L.hasViewPermission() ? [captureButton(device, ui)] : [])])])];
 	if (stale) {
 		rows.push(E('div', { class: 'dx-action-error' }, [
 			E('span', { role: 'alert' }, 'Данные устройства изменились. Отмени правку и проверь настройки'),

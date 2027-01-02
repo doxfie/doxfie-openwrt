@@ -1,0 +1,8 @@
+#!/usr/bin/ucode
+'use strict';
+
+// Collects the domains that one device opens. The panel starts it for five minutes at most.
+import { cursor } from 'uci';
+import * as capture from 'doxfie.capture';
+
+capture.collect(cursor());

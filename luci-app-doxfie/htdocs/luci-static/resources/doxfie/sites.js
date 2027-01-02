@@ -25,6 +25,7 @@ function sites(data, ui) {
 			...presetRows(data, ui, false)
 		]),
 		listsSection(data, ui),
+		ui.captureSection(),
 		section('Проверка правил и категорий', geoCheck(data, ui))
 	];
 }
