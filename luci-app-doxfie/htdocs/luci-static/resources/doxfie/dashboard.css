@@ -1263,6 +1263,7 @@ html.dx-resizing { overflow-anchor: none; }
 .dx .dx-capture-note { margin-top: 0; }
 .dx-capture-time { font-variant-numeric: tabular-nums; }
 .dx-capture-toggle { flex: none; }
+.dx-capture-title { display: flex; align-items: center; gap: 8px; }
 .dx-capture-status .dx-description { text-wrap: pretty; }
 .dx .dx-capture-filters { flex-wrap: wrap; border-top: 1px solid var(--line); }
 .dx .dx-capture-filters > .dx-support-modes { flex: 1 1 280px; margin: 0; }
@@ -1270,6 +1271,8 @@ html.dx-resizing { overflow-anchor: none; }
 .dx .dx-capture-head { margin: 0; cursor: pointer; }
 .dx .dx-capture-head .dx-label { font: var(--body-font); }
 .dx .dx-capture-head .dx-list-toggle { inset-inline-start: auto; width: 46px; padding-inline: 0 var(--row-gutter); }
+.dx .dx-row:has(> .dx-capture-check):has(> .dx-label > .dx-description) > :is(.dx-capture-check, .dx-label) { align-self: flex-start; }
+.dx .dx-capture-head > .dx-capture-check { margin-top: 2px; }
 .dx .dx-capture-host { min-height: 40px; margin: 0; padding-block: 4px; padding-inline-start: 48px; cursor: pointer; }
 .dx .dx-capture-host + .dx-capture-host { border-top: 0; }
 .dx .dx-capture-host .dx-label { color: var(--muted); font: var(--help-font); }
@@ -1301,7 +1304,7 @@ html.dx-resizing { overflow-anchor: none; }
 @media (max-width: 600px) {
 	.dx .dx-device-actions { width: 100%; }
 	.dx .dx-capture-status { flex-wrap: wrap; }
-	.dx .dx-capture-status > .dx-label { flex-basis: calc(100% - 20px); }
+	.dx .dx-capture-status > .dx-label { flex-basis: 100%; }
 	.dx .dx-capture-status > .dx-capture-time { margin-inline-end: auto; }
 	.dx .dx-capture-footer { flex-wrap: wrap; }
 	.dx .dx-capture-footer .dx-route-select { flex: 1; min-width: 0; }

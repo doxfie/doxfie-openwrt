@@ -152,7 +152,7 @@ function bindCapture(ui) {
 	};
 	const finish = async () => {
 		state.phase = 'stopping';
-		update();
+		animated(update);
 		try {
 			await dxApi.manage('capture_stop', {});
 		} catch {
@@ -183,7 +183,8 @@ function bindCapture(ui) {
 	const caption = E('span', {}), hint = E('span', { class: 'dx-help dx-description' }), time = E('span', { class: 'dx-value dx-capture-time' });
 	const marker = E('span', { class: 'dx-dot dx-good dx-capture-dot', 'aria-hidden': 'true' });
 	const toggle = E('span', { class: 'dx-capture-toggle' });
-	status.append(marker, E('span', { class: 'dx-label', role: 'status' }, [caption, hint]), time, toggle);
+	const title = E('span', { class: 'dx-capture-title' }, [marker, caption]);
+	status.append(E('span', { class: 'dx-label', role: 'status' }, [title, hint]), time, toggle);
 	const note = E('p', { class: 'dx-note dx-help dx-capture-note' });
 	const error = E('div', { class: 'dx-action-error dx-tab-enter', role: 'alert' });
 	const filters = E('div', { class: 'dx-row dx-capture-filters' });
@@ -274,7 +275,8 @@ function bindCapture(ui) {
 	};
 
 	const updateStatus = () => {
-		const running = state.phase === 'running', found = state.groups.size, several = state.macs.length > 1;
+		// Keep the hint while stopping, otherwise the card changes its height twice.
+		const running = ['running', 'stopping'].includes(state.phase), found = state.groups.size, several = state.macs.length > 1;
 		marker.hidden = !running;
 		time.hidden = !running;
 		time.textContent = clock(state.elapsed);
@@ -283,8 +285,8 @@ function bindCapture(ui) {
 			(several ? 'Собираем с ' + state.macs.length + ' устройств' : 'Открой приложение на этом устройстве');
 		if (caption.textContent !== text)
 			caption.textContent = text;
-		const about = running && several ? 'Сделай на нужном устройстве то, что не работает. Если не знаешь, какое это устройство, выключи его и включи снова: при запуске оно обычно обращается к своим сайтам' :
-			running ? 'Если оно уже открыто, закрой его полностью и запусти снова. Сделай то, что не работает: включи видео или войди в аккаунт' :
+		const about = running && several ? 'Перезапусти приложение или устройство и повтори то, что не работает' :
+			running ? 'Если оно уже открыто, закрой его полностью и запусти снова' :
 			idle ? 'Узнай, к каким сайтам обращается приложение или устройство, и добавь нужные в список' :
 			state.phase !== 'done' ? '' : !found ? 'Доменов нет' : state.full ? 'Собраны первые 500 адресов' :
 			'Найдено: ' + plural(found, 'домен', 'домена', 'доменов');
@@ -310,15 +312,17 @@ function bindCapture(ui) {
 		animated(update);
 	};
 	const choice = E('span', { class: 'dx-help dx-description', role: 'status' });
-	let choiceText = null, choiceTimer = null;
+	let choiceText = null, choiceNames = false, choiceTimer = null;
 	const drawChoice = () => {
 		const count = state.devices.size;
 		const text = count ? deviceNames([...state.devices]) + (count >= deviceLimit ? '. Больше 8 за раз нельзя' : '') :
 			choiceTimer ? 'Выбери хотя бы одно устройство' : 'Если не знаешь, какое нужно, выбери несколько';
 		if (text === choiceText)
 			return;
-		choice.replaceChildren(statusTransition(choiceText, text));
+		// The names answer a click, so they change at once. Only one hint fades into another.
+		choice.replaceChildren(statusTransition(count || choiceNames ? null : choiceText, text));
 		choiceText = text;
+		choiceNames = count > 0;
 	};
 	const askChoice = () => {
 		window.clearTimeout(choiceTimer);
@@ -419,7 +423,7 @@ function bindCapture(ui) {
 			controlsKey = key;
 			drawControls();
 		}
-		caption.hidden = idle;
+		title.hidden = idle;
 		error.hidden = !state.error;
 		error.textContent = state.error;
 		updateStatus();
@@ -462,9 +466,9 @@ function bindCapture(ui) {
 		}
 		search.hidden = groups.length <= searchFrom && !state.search;
 		const visible = groups.some(group => !rows.get(group.base).element.hidden);
-		const message = idle || visible ? '' : all.length ? (groups.length ? 'Совпадений нет' : 'Это устройство ни к чему не обращалось') : state.phase === 'done' ?
-			(state.macs.length > 1 ? 'Устройства ни к чему не обращались.' : 'Устройство ни к чему не обращалось.') + ' Закрой приложение полностью и собери домены еще раз' :
-			state.phase === 'running' ? 'Ждем домены…' : '';
+		const message = idle || visible ? '' : all.length ? (groups.length ? 'Совпадений нет' : 'У этого устройства новых соединений не было') : state.phase === 'done' ?
+			'Новых соединений не было. Закрой приложение полностью, начни сбор и открой его снова' :
+			['running', 'stopping'].includes(state.phase) ? 'Ждем домены…' : '';
 		empty.replaceChildren(...(message ? [emptyList(message)] : []));
 		advice.hidden = state.phase !== 'done' || !groups.length;
 		footer.hidden = !state.selected.size;
