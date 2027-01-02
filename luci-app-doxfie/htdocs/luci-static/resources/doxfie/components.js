@@ -561,6 +561,43 @@ function row(label, value, leading) {
 	]);
 }
 
+// Shows where a link from another tab has led. Only the color changes, so this also stays with reduced motion.
+function highlight(element) {
+	const color = 'var(--switch-on)';
+	// A row has no border of its own.
+	const [rest, glow] = element.matches('.dx-card') ? [{}, { borderColor: color }] :
+		['transparent', color].map(value => ({ boxShadow: 'inset 0 0 0 1px ' + value }));
+	element.animate([rest, { ...glow, offset: .2 }, { ...glow, offset: .6 }, rest], { duration: 2200, easing: 'ease-in-out' });
+}
+
+// The dashboard draws the tab first because its listener was added earlier.
+function openTab(hash, find, block, done) {
+	window.addEventListener('hashchange', () => requestAnimationFrame(() => {
+		const target = find();
+		if (!target?.isConnected)
+			return;
+		let timer;
+		// Focus would stop the smooth scrolling, so it waits for the end.
+		const finish = () => {
+			window.clearTimeout(timer);
+			document.removeEventListener('scroll', wait);
+			document.removeEventListener('scrollend', finish);
+			if (target.isConnected)
+				done(target);
+		};
+		const wait = () => {
+			window.clearTimeout(timer);
+			timer = window.setTimeout(finish, 1200);
+		};
+		document.addEventListener('scroll', wait, { once: true });
+		document.addEventListener('scrollend', finish);
+		// The target can already be in place, then nothing scrolls.
+		timer = window.setTimeout(finish, 200);
+		target.scrollIntoView({ block, behavior: motionAllowed.matches ? 'smooth' : 'instant' });
+	}), { once: true });
+	window.location.hash = hash;
+}
+
 function linkRow(label, href, value, attributes = {}) {
 	return E('a', { class: 'dx-row dx-link-row', href, ...attributes }, [
 		E('span', { class: 'dx-label' }, label),
@@ -761,5 +798,5 @@ return baseclass.extend({
 	compactSwitch, heightMotion, redrawCard, redrawResults, suspendAnchoring, disclosure, confirmDialog, control, routeControl, touchField, copyButton, copyText, motionAllowed,
 	buttonControl, actionButton, pendingButton, actionRow, emptyList, listIntro, segments, checkDescription, editKeys, editButton, editableName, section, editInput, statusTransition, row, dot, linkRow,
 	latencyValue, checkedServices, confirmDeleteList, confirmRestart, labeled, described, settingRow, localSwitch, switchRow,
-	connectionWarning, motionTiming, waitForMotion
+	connectionWarning, motionTiming, waitForMotion, openTab, highlight
 });

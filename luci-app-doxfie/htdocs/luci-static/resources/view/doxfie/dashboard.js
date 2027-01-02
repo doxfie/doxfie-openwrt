@@ -356,8 +356,10 @@ return view.extend({
 			const focusOverride = (ui.focusProxyOverride || focusedOverride) && id === 'servers';
 			if (focusOverride) {
 				const input = panel.querySelector('#dx-xray-destination');
-				if (ui.focusProxyOverride)
-					input?.scrollIntoView({ block: 'center' });
+				if (ui.focusProxyOverride && input) {
+					input.scrollIntoView({ block: 'center' });
+					dxComponents.highlight(input.closest('.dx-card'));
+				}
 				ui.focusProxyOverride = false;
 				input?.focus({ preventScroll: true });
 			}

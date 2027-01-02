@@ -4,7 +4,7 @@
 'require doxfie.components as dxComponents';
 'require doxfie.routing as dxRouting';
 
-const { section, control, settingRow, actionButton, disclosure, heightMotion, motionAllowed, statusTransition, editInput, segments, copyButton, copyText, emptyList } = dxComponents;
+const { section, control, settingRow, actionButton, disclosure, heightMotion, openTab, highlight, statusTransition, editInput, segments, copyButton, copyText, emptyList } = dxComponents;
 const { routeLabel } = dxRouting;
 const searchFrom = 8, restoreFor = 600, deviceLimit = 8;
 
@@ -34,27 +34,6 @@ const question = (groups, several) => [
 	'',
 	...groups.flatMap(group => [group.base, ...group.hosts.filter(host => host !== group.base).map(host => '- ' + host)])
 ].join('\n');
-
-// The dashboard draws the tab first because its listener was added earlier.
-function openTab(hash, find, block, done) {
-	window.addEventListener('hashchange', () => requestAnimationFrame(() => {
-		const target = find();
-		if (!target?.isConnected)
-			return;
-		let timer;
-		// Focus would stop the smooth scrolling, so it waits for the end.
-		const finish = () => {
-			window.clearTimeout(timer);
-			document.removeEventListener('scrollend', finish);
-			if (target.isConnected)
-				done(target);
-		};
-		document.addEventListener('scrollend', finish);
-		timer = window.setTimeout(finish, 1200);
-		target.scrollIntoView({ block, behavior: motionAllowed.matches ? 'smooth' : 'instant' });
-	}), { once: true });
-	window.location.hash = hash;
-}
 
 function bindCapture(ui) {
 	const state = ui.capture = { phase: 'idle', id: '', devices: new Set(), macs: [], from: '', groups: new Map(), count: 0, selected: new Set(),
@@ -550,10 +529,7 @@ function bindCapture(ui) {
 		}
 		openTab('#sites', () => card, 'start', () => {
 			document.getElementById('dx-capture-run')?.focus({ preventScroll: true });
-			// The card is low on the page and often stays below the middle of the screen.
-			// Only the color changes, so this also stays with reduced motion.
-			const glow = { borderColor: 'var(--switch-on)' };
-			card.querySelector('.dx-card').animate([{}, { ...glow, offset: .2 }, { ...glow, offset: .6 }, {}], { duration: 2200, easing: 'ease-in-out' });
+			highlight(card.querySelector('.dx-card'));
 		});
 	};
 }

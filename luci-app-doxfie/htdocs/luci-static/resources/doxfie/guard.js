@@ -4,7 +4,7 @@
 'require doxfie.components as dxComponents';
 
 const { section, settingRow, linkRow, dot, actionButton, buttonControl, confirmDialog, editInput,
-	motionTiming, waitForMotion, actionRow, described, redrawCard } = dxComponents;
+	motionTiming, waitForMotion, actionRow, described, redrawCard, openTab, highlight } = dxComponents;
 const { manage, overview, operationMessages } = dxApi;
 
 function note(...content) {
@@ -148,6 +148,12 @@ function guardHome(ui) {
 			alarm ? 'Страна сменилась' : 'Нет ответа'
 		]))]);
 	element.classList.add('dx-guard-home');
+	element.querySelector('a').addEventListener('click', event => {
+		if (event.ctrlKey || event.metaKey || event.shiftKey)
+			return;
+		event.preventDefault();
+		openTab('#sites', () => document.getElementById('dx-guard')?.closest('.dx-row'), 'center', highlight);
+	});
 	element.dataset.dxGuardHome = String(shown);
 	element.dataset.dxGuardState = alarm ? 'alarm' : 'silent';
 	element.hidden = !shown;
