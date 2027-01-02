@@ -849,7 +849,6 @@ body:has(> .dx-modal) { overflow: hidden; }
 .dx .dx-preset-lock.dx-preset-locked {
 	--button-text: var(--text);
 	--button-bg: var(--btn);
-	--button-hover: var(--btn);
 }
 @media (pointer: coarse) {
 	.dx-preset-server { --lock-width: 40px; }
