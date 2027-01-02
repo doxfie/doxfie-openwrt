@@ -175,7 +175,8 @@ function probe(list, name) {
 	const result = {};
 	const query = question(name);
 	const encoded = replace(replace(replace(b64enc(query), /\+/g, '-'), /\//g, '_'), /=+$/, '');
-	let cmd = 'start-stop-daemon -S -c 0:9912 -x /usr/bin/curl -- -q -s -Z --max-time 4 --max-filesize 4096 ' +
+	// Without a pid file start-stop-daemon refuses to start while any other curl runs. This file never exists.
+	let cmd = 'start-stop-daemon -S -p /var/run/doxfie-dns-probe.none -c 0:9912 -x /usr/bin/curl -- -q -s -Z --max-time 4 --max-filesize 4096 ' +
 		'-H "Accept: application/dns-message" -w "%{urlnum} %{response_code} %{time_total} %{exitcode} %{content_type}\\n"';
 	for (let p in list) {
 		result[p.id] = { state: 'failed' };
