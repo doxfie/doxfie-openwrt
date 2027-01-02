@@ -278,12 +278,14 @@ function bindCapture(ui) {
 		marker.hidden = !running;
 		time.hidden = !running;
 		time.textContent = clock(state.elapsed);
-		const text = { starting: 'Запускаем сбор…', stopping: 'Останавливаем сбор…', done: 'Сбор завершен' }[state.phase] ??
+		const idle = state.phase === 'idle';
+		const text = idle ? '' : { starting: 'Запускаем сбор…', stopping: 'Останавливаем сбор…', done: 'Сбор завершен' }[state.phase] ??
 			(several ? 'Собираем с ' + state.macs.length + ' устройств' : 'Открой приложение на этом устройстве');
 		if (caption.textContent !== text)
 			caption.textContent = text;
 		const about = running && several ? 'Сделай на нужном устройстве то, что не работает. Если не знаешь, какое это устройство, выключи его и включи снова: при запуске оно обычно обращается к своим сайтам' :
 			running ? 'Если оно уже открыто, закрой его полностью и запусти снова. Сделай то, что не работает: включи видео или войди в аккаунт' :
+			idle ? 'Не знаешь, какое устройство нужно? Выбери несколько, возле каждого домена будет видно, чей он' :
 			state.phase !== 'done' ? '' : !found ? 'Доменов нет' : state.full ? 'Собраны первые 500 адресов' :
 			'Найдено: ' + plural(found, 'домен', 'домена', 'доменов');
 		if (hint.textContent !== about)
@@ -307,14 +309,12 @@ function bindCapture(ui) {
 		state.error = '';
 		animated(update);
 	};
+	// The button stays above the list of devices, however long it is.
 	const drawPicker = (live, active) => {
 		const open = choosing ?? (!state.devices.size && !active);
 		const count = state.devices.size, full = count >= deviceLimit;
 		const focus = picker.contains(document.activeElement) && document.activeElement.id;
 		const content = E('div', { class: 'dx-list-content' }, [
-			E('div', { class: 'dx-row dx-capture-quick' }, [E('span', { class: 'dx-help dx-label' }, full ? 'Выбрано 8 устройств, больше за раз нельзя' :
-				'Не знаешь, какое устройство нужно? Выбери несколько, возле каждого домена будет видно, чей он'),
-			...(count > 1 ? [actionButton('Снять выбор', () => pick([]), active)] : [])]),
 			E('div', { class: 'dx-capture-devices' }, live.map(item => {
 				const box = E('input', { type: 'checkbox', class: 'dx-capture-check', id: 'dx-capture-device-' + item.mac.replace(/:/g, '') });
 				box.checked = state.devices.has(item.mac);
@@ -333,8 +333,9 @@ function bindCapture(ui) {
 		expand.id = 'dx-capture-choose';
 		expand.setAttribute('aria-label', 'Выбор устройств');
 		picker.replaceChildren(E('div', { class: 'dx-row dx-list-head' }, [E('span', { class: 'dx-label' }, ['Устройства',
-			E('span', { class: 'dx-help dx-description' }, count ? deviceNames([...state.devices]) : 'Выбери одно или несколько')]),
-			expand]), body);
+			E('span', { class: 'dx-help dx-description' }, !count ? 'Выбери одно или несколько' :
+				deviceNames([...state.devices]) + (full ? '. Больше 8 за раз нельзя' : ''))]),
+			expand]), status, body);
 		if (focus)
 			(document.getElementById(focus) ?? expand).focus({ preventScroll: true });
 	};
@@ -394,8 +395,7 @@ function bindCapture(ui) {
 			drawControls();
 		}
 		intro.hidden = !idle;
-		status.classList.toggle('dx-capture-idle', idle);
-		caption.parentElement.hidden = idle;
+		caption.hidden = idle;
 		error.hidden = !state.error;
 		error.textContent = state.error;
 		updateStatus();
@@ -455,7 +455,7 @@ function bindCapture(ui) {
 		'Покажет, к каким сайтам обращается телевизор, телефон или принтер. Нужные домены можно сразу добавить в список');
 	ui.captureSection = () => {
 		if (!card) {
-			card = section('Сбор доменов', [intro, picker, note, status, error, source, filters, list, empty, advice, footer]);
+			card = section('Сбор доменов', [intro, picker, note, error, source, filters, list, empty, advice, footer]);
 			card.classList.add('dx-capture');
 			card.id = 'dx-capture';
 		}
